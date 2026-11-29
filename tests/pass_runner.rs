@@ -244,6 +244,10 @@ fn heightmap3d_precompute_keeps_the_frame_proportions() {
     let mut resources = BTreeMap::from([
         ("heightTex".to_string(), white.clone()),
         ("tex".to_string(), white.clone()),
+        // The renderer provisions each write from the declared texture spec:
+        // both precompute attachments are volumeSize x volumeSize² at 8.
+        ("volumeCache".to_string(), Surface::new(8, 64).unwrap()),
+        ("geoBuffer".to_string(), Surface::new(8, 64).unwrap()),
     ]);
     let mut uniforms = BTreeMap::from([
         ("volumeSize".to_string(), Value::Int(8)),
@@ -743,9 +747,12 @@ fn execution_updates_named_attachments_uses_viewport_and_binds_black_missing_sam
         false,
     )
     .unwrap();
+    // The attachment keeps its canvas extent under the viewport; the box
+    // {width:2,height:1} covers the bottom presented row, columns 0..1, and
+    // the missing sampler binds black over the transparent backdrop.
     let output = &resources["namedOutput"];
-    assert_eq!((output.width(), output.height()), (2, 1));
-    assert_eq!(output.to_rgba8(), vec![0; 8]);
+    assert_eq!((output.width(), output.height()), (8, 8));
+    assert_eq!(output.to_rgba8(), vec![0; 8 * 8 * 4]);
 }
 
 #[test]

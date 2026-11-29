@@ -175,28 +175,100 @@ pub fn texture_dimensions(
     resources: &BTreeMap<String, Surface>,
 ) -> Result<(u32, u32), RenderError> {
     Ok((
-        size_component(spec.get("width"), params, width, resources, true)?,
-        size_component(spec.get("height"), params, height, resources, false)?,
+        size_component(spec.get("width"), params, width, resources, true, 1.0)?,
+        size_component(spec.get("height"), params, height, resources, false, 1.0)?,
     ))
 }
 
-pub(crate) fn declared_attachment_dimensions(
-    spec: Option<&JsonValue>,
-    viewport: Option<&JsonValue>,
+/// A resolved authored pass viewport: the attachment-pixel box a pass renders.
+pub(crate) struct ViewportBox {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Resolves an authored pass viewport to attachment pixels. Authored y=0
+/// addresses the bottom row of the presented image; omitted and zero origins
+/// resolve to 0. Extent specs fall back to the attachment's own dimensions,
+/// and the render canvas sizes screen-relative specs, like the CPU's
+/// `passViewportBox` (which resolves dimensions with no resources bound).
+pub(crate) fn pass_viewport_box(
+    render_pass: &RenderPass,
     params: &BTreeMap<String, Value>,
-    width: u32,
-    height: u32,
-    resources: &BTreeMap<String, Surface>,
-) -> Result<(u32, u32), RenderError> {
-    let axis = |short: &str, long: &str| {
-        viewport
-            .and_then(|v| v.get(short).or_else(|| v.get(long)))
-            .or_else(|| spec.and_then(|v| v.get(long)))
+    pass_width: u32,
+    pass_height: u32,
+    render_width: u32,
+    render_height: u32,
+) -> Result<Option<ViewportBox>, RenderError> {
+    let Some(spec) = render_pass
+        .execution
+        .get("viewport")
+        .filter(|value| value.is_object())
+    else {
+        return Ok(None);
     };
-    Ok((
-        size_component(axis("w", "width"), params, width, resources, true)?,
-        size_component(axis("h", "height"), params, height, resources, false)?,
-    ))
+    // The CPU resolves the box without resources, so an `inputOverride` form
+    // cannot resolve there and falls through to the remaining forms.
+    let no_resources = BTreeMap::new();
+    let origin = |key: &str, canvas: u32, width_axis: bool| match spec.get(key) {
+        Some(value) if !value.is_null() => {
+            size_component(Some(value), params, canvas, &no_resources, width_axis, 0.0)
+        }
+        // A null or omitted origin resolves to 0.
+        _ => Ok(0),
+    };
+    let extent = |short: &str, long: &str, own: u32, width_axis: bool| match spec
+        .get(short)
+        .or_else(|| spec.get(long))
+    {
+        Some(value) if !value.is_null() => {
+            size_component(Some(value), params, own, &no_resources, width_axis, 1.0)
+        }
+        Some(_) => Err(RenderError::InvalidGraph {
+            message: format!(
+                "pass {:?} viewport extent {short:?} must not be null",
+                render_pass.name
+            ),
+        }),
+        None => Ok(own),
+    };
+    Ok(Some(ViewportBox {
+        x: origin("x", render_width, true)?,
+        y: origin("y", render_height, false)?,
+        w: extent("w", "width", pass_width, true)?,
+        h: extent("h", "height", pass_height, false)?,
+    }))
+}
+
+/// A pass declaring `clear` starts its attachments transparent black, matching
+/// the render-pass colour loadOp.
+pub(crate) fn pass_declares_clear(render_pass: &RenderPass) -> bool {
+    match render_pass.execution.get("clear") {
+        None | Some(JsonValue::Null) | Some(JsonValue::Bool(false)) => false,
+        Some(JsonValue::Bool(true)) => true,
+        Some(JsonValue::Number(value)) => value.as_f64().map(|v| v != 0.0).unwrap_or(false),
+        // JavaScript truthiness: any other authored value clears.
+        Some(_) => true,
+    }
+}
+
+/// Restores an attachment's backdrop before a boxed pass: transparent black
+/// when the pass declares clear, otherwise the previous content when it still
+/// matches the attachment's extent, else transparent black.
+pub(crate) fn restore_pass_backdrop(
+    clear: bool,
+    surface: &mut Surface,
+    previous: Option<&Surface>,
+) {
+    if clear {
+        surface.data_mut().fill(0.0);
+    } else if let Some(previous) = previous.filter(|prev| prev.data().len() == surface.data().len())
+    {
+        surface.data_mut().copy_from_slice(previous.data());
+    } else {
+        surface.data_mut().fill(0.0);
+    }
 }
 
 /// A single-output kernel uses the first attachment in the authored declaration.
@@ -370,27 +442,22 @@ pub(crate) fn execute_pass_with_bindings(
                 })
                 .collect::<Result<Vec<_>, _>>()?
         };
-    let viewport = render_pass.execution.get("viewport");
-    let fallback_dimensions = texture_dimensions(
-        viewport.unwrap_or(&JsonValue::Null),
-        uniforms,
-        width,
-        height,
-        resources,
-    )?;
+    let fallback_dimensions = (width, height);
     let destination_dimensions = attachment_names
         .iter()
         .map(|name| {
-            let dimensions = if let Some(dimensions) = declared_dimensions.get(name) {
-                *dimensions
-            } else if viewport.is_none() {
-                resources
-                    .get(name)
-                    .map(|surface| (surface.width(), surface.height()))
-                    .unwrap_or(fallback_dimensions)
-            } else {
-                fallback_dimensions
-            };
+            // The CPU sizes each write from its declared texture spec, then a
+            // bound output keeps its own extent; an authored viewport never
+            // sizes an attachment.
+            let dimensions = declared_dimensions
+                .get(name)
+                .copied()
+                .or_else(|| {
+                    resources
+                        .get(name)
+                        .map(|surface| (surface.width(), surface.height()))
+                })
+                .unwrap_or(fallback_dimensions);
             (name.clone(), dimensions.0, dimensions.1)
         })
         .collect::<Vec<_>>();
@@ -415,6 +482,14 @@ pub(crate) fn execute_pass_with_bindings(
         .first()
         .map(|destination| (destination.1, destination.2))
         .unwrap_or(fallback_dimensions);
+    let viewport = pass_viewport_box(
+        render_pass,
+        uniforms,
+        pass_width,
+        pass_height,
+        width,
+        height,
+    )?;
     if let Some(key) = &render_pass.key {
         let adapted = execute_semantic_fragment_adapter(
             key,
@@ -497,6 +572,37 @@ pub(crate) fn execute_pass_with_bindings(
         .iter()
         .map(|_| Surface::new(pass_width, pass_height))
         .collect::<Result<Vec<_>, _>>()?;
+    if viewport.is_some() {
+        // A boxed pass renders over its restored backdrop: transparent black
+        // when the pass declares clear, otherwise the previous content.
+        let clear = pass_declares_clear(render_pass);
+        for (attachment, surface) in attachment_names.iter().zip(surfaces.iter_mut()) {
+            restore_pass_backdrop(clear, surface, resources.get(attachment));
+        }
+    }
+    // Authored y=0 addresses the bottom presented row, so a box {x, y, w, h}
+    // covers storage rows height-y-h .. height-y and columns x..x+w, clamped
+    // to the attachment; everything outside keeps the restored backdrop.
+    let (row_start, row_end, col_start, col_end) = match &viewport {
+        Some(boxed) => {
+            let (full_width, full_height) = (i64::from(pass_width), i64::from(pass_height));
+            let (x, y, w, h) = (
+                i64::from(boxed.x),
+                i64::from(boxed.y),
+                i64::from(boxed.w),
+                i64::from(boxed.h),
+            );
+            (
+                (full_height - y - h).max(0),
+                (full_height - y).min(full_height),
+                x.max(0),
+                (x + w).min(full_width),
+            )
+        }
+        None => (0, i64::from(pass_height), 0, i64::from(pass_width)),
+    };
+    let storage_rows = (row_start.max(0) as u32)..(row_end.max(row_start) as u32);
+    let storage_columns = (col_start.max(0) as u32)..(col_end.max(col_start) as u32);
     if derivatives {
         render_derivative(
             program,
@@ -506,6 +612,8 @@ pub(crate) fn execute_pass_with_bindings(
             &mut surfaces,
             pass_width,
             pass_height,
+            storage_rows.clone(),
+            storage_columns.clone(),
         )?;
     } else {
         let mut vm = ShaderVm::new(program, runtime)?;
@@ -526,9 +634,9 @@ pub(crate) fn execute_pass_with_bindings(
             render_pass.key.as_deref() == Some("synth/pattern:pattern"),
         );
         let mut outputs = ShaderOutputs::new();
-        for storage_y in 0..pass_height {
+        for storage_y in storage_rows.clone() {
             let shader_y = pass_height - storage_y;
-            for x in 0..pass_width {
+            for x in storage_columns.clone() {
                 bind_pixel(&mut context, x, shader_y - 1, pass_width, pass_height);
                 match vm.run_pixel(&context, &mut outputs) {
                     Ok(()) => write_outputs(
@@ -595,6 +703,7 @@ fn write_outputs(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_derivative(
     program: &ProgramIr,
     runtime: Runtime,
@@ -603,11 +712,13 @@ fn render_derivative(
     surfaces: &mut [Surface],
     width: u32,
     height: u32,
+    storage_rows: std::ops::Range<u32>,
+    storage_columns: std::ops::Range<u32>,
 ) -> Result<(), RenderError> {
     let mut lane_cache: BTreeMap<(u32, u32), QuadLogs> = BTreeMap::new();
-    for storage_y in 0..height {
+    for storage_y in storage_rows {
         let pixel_y = height - 1 - storage_y;
-        for x in 0..width {
+        for x in storage_columns.clone() {
             let quad = (x / 2, pixel_y / 2);
             if let std::collections::btree_map::Entry::Vacant(entry) = lane_cache.entry(quad) {
                 let mut logs = [const { Vec::new() }; 4];
@@ -652,13 +763,14 @@ fn size_component(
     full: u32,
     resources: &BTreeMap<String, Surface>,
     width: bool,
+    min: f64,
 ) -> Result<u32, RenderError> {
     let Some(spec) = spec else { return Ok(full) };
     if let Some(number) = spec.as_f64() {
-        return checked_dimension(number.round());
+        return checked_dimension(number.round(), min);
     }
     if let Some(text) = spec.as_str() {
-        if matches!(text, "input" | "screen" | "resolution" | "100%") {
+        if matches!(text, "input" | "screen" | "auto" | "resolution" | "100%") {
             return Ok(full);
         }
         if let Some(percent) = text.strip_suffix('%') {
@@ -667,7 +779,7 @@ fn size_component(
                 .map_err(|_| RenderError::InvalidGraph {
                     message: format!("invalid percentage dimension {text:?}"),
                 })?;
-            return checked_dimension((f64::from(full) * percent / 100.0).round());
+            return checked_dimension((f64::from(full) * percent / 100.0).round(), min);
         }
         return Ok(full);
     }
@@ -691,7 +803,7 @@ fn size_component(
             if let Some(power) = object.get("power").and_then(JsonValue::as_f64) {
                 value = value.powf(power);
             }
-            return checked_dimension(value.round());
+            return checked_dimension(value.round(), min);
         }
         if let Some(name) = object.get("screenDivide").and_then(JsonValue::as_str) {
             let divisor = params
@@ -700,19 +812,31 @@ fn size_component(
                 .or_else(|| object.get("default").and_then(JsonValue::as_f64))
                 .unwrap_or(1.0)
                 .max(1.0);
-            return checked_dimension((f64::from(full) / divisor).ceil());
+            return checked_dimension((f64::from(full) / divisor).ceil(), min);
+        }
+        if let Some(scale) = object.get("scale").and_then(JsonValue::as_f64) {
+            let mut computed = (f64::from(full) * scale).floor();
+            if let Some(clamp) = object.get("clamp") {
+                if let Some(low) = clamp.get("min").and_then(JsonValue::as_f64) {
+                    computed = computed.max(low);
+                }
+                if let Some(high) = clamp.get("max").and_then(JsonValue::as_f64) {
+                    computed = computed.min(high);
+                }
+            }
+            return checked_dimension(computed, min);
         }
     }
     Ok(full)
 }
 
-fn checked_dimension(value: f64) -> Result<u32, RenderError> {
+fn checked_dimension(value: f64, min: f64) -> Result<u32, RenderError> {
     if !value.is_finite() || value > f64::from(u32::MAX) {
         Err(RenderError::InvalidGraph {
             message: format!("invalid texture dimension {value}"),
         })
     } else {
-        Ok(value.max(1.0) as u32)
+        Ok(value.max(min) as u32)
     }
 }
 

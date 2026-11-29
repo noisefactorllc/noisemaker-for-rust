@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 use crate::catalog::RenderPass;
 use crate::external_input::{MeshData, empty_mesh_data};
-use crate::pass_runner::texture_dimensions;
 use crate::texture_format::truncate_to_binary16;
 use crate::{
     FilterMode, RenderError, Surface, TextureFormat, Value, quantize_texture, sample_bilinear,
@@ -287,37 +286,34 @@ pub(crate) fn execute_draw_pass_at_size(
             pass: pass.name.clone(),
         });
     }
-    let viewport = pass
-        .execution
-        .get("viewport")
-        .unwrap_or(&serde_json::Value::Null);
     let attachment = crate::pass_runner::first_output(pass)
         .cloned()
         .ok_or_else(|| RenderError::InvalidGraph {
             message: format!("draw pass {:?} has no output", pass.name),
         })?;
-    let fallback_dimensions = texture_dimensions(viewport, uniforms, width, height, resources)?;
-    let (pass_width, pass_height) = if let Some(dimensions) = declared_dimensions {
-        dimensions
-    } else if pass.execution.contains_key("viewport") {
-        fallback_dimensions
-    } else {
-        resources
-            .get(&attachment)
-            .map(|surface| (surface.width(), surface.height()))
-            .unwrap_or(fallback_dimensions)
-    };
+    // The CPU sizes each draw from its declared texture spec, then a bound
+    // output keeps its own extent; an authored viewport never sizes a target.
+    let (pass_width, pass_height) = declared_dimensions
+        .or_else(|| {
+            resources
+                .get(&attachment)
+                .map(|surface| (surface.width(), surface.height()))
+        })
+        .unwrap_or((width, height));
     let previous = resources
         .get(&attachment)
         .filter(|surface| surface.width() == pass_width && surface.height() == pass_height);
+    // A pass declaring `clear` starts its attachment transparent black, like
+    // the render-pass colour loadOp; otherwise the previous pixels persist.
+    let clear = crate::pass_runner::pass_declares_clear(pass);
     let mut destination = match previous {
         // A graph draw starts a new attachment and preserves its previous pixels.
         // The replacement receives its own texture identity and sampler.
-        Some(surface) if graph_attachment => {
+        Some(surface) if graph_attachment && !clear => {
             Surface::from_f32(pass_width, pass_height, surface.data().to_vec())?
         }
-        Some(surface) => surface.clone(),
-        None => Surface::new(pass_width, pass_height)?,
+        Some(surface) if !clear => surface.clone(),
+        _ => Surface::new(pass_width, pass_height)?,
     };
     let pixels = match key {
         "filter/wormhole:deposit" => wormhole(pass, uniforms, resources, &mut destination)?,

@@ -1178,9 +1178,9 @@ fn execute_effect_bundle_with_state(
                 }
             }
         }
-        // The CPU allocates each write from the declaration and the per-axis
-        // viewport. Only an explicitly handed-on or group-owned texture keeps
-        // its allocation extent. Retain the old pixels separately for blending.
+        // The CPU allocates each write from its declared texture spec. Only an
+        // explicitly handed-on or group-owned texture keeps its allocation
+        // extent. Retain the old pixels separately for blending.
         let target_size = |name: &str,
                            resources: &BTreeMap<String, Surface>|
          -> Result<Option<(u32, u32)>, RenderError> {
@@ -1195,9 +1195,11 @@ fn execute_effect_bundle_with_state(
             if persistent.mode == StepMode::Direct {
                 return Ok(None);
             }
-            crate::pass_runner::declared_attachment_dimensions(
-                effect.textures.get(name),
-                render_pass.execution.get("viewport"),
+            crate::pass_runner::texture_dimensions(
+                effect
+                    .textures
+                    .get(name)
+                    .unwrap_or(&serde_json::Value::Null),
                 &normalized.values,
                 options.width,
                 options.height,
@@ -3206,11 +3208,7 @@ mod handed_on_textures {
     #[test]
     fn fresh_attachments_use_each_declared_axis_and_a_matching_blend_backdrop() {
         for iterated in [false, true] {
-            for (viewport, expected) in [
-                (json!({}), (5, 3)),
-                (json!({"w":4}), (4, 3)),
-                (json!({"width":2,"height":1}), (2, 1)),
-            ] {
+            for viewport in [json!({}), json!({"w":4}), json!({"width":2,"height":1})] {
                 let mut first = fill("work", 0.25);
                 first["viewport"] = json!({"width":2,"height":1});
                 let mut second = fill("work", 0.75);
@@ -3221,11 +3219,22 @@ mod handed_on_textures {
                 let producer = json!({"func":"producer","iterated":iterated,"outputTex":"work",
                     "textures":{"work":{"width":5,"height":3,"format":"rgba32f"}},"passes":[first,second]});
                 let result = run(vec![producer], &["producer"]).unwrap().image.unwrap();
-                assert_eq!((result.width(), result.height()), expected);
-                assert_eq!(
-                    result.data()[3],
-                    if expected == (2, 1) { 0.25 } else { 0.0 }
-                );
+                // The attachment keeps its declared extent under every viewport:
+                // the first pass renders only inside its box (authored y=0 is the
+                // bottom presented row, so {width:2,height:1} covers presented
+                // row 2, columns 0..1) over the fresh transparent backdrop, and
+                // the keeping blend preserves that content.
+                assert_eq!((result.width(), result.height()), (5, 3));
+                for (x, y, expected) in [
+                    (0, 0, 0.0),
+                    (0, 1, 0.0),
+                    (0, 2, 0.25),
+                    (1, 2, 0.25),
+                    (2, 2, 0.0),
+                ] {
+                    let alpha = result.data()[(y * 5 + x) * 4 + 3];
+                    assert_eq!(alpha, expected, "pixel ({x},{y})");
+                }
             }
         }
     }
