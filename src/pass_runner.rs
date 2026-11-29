@@ -190,10 +190,7 @@ pub(crate) struct ViewportBox {
 
 /// Resolves an authored pass viewport to attachment pixels. Authored y=0
 /// addresses the bottom row of the presented image; omitted and zero origins
-/// resolve to 0. An explicit extent spec resolves against the render canvas
-/// (screen-relative, percent, and scale forms follow it), and only an omitted
-/// extent falls back to the attachment's own dimension, like the CPU's
-/// `passViewportBox` (which resolves dimensions with no resources bound).
+/// resolve to 0.
 pub(crate) fn pass_viewport_box(
     render_pass: &RenderPass,
     params: &BTreeMap<String, Value>,

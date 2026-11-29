@@ -3240,6 +3240,45 @@ mod handed_on_textures {
     }
 
     #[test]
+    fn viewport_extents_follow_the_render_canvas_over_a_smaller_attachment() {
+        let mut boxed = fill("work", 0.25);
+        boxed["viewport"] = json!({"w":"25%","h":"50%"});
+        let producer = json!({"func":"producer","outputTex":"work",
+            "textures":{"work":{"width":4,"height":4,"format":"rgba32f"}},
+            "passes":[boxed]});
+        let result = run_with_options(
+            vec![producer],
+            &["producer"],
+            |_| {},
+            &RenderOptions {
+                width: 8,
+                height: 8,
+                ..RenderOptions::default()
+            },
+        )
+        .unwrap()
+        .image
+        .unwrap();
+        assert_eq!((result.width(), result.height()), (4, 4));
+        // The attachment is 4x4 but the render canvas is 8x8, so an explicit
+        // percent extent resolves against the canvas: the box covers columns
+        // 0..2 of every row, not the attachment-relative column 0 alone.
+        for (x, y, expected) in [
+            (0, 0, 0.25),
+            (0, 3, 0.25),
+            (1, 0, 0.25),
+            (1, 3, 0.25),
+            (2, 0, 0.0),
+            (2, 3, 0.0),
+            (3, 0, 0.0),
+            (3, 3, 0.0),
+        ] {
+            let alpha = result.data()[(y * 4 + x) * 4 + 3];
+            assert_eq!(alpha, expected, "pixel ({x},{y})");
+        }
+    }
+
+    #[test]
     fn pass_aliases_cannot_activate_a_skipped_publisher_or_increase_its_repeat_count() {
         let mut skipped = fill("work", 0.75);
         skipped["uniforms"]["iterationCount"] = json!(0);
