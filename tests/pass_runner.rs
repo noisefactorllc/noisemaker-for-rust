@@ -756,6 +756,59 @@ fn execution_updates_named_attachments_uses_viewport_and_binds_black_missing_sam
 }
 
 #[test]
+fn viewport_extents_resolve_against_the_render_canvas() {
+    let program = output_program(
+        &["fragColor"],
+        vec![],
+        vec![(
+            id("vec4", "fragColor", "global"),
+            vec_construct(&[1.0, 1.0, 1.0, 1.0]),
+        )],
+    );
+    for (viewport, columns) in [
+        (json!({"w": "25%", "h": "100%"}), 2usize),
+        (json!({"w": {"scale": 0.25}, "h": "100%"}), 2usize),
+        (json!({"w": 3, "h": "100%"}), 3usize),
+    ] {
+        let render_pass = pass(
+            BTreeMap::new(),
+            BTreeMap::from([("fragColor".into(), "namedOutput".into())]),
+            Some(viewport),
+        );
+        let mut resources = BTreeMap::new();
+        execute_pass(
+            &program,
+            &render_pass,
+            &BTreeMap::new(),
+            &mut resources,
+            8,
+            8,
+            &BTreeMap::new(),
+            None,
+            false,
+        )
+        .unwrap();
+        // The attachment spans the 8x8 canvas through the canvas fallback, so
+        // an explicit extent spec must resolve against the canvas: percent and
+        // scale forms follow it, and only an omitted extent keeps the
+        // attachment's own dimension.
+        let output = &resources["namedOutput"];
+        assert_eq!((output.width(), output.height()), (8, 8));
+        let rgba = output.to_rgba8();
+        for x in 0..8usize {
+            let expected = if x < columns { [255u8; 4] } else { [0u8; 4] };
+            for y in 0..8usize {
+                assert_eq!(
+                    &rgba[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4],
+                    &expected,
+                    "pixel ({x},{y})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn execution_samples_external_linear_and_internal_nearest() {
     let sampler = json!({"name":"inputTex","type":"sampler2D","initializer":null,"arraySize":null});
     let texture = json!({"kind":"call","type":"vec4","name":"texture","target":"builtin:texture","arguments":[id("sampler2D","inputTex","uniform"), vec_construct(&[0.5,0.5])]});

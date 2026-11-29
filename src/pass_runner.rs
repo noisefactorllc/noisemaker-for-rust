@@ -190,8 +190,9 @@ pub(crate) struct ViewportBox {
 
 /// Resolves an authored pass viewport to attachment pixels. Authored y=0
 /// addresses the bottom row of the presented image; omitted and zero origins
-/// resolve to 0. Extent specs fall back to the attachment's own dimensions,
-/// and the render canvas sizes screen-relative specs, like the CPU's
+/// resolve to 0. An explicit extent spec resolves against the render canvas
+/// (screen-relative, percent, and scale forms follow it), and only an omitted
+/// extent falls back to the attachment's own dimension, like the CPU's
 /// `passViewportBox` (which resolves dimensions with no resources bound).
 pub(crate) fn pass_viewport_box(
     render_pass: &RenderPass,
@@ -218,12 +219,12 @@ pub(crate) fn pass_viewport_box(
         // A null or omitted origin resolves to 0.
         _ => Ok(0),
     };
-    let extent = |short: &str, long: &str, own: u32, width_axis: bool| match spec
+    let extent = |short: &str, long: &str, canvas: u32, own: u32, width_axis: bool| match spec
         .get(short)
         .or_else(|| spec.get(long))
     {
         Some(value) if !value.is_null() => {
-            size_component(Some(value), params, own, &no_resources, width_axis, 1.0)
+            size_component(Some(value), params, canvas, &no_resources, width_axis, 1.0)
         }
         Some(_) => Err(RenderError::InvalidGraph {
             message: format!(
@@ -236,8 +237,8 @@ pub(crate) fn pass_viewport_box(
     Ok(Some(ViewportBox {
         x: origin("x", render_width, true)?,
         y: origin("y", render_height, false)?,
-        w: extent("w", "width", pass_width, true)?,
-        h: extent("h", "height", pass_height, false)?,
+        w: extent("w", "width", render_width, pass_width, true)?,
+        h: extent("h", "height", render_height, pass_height, false)?,
     }))
 }
 
