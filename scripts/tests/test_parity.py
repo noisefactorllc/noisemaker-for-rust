@@ -1,5 +1,7 @@
 import contextlib
 import io
+import os
+import subprocess
 import unittest
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
@@ -458,7 +460,7 @@ class OracleRevisionTest(unittest.TestCase):
 
     def test_matching_snapshot_is_verified(self):
         js = self.stage_oracle(parity._contract_revision())
-        self.assertEqual(parity._verify_oracle_revision(js), parity._contract_revision())
+        self.assertEqual(parity._verify_oracle_revision(js), js)
 
     def test_check_oracle_mode_verifies_the_contract_revision(self):
         js = self.stage_oracle(parity._contract_revision())
@@ -467,6 +469,75 @@ class OracleRevisionTest(unittest.TestCase):
         self.assertIn(
             f"oracle revision verified: {parity._contract_revision()}", stdout.getvalue()
         )
+
+    def test_stale_shallow_checkout_resolves_from_history(self):
+        """A stale shallow oracle checkout resolves from its own origin history."""
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            origin = root / "origin"
+
+            subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
+            _stage_snapshot_commit(origin, parity._contract_revision())
+            _stage_snapshot_commit(origin, "1faed961be169863e84fd719a4ca85c27a8b1322")
+            subprocess.run(
+                ["git", "clone", "-q", "--depth", "1", str(origin), str(root / "checkout")],
+                check=True,
+            )
+            js = root / "checkout" / "bin" / "noisemaker-cpu.js"
+            self.assertNotEqual(parity._oracle_revision(js), parity._contract_revision())
+            resolved = parity._verify_oracle_revision(js)
+            self.assertEqual(parity._oracle_revision(resolved), parity._contract_revision())
+
+    def test_pinned_predating_checkout_resolves_from_origin_main(self):
+        """A checkout pinned before the contract revision resolves from origin main.
+
+        The contract-revision commit is then a descendant of the checked-out
+        head, so a walk from HEAD cannot reach it; the fetched origin main ref
+        can. This is the CI shape: a shallow checkout pinned at an older
+        noisemaker-for-cpu revision.
+        """
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            origin = root / "origin"
+
+            subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
+            _stage_snapshot_commit(origin, "1faed961be169863e84fd719a4ca85c27a8b1322")
+            _stage_snapshot_commit(origin, parity._contract_revision())
+            stale = subprocess.run(
+                ["git", "-C", str(origin), "rev-parse", "HEAD~1"],
+                check=True, stdout=subprocess.PIPE,
+            ).stdout.decode().strip()
+            subprocess.run(
+                ["git", "clone", "-q", str(origin), str(root / "checkout")], check=True
+            )
+            subprocess.run(
+                ["git", "-C", str(root / "checkout"), "checkout", "-q", "--detach", stale],
+                check=True,
+            )
+            js = root / "checkout" / "bin" / "noisemaker-cpu.js"
+            self.assertEqual(parity._oracle_revision(js), "1faed961be169863e84fd719a4ca85c27a8b1322")
+            self.assertIsNone(parity._contract_commit(root / "checkout", parity._contract_revision()))
+            resolved = parity._verify_oracle_revision(js)
+            self.assertEqual(parity._oracle_revision(resolved), parity._contract_revision())
+
+
+def _stage_snapshot_commit(origin: Path, revision: str) -> None:
+    """Commit a snapshot declaring ``revision`` plus a stub CLI into ``origin``."""
+    identity = {
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    snapshot = origin / "src" / "effects" / "generated" / "upstream-snapshot.js"
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text(f'export const UPSTREAM_REVISION = "{revision}"\n')
+    cli = origin / "bin" / "noisemaker-cpu.js"
+    cli.parent.mkdir(parents=True, exist_ok=True)
+    cli.write_text("#!/usr/bin/env node\n")
+    subprocess.run(["git", "-C", str(origin), "add", "-A"], check=True)
+    subprocess.run(
+        ["git", "-C", str(origin), "commit", "-q", "-m", revision],
+        check=True, env={**os.environ, **identity},
+    )
 
 
 if __name__ == "__main__":

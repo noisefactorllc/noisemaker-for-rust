@@ -12,6 +12,7 @@ import re
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import zlib
@@ -295,21 +296,122 @@ def _oracle_revision(js_path: Path) -> str:
     raise SystemExit(f"oracle snapshot declares no UPSTREAM_REVISION: {snapshot}")
 
 
-def _verify_oracle_revision(js_path: Path) -> str:
+def _contract_commit(
+    checkout: Path, revision: str, start: str = "HEAD"
+) -> str | None:
+    """Newest commit reachable from ``start`` whose snapshot declares ``revision``."""
+    try:
+        log = subprocess.run(
+            ["git", "-C", str(checkout), "log", start, f"-S{revision}", "--format=%H",
+             "--", "src/effects/generated/upstream-snapshot.js"],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    for commit in log.stdout.decode("utf-8", "replace").split():
+        try:
+            show = subprocess.run(
+                ["git", "-C", str(checkout), "show",
+                 f"{commit}:src/effects/generated/upstream-snapshot.js"],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        if f'export const UPSTREAM_REVISION = "{revision}"' in show.stdout.decode(
+            "utf-8", "replace"
+        ):
+            return commit
+    return None
+
+
+def _deepen_oracle_history(checkout: Path, revision: str) -> str | None:
+    """Fetch history from the oracle checkout's origin and resolve ``revision``.
+
+    A CI oracle checkout is shallow and pinned at a revision that may predate
+    the contract revision, so the contract-revision commit is a descendant of
+    the checked-out head and a walk from HEAD cannot reach it. The fetch
+    source is the checkout's own origin remote, the same noisemaker-for-cpu
+    repository the gate checks out. The search then walks the fetched main
+    ref, where descendant commits are reachable. Returns the resolved commit,
+    or None when the fetch fails or the fetched history does not declare the
+    revision.
+    """
+    starts = ("refs/remotes/origin/main", "FETCH_HEAD")
+    for _depth in (32, 128, 512):
+        try:
+            subprocess.run(
+                ["git", "-C", str(checkout), "fetch", "--quiet",
+                 "--depth", str(_depth), "origin", "main"],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        for start in starts:
+            commit = _contract_commit(checkout, revision, start)
+            if commit is not None:
+                return commit
+    return None
+
+
+def _extract_oracle(checkout: Path, commit: str) -> Path:
+    """Extract the oracle checkout at ``commit`` into a regular directory."""
+    target = Path(tempfile.gettempdir()) / "noisemaker-oracle" / commit[:12]
+    snapshot = target / "src" / "effects" / "generated" / "upstream-snapshot.js"
+    cli = target / "bin" / "noisemaker-cpu.js"
+    if snapshot.is_file() and cli.is_file():
+        return target
+    target.mkdir(parents=True, exist_ok=True)
+    tarball = target.parent / f"{target.name}.tar"
+    with tarball.open("wb") as handle:
+        subprocess.run(
+            ["git", "-C", str(checkout), "archive", commit],
+            check=True, stdout=handle, stderr=subprocess.DEVNULL,
+        )
+    with tarfile.open(tarball) as tar:
+        tar.extractall(target)
+    tarball.unlink()
+    if not (snapshot.is_file() and cli.is_file()):
+        raise SystemExit(
+            f"oracle extraction at the contract revision lacks a usable oracle: {target}"
+        )
+    return target
+
+
+def _verify_oracle_revision(js_path: Path) -> Path:
     """Fail closed unless the oracle snapshot pins the contract revision.
 
     A stale oracle checkout would render a passing comparison against
     noisemaker sources this port does not publish a contract revision for.
+    When the checked-out snapshot is stale, the oracle resolves from the
+    oracle checkout's own git history at the contract revision, extracted
+    with git archive into a regular directory, as scripts/parity-summary
+    resolves it. The pinned revision may predate the contract revision, so
+    the resolution also walks the checkout's fetched origin main ref, where
+    the contract-revision commit is a descendant of the checked-out head. A
+    checkout whose history cannot reach the contract revision fails closed
+    before rendering. Returns the oracle CLI to render with.
     """
     contract_revision = _contract_revision()
     oracle_revision = _oracle_revision(js_path)
-    if oracle_revision != contract_revision:
+    if oracle_revision == contract_revision:
+        return js_path
+    checkout = js_path.resolve().parents[1]
+    commit = _contract_commit(checkout, contract_revision)
+    if commit is None and (checkout / ".git").is_dir():
+        commit = _deepen_oracle_history(checkout, contract_revision)
+    if commit is None:
         raise SystemExit(
             f"oracle snapshot revision {oracle_revision} does not match the "
             f"published parameter-contract revision {contract_revision}; "
             "check out the oracle at the contract revision before running the gate"
         )
-    return oracle_revision
+    resolved = _extract_oracle(checkout, commit)
+    print(
+        f"oracle snapshot revision {oracle_revision} does not match the contract "
+        f"revision {contract_revision}; rendering against the resolved oracle "
+        f"at {commit[:12]} from the oracle repository history"
+    )
+    return resolved / "bin" / "noisemaker-cpu.js"
 
 
 def _catalog() -> dict:
@@ -1077,7 +1179,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_oracle:
         if args.js is None:
             parser.error("--js is required for --check-oracle")
-        print(f"oracle revision verified: {_verify_oracle_revision(args.js)}")
+        resolved = _verify_oracle_revision(args.js)
+        print(f"oracle revision verified: {_oracle_revision(resolved)}")
         return 0
 
     if args.schema_test:
@@ -1096,8 +1199,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("timeout/size must be positive and time must be finite")
     # Fail closed before any rendering: the gate must not compare this port
     # against an oracle whose snapshot does not pin the published parameter
-    # contract revision.
-    _verify_oracle_revision(args.js)
+    # contract revision. A stale checkout resolves from the oracle repository
+    # history when reachable; render with the resolved oracle CLI.
+    args.js = _verify_oracle_revision(args.js)
     selected = sorted(catalog)
     if args.only:
         requested = set(args.only)
