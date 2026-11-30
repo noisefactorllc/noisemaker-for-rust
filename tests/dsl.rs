@@ -1147,3 +1147,58 @@ fn math_pi_evaluates_to_the_same_number_as_the_authority_parser_folds() {
         f64::from((std::f64::consts::PI * 4.0) as f32)
     );
 }
+
+#[test]
+fn string_parameters_with_choices_resolve_valid_values_and_reject_unknowns() {
+    let compile_text = |args: &str| {
+        let source = format!(
+            "search synth, filter\nsolid(color: #000).text({args}).write(o0)\nrender(o0)\n"
+        );
+        compile_dsl(&source, "text_choices.dsl")
+    };
+
+    for (args, param, expected) in [
+        ("font: textFont.sansSerif", "font", "sans-serif"),
+        ("font: sansSerif", "font", "sans-serif"),
+        ("font: \"sansSerif\"", "font", "sans-serif"),
+        ("font: \"sans-serif\"", "font", "sans-serif"),
+        ("font: nunito", "font", "Nunito"),
+        ("font: \"Nunito\"", "font", "Nunito"),
+        ("justify: left", "justify", "left"),
+        ("justify: textJustify.right", "justify", "right"),
+        ("justify: \"center\"", "justify", "center"),
+        (
+            "text: \"arbitrary text\", style: \"bold\"",
+            "text",
+            "arbitrary text",
+        ),
+    ] {
+        let plan = compile_text(args).unwrap_or_else(|err| panic!("{args}: {err}"));
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+            panic!("expected filter/text step");
+        };
+        assert_eq!(
+            params[param],
+            ParamValue::String(expected.into()),
+            "{args} -> {param}"
+        );
+    }
+
+    for (args, expected_param) in [
+        ("justify: \"bogus\"", "justify"),
+        ("justify: bogus", "justify"),
+        ("justify: textJustify.bogus", "justify"),
+        ("font: \"invalid_font\"", "font"),
+        ("font: bogus", "font"),
+        ("font: textFont.bogus", "font"),
+        ("font: textFont.Nunito", "font"),
+        ("font: \"\"", "font"),
+    ] {
+        let err = compile_text(args).expect_err(&format!("expected failure for {args}"));
+        assert!(
+            err.message.contains(expected_param) && err.message.contains("must be one of"),
+            "{args}: unexpected error: {}",
+            err.message
+        );
+    }
+}

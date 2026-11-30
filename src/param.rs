@@ -252,6 +252,31 @@ pub(crate) fn validate_parameter_vector(
     Ok(())
 }
 
+pub(crate) fn resolve_string_choice(
+    name: &str,
+    spec: &ParameterSpec,
+    value: &str,
+) -> Result<String, String> {
+    let Some(choices) = spec.metadata.get("choices").and_then(JsonValue::as_object) else {
+        return Ok(value.to_owned());
+    };
+    let key = value.rsplit('.').next().unwrap_or(value);
+    if let Some(mapped) = choices.get(key).and_then(JsonValue::as_str) {
+        return Ok(mapped.to_owned());
+    }
+    if choices.values().any(|item| item.as_str() == Some(value)) {
+        return Ok(value.to_owned());
+    }
+    let valid: Vec<&str> = choices
+        .iter()
+        .filter_map(|(choice, mapped)| mapped.as_str().map(|_| choice.as_str()))
+        .collect();
+    Err(format!(
+        "Parameter {name:?} must be one of {}",
+        valid.join(", ")
+    ))
+}
+
 fn invalid_parameter(name: &str, detail: impl Into<String>) -> RenderError {
     RenderError::InvalidParameter {
         message: format!("Parameter {name:?} {}", detail.into()),
@@ -407,7 +432,11 @@ fn coerce(
             Ok(Value::Bool(boolean))
         }
         "string" => match value {
-            ParamValue::String(_) => Ok(Value::Int(0)),
+            ParamValue::String(value) => {
+                resolve_string_choice(name, spec, value)
+                    .map_err(|message| RenderError::InvalidParameter { message })?;
+                Ok(Value::Int(0))
+            }
             _ => Err(bad()),
         },
         other => Err(invalid_parameter(
@@ -459,4 +488,88 @@ fn parse_hex(value: &str) -> Result<Vec<f32>, String> {
                 .map_err(|_| format!("has invalid color {value:?}"))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::effect_catalog;
+
+    #[test]
+    fn normalize_parameters_validates_string_choices_on_filter_text() {
+        let effect = &effect_catalog().unwrap().effects["filter/text"];
+        let font = &effect.params["font"];
+        let justify = &effect.params["justify"];
+        let text = &effect.params["text"];
+
+        assert_eq!(
+            resolve_string_choice("font", font, "textFont.sansSerif").unwrap(),
+            "sans-serif"
+        );
+        assert_eq!(
+            resolve_string_choice("font", font, "sansSerif").unwrap(),
+            "sans-serif"
+        );
+        assert_eq!(
+            resolve_string_choice("font", font, "sans-serif").unwrap(),
+            "sans-serif"
+        );
+        assert_eq!(
+            resolve_string_choice("font", font, "nunito").unwrap(),
+            "Nunito"
+        );
+        assert_eq!(
+            resolve_string_choice("font", font, "Nunito").unwrap(),
+            "Nunito"
+        );
+        assert_eq!(
+            resolve_string_choice("justify", justify, "textJustify.left").unwrap(),
+            "left"
+        );
+        assert_eq!(
+            resolve_string_choice("text", text, "anything").unwrap(),
+            "anything"
+        );
+
+        for (name, spec, bad) in [
+            ("font", font, "invalid_font"),
+            ("font", font, "textFont.bogus"),
+            ("font", font, "textFont.Nunito"),
+            ("font", font, ""),
+            ("justify", justify, "bogus"),
+            ("justify", justify, "textJustify.bogus"),
+            ("justify", justify, ""),
+        ] {
+            let err = resolve_string_choice(name, spec, bad).unwrap_err();
+            assert!(
+                err.contains(name) && err.contains("must be one of"),
+                "{name}={bad:?}: {err}"
+            );
+            let norm_err = normalize_parameters(
+                effect,
+                &BTreeMap::from([(name.into(), ParamValue::String(bad.into()))]),
+                1,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(norm_err, RenderError::InvalidParameter { .. }),
+                "{name}={bad:?}: {norm_err:?}"
+            );
+        }
+
+        assert!(
+            normalize_parameters(
+                effect,
+                &BTreeMap::from([
+                    (
+                        "font".into(),
+                        ParamValue::String("textFont.sansSerif".into())
+                    ),
+                    ("justify".into(), ParamValue::String("right".into())),
+                ]),
+                1,
+            )
+            .is_ok()
+        );
+    }
 }

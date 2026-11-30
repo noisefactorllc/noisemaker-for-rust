@@ -9,7 +9,7 @@ use super::{
 use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
 use crate::catalog::{EffectCatalog, EffectDefinition, ParameterSpec, effect_catalog};
-use crate::param::{validate_parameter_number, validate_parameter_vector};
+use crate::param::{resolve_string_choice, validate_parameter_number, validate_parameter_vector};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceBinding {
@@ -1135,7 +1135,9 @@ fn apply_parameter(
             let Evaluated::String(value) = value else {
                 return Err(fail("must be a string".into()));
             };
-            params.insert(name.into(), ParamValue::String(value));
+            let normalized = resolve_string_choice(name, spec, &value)
+                .map_err(|message| DslError::new(message, loc))?;
+            params.insert(name.into(), ParamValue::String(normalized));
         }
         "volume" | "geometry" => {
             let Evaluated::String(value) = value else {

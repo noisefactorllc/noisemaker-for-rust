@@ -761,3 +761,116 @@ fn unsupported_realtime_input_warns_and_uses_the_offline_default() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn cli_validates_string_choices_on_run_and_apply() {
+    let root = temp_dir("string-choices");
+    let input = root.join("input.png");
+    let generated = cli()
+        .args([
+            "generate",
+            "synth/solid",
+            "--width",
+            "8",
+            "--height",
+            "8",
+            "--output",
+        ])
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+
+    for (case, dsl) in [
+        (
+            "justify-bogus",
+            "search synth, filter\nnoise(seed: 1).text(justify: \"bogus\").write(o0)\nrender(o0)\n",
+        ),
+        (
+            "font-invalid",
+            "search synth, filter\nnoise(seed: 1).text(font: \"invalid_font\").write(o0)\nrender(o0)\n",
+        ),
+        (
+            "font-bare-invalid",
+            "search synth, filter\nnoise(seed: 1).text(font: bogus).write(o0)\nrender(o0)\n",
+        ),
+    ] {
+        let source = root.join(format!("{case}.dsl"));
+        let out = root.join(format!("{case}.png"));
+        fs::write(&source, dsl).unwrap();
+        let output = cli()
+            .arg("run")
+            .arg(&source)
+            .args(["--width", "8", "--height", "8", "--output"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{case} should fail");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("must be one of"),
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    for param in ["justify=bogus", "font=invalid_font", "font=textFont.bogus"] {
+        let out = root.join("invalid-apply.png");
+        let output = cli()
+            .args(["apply", "filter/text"])
+            .arg(&input)
+            .args(["--param", param, "--output"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "apply {param} should fail");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("must be one of"),
+            "apply {param}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let valid_dsl = root.join("valid.dsl");
+    let valid_run_out = root.join("valid-run.png");
+    fs::write(
+        &valid_dsl,
+        "search synth, filter\nnoise(seed: 1).text(font: textFont.sansSerif, justify: left).write(o0)\nrender(o0)\n",
+    )
+    .unwrap();
+    let valid_run = cli()
+        .arg("run")
+        .arg(&valid_dsl)
+        .args(["--width", "8", "--height", "8", "--output"])
+        .arg(&valid_run_out)
+        .output()
+        .unwrap();
+    assert!(
+        valid_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&valid_run.stderr)
+    );
+    assert_png(&valid_run_out, 8, 8);
+
+    let valid_apply_out = root.join("valid-apply.png");
+    let valid_apply = cli()
+        .args(["apply", "filter/text"])
+        .arg(&input)
+        .args([
+            "--param",
+            "font=textFont.sansSerif",
+            "--param",
+            "justify=right",
+            "--output",
+        ])
+        .arg(&valid_apply_out)
+        .output()
+        .unwrap();
+    assert!(
+        valid_apply.status.success(),
+        "{}",
+        String::from_utf8_lossy(&valid_apply.stderr)
+    );
+    assert_png(&valid_apply_out, 8, 8);
+
+    fs::remove_dir_all(root).unwrap();
+}
