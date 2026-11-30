@@ -155,14 +155,17 @@ class GuardBehaviorTest(unittest.TestCase):
     def test_missing_oracle_fails_loudly(self) -> None:
         import argparse
         import tempfile
+        from unittest.mock import patch
 
         module = self._load_entrypoint()
         args = argparse.Namespace(js=None)
         with tempfile.TemporaryDirectory() as temporary:
             # An empty candidate list models an environment with no oracle
-            # checkout anywhere, independent of this machine's layout.
-            with self.assertRaises(SystemExit) as raised:
-                module._oracle_checkout(args, candidates=[Path(temporary)])
+            # checkout anywhere. With the clone fallback unavailable, the
+            # entrypoint still fails loudly instead of rendering nothing.
+            with patch.object(module, "_clone_oracle_checkout", return_value=None):
+                with self.assertRaises(SystemExit) as raised:
+                    module._oracle_checkout(args, candidates=[Path(temporary)])
         self.assertIn("no noisemaker-for-cpu oracle checkout found", str(raised.exception))
 
 
@@ -184,7 +187,7 @@ class OracleResolutionTest(unittest.TestCase):
     def _commit_checkout(root: Path, revision: str, message: str) -> None:
         import subprocess
 
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.name", "test"], cwd=root, check=True)
         (root / "bin").mkdir(exist_ok=True)
@@ -257,6 +260,39 @@ class OracleResolutionTest(unittest.TestCase):
             self.assertEqual(module._extract_oracle(checkout, commit), resolved)
             self.assertEqual(module._oracle_revision(resolved), "b" * 40)
             self.assertNotEqual(resolved, head)
+
+    def test_missing_oracle_clones_from_the_oracle_origin(self) -> None:
+        import argparse
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+
+        module = self._load_entrypoint()
+        args = argparse.Namespace(js=None)
+        contract = json.loads(
+            (ROOT / "scripts" / "upstream-param-contract.json").read_text()
+        )["revision"]
+        with tempfile.TemporaryDirectory() as temp:
+            origin = Path(temp) / "origin"
+            origin.mkdir()
+            self._commit_checkout(origin, "1" * 40, "stale")
+            self._commit_checkout(origin, contract, "contract")
+            checkout = Path(temp) / "checkout"
+            subprocess.run(["git", "clone", "-q", str(origin), str(checkout)], check=True)
+            stale = subprocess.run(
+                ["git", "rev-parse", "HEAD~1"], cwd=checkout, check=True,
+                stdout=subprocess.PIPE,
+            ).stdout.decode().strip()
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", stale], cwd=checkout, check=True
+            )
+            module._ORACLE_EXTRACT_ROOT = Path(temp) / "extract"
+            # The checkout is detached at the stale snapshot, so its own HEAD
+            # history cannot reach the contract revision; the clone fallback
+            # supplies the checkout and the fetched origin main resolves it.
+            with patch.object(module, "_clone_oracle_checkout", return_value=checkout):
+                resolved = module._oracle_checkout(args, candidates=[])
+            self.assertEqual(module._oracle_revision(resolved), contract)
 
     def test_checkout_resolution_prefers_the_contract_revision(self) -> None:
         import argparse
