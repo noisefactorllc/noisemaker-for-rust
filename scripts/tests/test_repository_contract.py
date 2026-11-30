@@ -132,5 +132,18 @@ class WeeklySweepWorkflowTest(unittest.TestCase):
         self.assertNotIn("--only", self.gate[0], "the sweep covers the whole catalog")
 
 
+class OraclePinTest(unittest.TestCase):
+    """Every rendered-parity job checks out the same pinned CPU oracle."""
+
+    PIN = r"repository: noisefactorllc/noisemaker-for-cpu\n\s+ref: ([0-9a-f]{40})\n"
+
+    def test_all_four_oracle_checkouts_pin_one_revision(self):
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        export_kit = (ROOT / ".github" / "workflows" / "export-kit.yml").read_text(encoding="utf-8")
+        refs = re.findall(self.PIN, ci) + re.findall(self.PIN, export_kit)
+        self.assertEqual(len(refs), 4, "every parity job must check out the pinned oracle")
+        self.assertEqual(len(set(refs)), 1, "every parity job must pin the same oracle revision")
+
+
 if __name__ == "__main__":
     unittest.main()

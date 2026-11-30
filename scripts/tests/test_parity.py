@@ -386,33 +386,87 @@ class SweepValidationTest(unittest.TestCase):
         self.assertEqual(compare.call_args.args[4], args.rust_sequence)
 
     def test_sweep_with_frames_requires_sequence_binary(self):
-        with patch.object(parity, "_sweep_main", return_value=0) as sweep, \
-             contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit) as failure:
-                parity.main([
-                    "--rust", "/tmp/other-target/debug/noisemaker-rs",
-                    "--js", "/tmp/oracle/bin/noisemaker-cpu.js",
-                    "--only", "filter/feedback", "--sweep",
-                ])
-        self.assertEqual(failure.exception.code, 2)
-        self.assertIn("--rust-sequence", stderr.getvalue())
-        sweep.assert_not_called()
+        with TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+            snapshot = checkout / "src" / "effects" / "generated"
+            snapshot.mkdir(parents=True)
+            (snapshot / "upstream-snapshot.js").write_text(
+                f'export const UPSTREAM_REVISION = "{parity._contract_revision()}"\n'
+            )
+            with patch.object(parity, "_sweep_main", return_value=0) as sweep, \
+                 contextlib.redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as failure:
+                    parity.main([
+                        "--rust", "/tmp/other-target/debug/noisemaker-rs",
+                        "--js", str(checkout / "bin" / "noisemaker-cpu.js"),
+                        "--only", "filter/feedback", "--sweep",
+                    ])
+            self.assertEqual(failure.exception.code, 2)
+            self.assertIn("--rust-sequence", stderr.getvalue())
+            sweep.assert_not_called()
 
     def test_non_frame_sweep_does_not_require_sequence_binary(self):
-        with patch.object(parity, "_sweep_main", return_value=0) as sweep:
-            result = parity.main([
-                "--rust", "/tmp/other-target/debug/noisemaker-rs",
-                "--js", "/tmp/oracle/bin/noisemaker-cpu.js",
-                "--only", "synth/gradient", "--sweep",
-            ])
-        self.assertEqual(result, 0)
-        self.assertIsNone(sweep.call_args.args[0].rust_sequence)
+        with TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+            snapshot = checkout / "src" / "effects" / "generated"
+            snapshot.mkdir(parents=True)
+            (snapshot / "upstream-snapshot.js").write_text(
+                f'export const UPSTREAM_REVISION = "{parity._contract_revision()}"\n'
+            )
+            with patch.object(parity, "_sweep_main", return_value=0) as sweep:
+                result = parity.main([
+                    "--rust", "/tmp/other-target/debug/noisemaker-rs",
+                    "--js", str(checkout / "bin" / "noisemaker-cpu.js"),
+                    "--only", "synth/gradient", "--sweep",
+                ])
+            self.assertEqual(result, 0)
+            self.assertIsNone(sweep.call_args.args[0].rust_sequence)
 
     def test_sequence_timings_require_one_finite_value_per_frame(self):
         self.assertEqual(parity._sequence_timings("[0.1,0.2,0.3]", 3, "Rust"), [0.1, 0.2, 0.3])
         for output in ("[0.1,0.2]", "[0.1,-1,0.3]", "bad"):
             with self.assertRaisesRegex(ValueError, "invalid timings"):
                 parity._sequence_timings(output, 3, "Rust")
+
+
+class OracleRevisionTest(unittest.TestCase):
+    """The rendered-parity gate fails closed on a stale oracle snapshot."""
+
+    def stage_oracle(self, revision: str) -> Path:
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        checkout = Path(root.name)
+        snapshot = checkout / "src" / "effects" / "generated"
+        snapshot.mkdir(parents=True)
+        (snapshot / "upstream-snapshot.js").write_text(
+            f'export const UPSTREAM_REVISION = "{revision}"\n'
+        )
+        return checkout / "bin" / "noisemaker-cpu.js"
+
+    def test_missing_snapshot_fails_closed_before_rendering(self):
+        with TemporaryDirectory() as temporary:
+            js = Path(temporary) / "bin" / "noisemaker-cpu.js"
+            with self.assertRaisesRegex(SystemExit, "no generated snapshot"):
+                parity._verify_oracle_revision(js)
+
+    def test_mismatched_snapshot_names_both_revisions(self):
+        js = self.stage_oracle("1faed961be169863e84fd719a4ca85c27a8b1322")
+        with self.assertRaisesRegex(
+            SystemExit, "does not match the published parameter-contract revision"
+        ):
+            parity._verify_oracle_revision(js)
+
+    def test_matching_snapshot_is_verified(self):
+        js = self.stage_oracle(parity._contract_revision())
+        self.assertEqual(parity._verify_oracle_revision(js), parity._contract_revision())
+
+    def test_check_oracle_mode_verifies_the_contract_revision(self):
+        js = self.stage_oracle(parity._contract_revision())
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(parity.main(["--check-oracle", "--js", str(js)]), 0)
+        self.assertIn(
+            f"oracle revision verified: {parity._contract_revision()}", stdout.getvalue()
+        )
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "src/generated/catalog.json"
+CONTRACT_PATH = ROOT / "scripts" / "upstream-param-contract.json"
 TOLERANCE = 0
 OVERLAY_READY_IDS = {
     "filter/fibers",
@@ -269,6 +270,46 @@ def _sweep_plan(catalog: dict) -> dict[str, list[dict]]:
         cases.sort(key=lambda case: case["id"])
         plan[effect_id] = cases
     return plan
+
+
+def _contract_revision() -> str:
+    """The noisemaker revision this port's published parameter contract describes."""
+    contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    revision = contract.get("revision")
+    if not isinstance(revision, str) or not revision:
+        raise SystemExit(f"parameter contract has no revision: {CONTRACT_PATH}")
+    return revision
+
+
+def _oracle_revision(js_path: Path) -> str:
+    """Read UPSTREAM_REVISION from the oracle checkout's generated snapshot."""
+    snapshot = js_path.resolve().parents[1] / "src" / "effects" / "generated" / "upstream-snapshot.js"
+    if not snapshot.is_file():
+        raise SystemExit(f"oracle checkout has no generated snapshot: {snapshot}")
+    for line in snapshot.read_text(encoding="utf-8").splitlines():
+        if line.startswith("export const UPSTREAM_REVISION"):
+            revision = line.split('"')[1]
+            if revision:
+                return revision
+            break
+    raise SystemExit(f"oracle snapshot declares no UPSTREAM_REVISION: {snapshot}")
+
+
+def _verify_oracle_revision(js_path: Path) -> str:
+    """Fail closed unless the oracle snapshot pins the contract revision.
+
+    A stale oracle checkout would render a passing comparison against
+    noisemaker sources this port does not publish a contract revision for.
+    """
+    contract_revision = _contract_revision()
+    oracle_revision = _oracle_revision(js_path)
+    if oracle_revision != contract_revision:
+        raise SystemExit(
+            f"oracle snapshot revision {oracle_revision} does not match the "
+            f"published parameter-contract revision {contract_revision}; "
+            "check out the oracle at the contract revision before running the gate"
+        )
+    return oracle_revision
 
 
 def _catalog() -> dict:
@@ -1024,10 +1065,20 @@ def main(argv: list[str] | None = None) -> int:
         "--sweep", action="store_true",
         help="also run the bounded non-default parameter sweep and stateful multi-frame sequences",
     )
+    parser.add_argument(
+        "--check-oracle", action="store_true",
+        help="verify that the oracle snapshot pins the published parameter-contract revision and exit",
+    )
     parser.add_argument("--schema-test", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--schema-fault", choices=["delta", "reason"], help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     catalog = _catalog()
+
+    if args.check_oracle:
+        if args.js is None:
+            parser.error("--js is required for --check-oracle")
+        print(f"oracle revision verified: {_verify_oracle_revision(args.js)}")
+        return 0
 
     if args.schema_test:
         report = _schema_report(args.schema_fault)
@@ -1043,6 +1094,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rust and --js are required")
     if args.timeout <= 0 or args.size <= 0 or not math.isfinite(args.time):
         parser.error("timeout/size must be positive and time must be finite")
+    # Fail closed before any rendering: the gate must not compare this port
+    # against an oracle whose snapshot does not pin the published parameter
+    # contract revision.
+    _verify_oracle_revision(args.js)
     selected = sorted(catalog)
     if args.only:
         requested = set(args.only)

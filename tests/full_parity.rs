@@ -122,12 +122,32 @@ fn production_rust_sources_never_delegate_to_oracle_processes() {
 #[test]
 fn parity_invokes_both_cli_processes_and_classifies_invalid_png_and_timeout_as_errors() {
     let root = temp_dir("fake-clis");
+    // The gate fails closed unless the fake oracle pins the contract revision.
+    let contract = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/upstream-param-contract.json"
+    ))
+    .unwrap();
+    let contract_revision = serde_json::from_str::<Value>(&contract).unwrap()["revision"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let snapshot = root.join("src/effects/generated");
+    fs::create_dir_all(&snapshot).unwrap();
+    fs::write(
+        snapshot.join("upstream-snapshot.js"),
+        format!("export const UPSTREAM_REVISION = \"{contract_revision}\"\n"),
+    )
+    .unwrap();
     let rust_ok = root.join("rust-ok");
     executable(
         &rust_ok,
         "#!/bin/sh\ninput=\noutput=\nwhile [ $# -gt 0 ]; do\n case \"$1\" in\n  --input) input=$2; shift 2;;\n  --output) output=$2; shift 2;;\n  *) shift;;\n esac\ndone\ncp \"$input\" \"$output\"\n",
     );
-    let js_ok = root.join("js-ok.mjs");
+    // The gate resolves the checkout from --js's parent's parent, exactly like
+    // the production bin/noisemaker-cpu.js layout.
+    fs::create_dir_all(root.join("bin")).unwrap();
+    let js_ok = root.join("bin/js-ok.mjs");
     fs::write(
         &js_ok,
         "import fs from 'node:fs'; let input, output; for (let i=2;i<process.argv.length;i++) { if (process.argv[i] === '--input') input=process.argv[++i]; else if (process.argv[i] === '--output') output=process.argv[++i]; } fs.copyFileSync(input, output);",
