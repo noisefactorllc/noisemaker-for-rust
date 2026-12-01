@@ -168,8 +168,16 @@ def _deepen_oracle_history(checkout: Path, revision: str) -> str | None:
     return None
 
 
-def _oracle_checkout(args: argparse.Namespace, candidates: list[Path] | None = None) -> Path:
-    """Resolve the oracle checkout; ``candidates`` overrides the search list."""
+def _oracle_checkout(
+    args: argparse.Namespace, candidates: list[Path] | None = None,
+    allow_resolution: bool = False,
+) -> Path:
+    """Resolve the oracle checkout; ``candidates`` overrides the search list.
+
+    A supplied checkout whose snapshot does not pin the contract revision
+    fails closed. Only the freshly cloned fallback may resolve the
+    contract-revision oracle from the clone's own history.
+    """
     if candidates is None:
         candidates = []
         if args.js is not None:
@@ -185,12 +193,19 @@ def _oracle_checkout(args: argparse.Namespace, candidates: list[Path] | None = N
         if snapshot.is_file() and cli.is_file():
             if _oracle_revision(candidate) == contract_revision:
                 return candidate
-            # The checkout's snapshot does not pin the contract revision:
-            # resolve the oracle from the checkout's own history at the
+            # The checkout's snapshot does not pin the contract revision.
+            # A supplied checkout fails closed here; the clone fallback
+            # resolves the oracle from the clone's own history at the
             # contract revision, deepening from its own origin remote when
-            # the pinned revision predates the contract revision. A checkout
-            # whose history cannot reach that revision stays as-is and fails
+            # the head predates the contract revision. A clone whose
+            # history cannot reach that revision stays as-is and fails
             # closed in main().
+            if not allow_resolution:
+                raise SystemExit(
+                    f"oracle snapshot revision {_oracle_revision(candidate)} does "
+                    f"not match the published parameter-contract revision "
+                    f"{contract_revision}: {candidate}"
+                )
             commit = _contract_commit(candidate, contract_revision)
             if commit is None and (candidate / ".git").is_dir():
                 commit = _deepen_oracle_history(candidate, contract_revision)
@@ -199,7 +214,7 @@ def _oracle_checkout(args: argparse.Namespace, candidates: list[Path] | None = N
             return candidate
     cloned = _clone_oracle_checkout()
     if cloned is not None:
-        return _oracle_checkout(args, [cloned])
+        return _oracle_checkout(args, [cloned], allow_resolution=True)
     raise SystemExit(
         "no noisemaker-for-cpu oracle checkout found; set NOISEMAKER_JS_CPU_DIR "
         "or pass --js <checkout>/bin/noisemaker-cpu.js"

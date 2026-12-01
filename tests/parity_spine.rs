@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use noisemaker_cpu::{ParamValue, RenderOptions, Surface, decode_png, encode_png, render_effect};
@@ -65,92 +64,7 @@ fn snapshot_revision(checkout: &Path) -> Option<String> {
     None
 }
 
-fn git_output(checkout: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(checkout)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn contract_commit(checkout: &Path, revision: &str, start: &str) -> Option<String> {
-    let log = git_output(
-        checkout,
-        &[
-            "log",
-            start,
-            &format!("-S{revision}"),
-            "--format=%H",
-            "--",
-            SNAPSHOT,
-        ],
-    )?;
-    for commit in log.split_whitespace() {
-        let Some(show) = git_output(checkout, &["show", &format!("{commit}:{SNAPSHOT}")]) else {
-            continue;
-        };
-        if show.contains(&format!("export const UPSTREAM_REVISION = \"{revision}\"")) {
-            return Some(commit.to_string());
-        }
-    }
-    None
-}
-
-fn extract_oracle(checkout: &Path, commit: &str) -> PathBuf {
-    let target = std::env::temp_dir()
-        .join("noisemaker-oracle")
-        .join(&commit[..12]);
-    if target.join(SNAPSHOT).is_file() && target.join("bin/noisemaker-cpu.js").is_file() {
-        return target;
-    }
-    fs::create_dir_all(&target).expect("oracle extraction directory is creatable");
-    let archive = Command::new("git")
-        .arg("-C")
-        .arg(checkout)
-        .args(["archive", commit])
-        .output()
-        .expect("git archive runs");
-    assert!(
-        archive.status.success(),
-        "git archive {commit} failed: {}",
-        String::from_utf8_lossy(&archive.stderr)
-    );
-    let tarball = std::env::temp_dir().join(format!("noisemaker-oracle-{}.tar", &commit[..12]));
-    fs::write(&tarball, &archive.stdout).expect("oracle archive is writable");
-    let extracted = Command::new("tar")
-        .arg("-xf")
-        .arg(&tarball)
-        .arg("-C")
-        .arg(&target)
-        .output()
-        .expect("tar runs");
-    let _ = fs::remove_file(&tarball);
-    assert!(
-        extracted.status.success(),
-        "oracle extraction failed: {}",
-        String::from_utf8_lossy(&extracted.stderr)
-    );
-    assert!(
-        target.join(SNAPSHOT).is_file() && target.join("bin/noisemaker-cpu.js").is_file(),
-        "oracle extraction at the contract revision lacks a usable oracle: {}",
-        target.display()
-    );
-    target
-}
-
 fn resolve_oracle_at_contract_revision(directory: PathBuf) -> PathBuf {
-    // Tests run in parallel threads; serialize the git history search and
-    // fetch so two threads do not contend for the checkout's git locks.
-    static GATE: OnceLock<Mutex<()>> = OnceLock::new();
-    let _gate = GATE
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let contract = contract_revision();
     let oracle_revision = snapshot_revision(&directory).unwrap_or_else(|| {
         panic!(
@@ -158,48 +72,13 @@ fn resolve_oracle_at_contract_revision(directory: PathBuf) -> PathBuf {
             directory.display()
         )
     });
-    if oracle_revision == contract {
-        return directory;
-    }
-    // The pinned revision may predate the contract revision, so the
-    // contract-revision commit is a descendant of the checked-out head. The
-    // checkout's own history cannot reach it; deepen the checkout from its
-    // own origin remote and search the fetched main ref.
-    let mut commit = contract_commit(&directory, &contract, "HEAD");
-    if commit.is_none() && directory.join(".git").exists() {
-        for depth in ["32", "128", "512"] {
-            if git_output(
-                &directory,
-                &["fetch", "--quiet", "--depth", depth, "origin", "main"],
-            )
-            .is_none()
-            {
-                break;
-            }
-            for start in ["refs/remotes/origin/main", "FETCH_HEAD"] {
-                commit = contract_commit(&directory, &contract, start);
-                if commit.is_some() {
-                    break;
-                }
-            }
-            if commit.is_some() {
-                break;
-            }
-        }
-    }
-    let Some(commit) = commit else {
-        panic!(
-            "oracle snapshot revision {oracle_revision} does not match the published \
-             parameter-contract revision {contract}; check out the oracle at the contract \
-             revision before running the gate"
-        );
-    };
-    println!(
-        "oracle snapshot revision {oracle_revision} does not match the contract revision \
-         {contract}; rendering against the resolved oracle at {} from the oracle repository history",
-        &commit[..12]
+    assert_eq!(
+        oracle_revision, contract,
+        "oracle snapshot revision {oracle_revision} does not match the published \
+         parameter-contract revision {contract}; check out the oracle at the contract \
+         revision before running the gate"
     );
-    extract_oracle(&directory, &commit)
+    directory
 }
 
 fn options() -> RenderOptions {

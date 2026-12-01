@@ -294,7 +294,7 @@ class OracleResolutionTest(unittest.TestCase):
                 resolved = module._oracle_checkout(args, candidates=[])
             self.assertEqual(module._oracle_revision(resolved), contract)
 
-    def test_checkout_resolution_prefers_the_contract_revision(self) -> None:
+    def test_supplied_checkout_fails_closed_on_a_mismatched_snapshot(self) -> None:
         import argparse
         import subprocess
         import tempfile
@@ -311,15 +311,21 @@ class OracleResolutionTest(unittest.TestCase):
             )["revision"]
             self._commit_checkout(checkout, contract, "published contract")
             module._ORACLE_EXTRACT_ROOT = Path(temp) / "extract"
-            resolved = module._oracle_checkout(
-                argparse.Namespace(js=Path(checkout / "bin" / "noisemaker-cpu.js"))
-            )
-            self.assertEqual(module._oracle_revision(resolved), contract)
-            head = subprocess.run(
-                ["git", "rev-parse", "HEAD"], cwd=checkout, check=True,
+            # Detach the checkout at a head that does not pin the contract
+            # revision, so the supplied checkout fails closed instead of
+            # resolving from its history.
+            stale = subprocess.run(
+                ["git", "rev-parse", "HEAD~1"], cwd=checkout, check=True,
                 stdout=subprocess.PIPE,
             ).stdout.decode().strip()
-            self.assertNotEqual(resolved, head)
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", stale], cwd=checkout, check=True
+            )
+            with self.assertRaises(SystemExit) as raised:
+                module._oracle_checkout(
+                    argparse.Namespace(js=Path(checkout / "bin" / "noisemaker-cpu.js"))
+                )
+            self.assertIn("does not match the published", str(raised.exception))
 
 
 if __name__ == "__main__":
