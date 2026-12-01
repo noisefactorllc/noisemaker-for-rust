@@ -803,7 +803,7 @@ fn execute_effect_bundle_with_state(
     let normalizer = if persistent.mode == StepMode::Direct {
         normalize_parameters
     } else {
-        crate::param::normalize_graph_parameters
+        crate::param::normalize_plan_graph_parameters
     };
     let mut normalized = normalizer(effect, &params, options.seed)?;
     // Upstream binds a surface parameter's declared `colorModeUniform` to 1
@@ -947,7 +947,8 @@ fn execute_effect_bundle_with_state(
             } else {
                 let owner = target.owner;
                 let params = resolve_effect_automation(owner, &target.params, options.time);
-                values = crate::param::normalize_graph_parameters(owner, &params, options.seed)?;
+                values =
+                    crate::param::normalize_plan_graph_parameters(owner, &params, options.seed)?;
                 (owner, &values.values)
             };
             let spec = definition
@@ -1723,7 +1724,7 @@ fn execute_iteration_group(
         inherit_group_state_size(index, definition, owner_state_size.as_ref(), &mut params);
         let params = resolve_effect_automation(definition, &params, options.time);
         let normalized =
-            crate::param::normalize_graph_parameters(definition, &params, options.seed)?;
+            crate::param::normalize_plan_graph_parameters(definition, &params, options.seed)?;
         for (name, spec) in &definition.textures {
             if is_particle_state_name(name) && !declared_particle_textures.contains_key(name) {
                 let target = particle_target(spec, &normalized.values, options)?;
@@ -1785,7 +1786,7 @@ fn execute_iteration_group(
             // per-iteration time the kernels receive.
             let params = resolve_effect_automation(definition, &params, frame.time);
             let normalized =
-                crate::param::normalize_graph_parameters(definition, &params, options.seed)?;
+                crate::param::normalize_plan_graph_parameters(definition, &params, options.seed)?;
             for (name, (owner, target)) in &mut declared_particle_textures {
                 if *owner == index {
                     *target =
@@ -2267,7 +2268,8 @@ fn zero_iteration_bundle(
     }
     if effect.domain == "volume-generator" {
         let params = resolve_effect_automation(effect, params, options.time);
-        let normalized = crate::param::normalize_graph_parameters(effect, &params, options.seed)?;
+        let normalized =
+            crate::param::normalize_plan_graph_parameters(effect, &params, options.seed)?;
         let resources = BTreeMap::new();
         let output = effect
             .output_tex3d

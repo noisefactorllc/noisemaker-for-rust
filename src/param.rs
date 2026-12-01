@@ -132,7 +132,13 @@ pub fn normalize_parameters(
     supplied: &BTreeMap<String, ParamValue>,
     render_seed: i32,
 ) -> Result<NormalizedParameters, RenderError> {
-    normalize_bindings(effect, supplied, render_seed, BindingMode::Standalone)
+    normalize_bindings(
+        effect,
+        supplied,
+        render_seed,
+        BindingMode::Standalone,
+        false,
+    )
 }
 
 // The graph binds one shader-visible key per parameter. In particular, a
@@ -145,12 +151,17 @@ pub(crate) fn graph_uniform_name<'a>(name: &'a str, spec: &'a ParameterSpec) -> 
         .unwrap_or(name)
 }
 
-pub(crate) fn normalize_graph_parameters(
+// A compiled DSL plan's parameters: the compiler passed direct non-finite
+// member/palette numbers and the nulls a let-bound non-finite or -0 argument
+// resolves to through enum validation, so the plan's render binding accepts
+// them, as the oracle's buildBindings does for compiled steps. The direct
+// parameter path (normalize_parameters) keeps strict validation.
+pub(crate) fn normalize_plan_graph_parameters(
     effect: &EffectDefinition,
     supplied: &BTreeMap<String, ParamValue>,
     render_seed: i32,
 ) -> Result<NormalizedParameters, RenderError> {
-    normalize_bindings(effect, supplied, render_seed, BindingMode::Graph)
+    normalize_bindings(effect, supplied, render_seed, BindingMode::Graph, true)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -164,6 +175,7 @@ fn normalize_bindings(
     supplied: &BTreeMap<String, ParamValue>,
     render_seed: i32,
     mode: BindingMode,
+    allow_non_finite: bool,
 ) -> Result<NormalizedParameters, RenderError> {
     // A joined group step inherits the owner's stateSize even when it declares
     // no stateSize param of its own: upstream's initializeGroupStepState
@@ -213,9 +225,16 @@ fn normalize_bindings(
                 spec,
                 Some(&ParamValue::Int(render_seed)),
                 keep_precision,
+                false,
             )?
         } else {
-            coerce(name, spec, supplied.get(name), keep_precision)?
+            coerce(
+                name,
+                spec,
+                supplied.get(name),
+                keep_precision,
+                allow_non_finite,
+            )?
         };
         // The packed GLSL block consumes f32 values. The native remap adapter
         // reads the semantic uniforms at the precision authored in the DSL.
@@ -374,6 +393,7 @@ fn coerce(
     spec: &ParameterSpec,
     supplied: Option<&ParamValue>,
     keep_precision: bool,
+    allow_non_finite: bool,
 ) -> Result<Value, RenderError> {
     // Validate numeric catalog defaults at their original f64 precision. A
     // round-trip through ParamValue::Float would move some decimal boundary
@@ -485,19 +505,21 @@ fn coerce(
             }))
         }
         "int" | "enum" | "member" | "palette" => {
-            // The DSL compiler passes a direct non-finite member/palette
-            // number and the null a let-bound non-finite or -0 argument
-            // resolves to through enum validation, matching the pinned
-            // reference compiler. The null renders as 0, as JavaScript's
-            // numeric coercion of null does; the non-finite number keeps its
-            // special value. Every other parameter type keeps strict
-            // validation, so an int or enum parameter rejects these values.
-            match (spec.parameter_type.as_str(), &value) {
-                ("member" | "palette", ParamValue::NonFinite(number)) => {
-                    return Ok(Value::Float(*number));
+            // Only a compiled DSL plan's member/palette parameters carry the
+            // direct non-finite Number and the JSON-cloned null the compiler
+            // passes through enum validation, matching the pinned reference
+            // compiler's allowNonFiniteNumber option. The direct parameter
+            // path keeps strict validation for every parameter type. The
+            // null renders as 0, as JavaScript's numeric coercion of null
+            // does; the non-finite number keeps its special value.
+            if allow_non_finite {
+                match (spec.parameter_type.as_str(), &value) {
+                    ("member" | "palette", ParamValue::NonFinite(number)) => {
+                        return Ok(Value::Float(*number));
+                    }
+                    ("member" | "palette", ParamValue::Null) => return Ok(Value::Int(0)),
+                    _ => {}
                 }
-                ("member" | "palette", ParamValue::Null) => return Ok(Value::Int(0)),
-                _ => {}
             }
             let number = match value {
                 ParamValue::Int(value) => f64::from(*value),
@@ -606,31 +628,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn direct_parameters_reject_nonfinite_and_null_values_outside_member_and_palette() {
-        // The DSL pass-through applies to member and palette parameters only;
-        // int and enum parameters keep finite-number, integer and range
-        // validation on the direct parameter path.
+    fn direct_parameters_reject_nonfinite_and_null_values_and_plans_accept_member_palette() {
+        // The direct parameter path keeps strict validation for every
+        // parameter type: the oracle's direct API rejects a non-finite or
+        // null member argument. Only a compiled DSL plan's binding accepts
+        // them, for member and palette parameters.
         let catalog = effect_catalog().unwrap();
         let perlin = &catalog.effects["synth/perlin"];
-        for value in [ParamValue::NonFinite(f64::INFINITY), ParamValue::Null] {
-            let supplied = BTreeMap::from([("octaves".into(), value)]);
-            assert!(normalize_parameters(perlin, &supplied, 1).is_err());
-        }
         let channel = &catalog.effects["filter/channel"];
-        let supplied = BTreeMap::from([("channel".into(), ParamValue::NonFinite(f64::INFINITY))]);
-        assert_eq!(
-            normalize_parameters(channel, &supplied, 1)
-                .unwrap()
-                .uniforms["channel"],
-            Value::Float(f64::INFINITY)
-        );
-        let supplied = BTreeMap::from([("channel".into(), ParamValue::Null)]);
-        assert_eq!(
-            normalize_parameters(channel, &supplied, 1)
-                .unwrap()
-                .uniforms["channel"],
-            Value::Int(0)
-        );
+        for value in [ParamValue::NonFinite(f64::INFINITY), ParamValue::Null] {
+            let supplied = BTreeMap::from([("octaves".into(), value.clone())]);
+            assert!(normalize_parameters(perlin, &supplied, 1).is_err());
+            let supplied = BTreeMap::from([("channel".into(), value.clone())]);
+            assert!(normalize_parameters(channel, &supplied, 1).is_err());
+            let graph = normalize_plan_graph_parameters(channel, &supplied, 1).unwrap();
+            match value {
+                ParamValue::NonFinite(_) => {
+                    assert_eq!(graph.uniforms["channel"], Value::Float(f64::INFINITY))
+                }
+                ParamValue::Null => assert_eq!(graph.uniforms["channel"], Value::Int(0)),
+                _ => unreachable!(),
+            }
+        }
     }
 
     #[test]
@@ -638,7 +657,7 @@ mod tests {
         let catalog = effect_catalog().unwrap();
         let perlin = &catalog.effects["synth/perlin"];
         let standalone = normalize_parameters(perlin, &BTreeMap::new(), 1).unwrap();
-        let graph = normalize_graph_parameters(perlin, &BTreeMap::new(), 1).unwrap();
+        let graph = normalize_plan_graph_parameters(perlin, &BTreeMap::new(), 1).unwrap();
         assert_eq!(standalone.uniforms["dimensions"], Value::Int(2));
         assert_eq!(graph.values["dimensions"], Value::Int(2));
         assert_eq!(graph.uniforms["DIMENSIONS"], Value::Int(2));
@@ -653,7 +672,7 @@ mod tests {
         ));
         let feedback = &catalog.effects["filter/feedback"];
         let standalone = normalize_parameters(feedback, &BTreeMap::new(), 1).unwrap();
-        let graph = normalize_graph_parameters(feedback, &BTreeMap::new(), 1).unwrap();
+        let graph = normalize_plan_graph_parameters(feedback, &BTreeMap::new(), 1).unwrap();
         assert!(!standalone.uniforms.contains_key("iterationCount"));
         assert_eq!(repeat_count(&json!("iterationCount"), &graph.uniforms), 60);
     }
@@ -666,7 +685,7 @@ mod tests {
             "zone7_bounds".into(),
             ParamValue::Vector64(vec![0.499999999, 0.2, 0.75, 1.0]),
         )]);
-        let graph = normalize_graph_parameters(remap, &supplied, 1).unwrap();
+        let graph = normalize_plan_graph_parameters(remap, &supplied, 1).unwrap();
         assert_eq!(
             graph.values["zone7_bounds"],
             Value::Vec(vec![0.5, 0.2, 0.75, 1.0])
@@ -693,7 +712,7 @@ mod tests {
             }
         })).unwrap();
         let standalone = normalize_parameters(&with_palette, &BTreeMap::new(), 1).unwrap();
-        let graph = normalize_graph_parameters(&with_palette, &BTreeMap::new(), 1).unwrap();
+        let graph = normalize_plan_graph_parameters(&with_palette, &BTreeMap::new(), 1).unwrap();
         assert_eq!(standalone.uniforms["shared"], Value::Int(1));
         assert_eq!(graph.uniforms["shared"], Value::Int(2));
         assert!(!standalone.uniforms.contains_key("paletteAmp"));
