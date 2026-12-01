@@ -23,6 +23,14 @@ pub enum ParamValue {
     // concrete number per render before normalization, as upstream's
     // CpuRenderer.effectParams does.
     Automation(AutomationValue),
+    /// A member/palette value the DSL compiler passes through validation: a
+    /// direct non-finite Number argument. Kept distinct from the numeric
+    /// variants so the direct parameter path keeps its strict validation.
+    NonFinite(f64),
+    /// A member/palette value the DSL compiler passes through validation: the
+    /// null a let-bound non-finite or -0 argument resolves to. Renders as 0,
+    /// as the oracle's numeric coercion of null does.
+    Null,
 }
 
 pub(crate) fn uses_authored_precision(effect: &EffectDefinition) -> bool {
@@ -477,6 +485,17 @@ fn coerce(
             }))
         }
         "int" | "enum" | "member" | "palette" => {
+            // The DSL compiler passes a direct non-finite member/palette
+            // number and the null a let-bound non-finite or -0 argument
+            // resolves to through enum validation, matching the pinned
+            // reference compiler. The null renders as 0, as JavaScript's
+            // numeric coercion of null does; the non-finite number keeps its
+            // special value. Every other type keeps strict validation.
+            match value {
+                ParamValue::NonFinite(number) => return Ok(Value::Float(*number)),
+                ParamValue::Null => return Ok(Value::Int(0)),
+                _ => {}
+            }
             let number = match value {
                 ParamValue::Int(value) => f64::from(*value),
                 ParamValue::Float(value) => f64::from(*value),

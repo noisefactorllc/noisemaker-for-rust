@@ -1416,3 +1416,181 @@ fn remap_semantic_uniforms_preserve_authored_precision_and_packed_values_round_t
         Value::Vec(vec![0.5, 0.2, 0.7, 1.0])
     );
 }
+
+// --- non-finite numeric arguments (upstream 00264f0c, 3b2a880) ---------------
+
+fn nonfinite_param(source: &str, effect_id: &str, param: &str) -> ParamValue {
+    let plan = compile_dsl(source, "nonfinite.dsl").unwrap();
+    for chain in &plan.chains {
+        for step in &chain.steps {
+            if let RenderStep::Effect {
+                effect_id: step_effect,
+                params,
+                ..
+            } = step
+            {
+                if step_effect == effect_id {
+                    if let Some(value) = params.get(param) {
+                        return value.clone();
+                    }
+                }
+            }
+        }
+    }
+    panic!("no {effect_id} step with parameter {param:?} in {source}");
+}
+
+// The oracle's case programs: direct and let-bound 1/0, -1/0 and 0/0 on the
+// bool, member and palette parameters the upstream regression covers.
+fn nonfinite_template(effect: &str) -> (&str, &str, &str) {
+    match effect {
+        "noise" => (
+            "synth/noise",
+            "ridges",
+            "search synth\nnoise(ridges: V).write(o0)\nrender(o0)",
+        ),
+        "curl" => (
+            "synth/curl",
+            "ridges",
+            "search synth, filter\ncurl(ridges: V).write(o0)\nrender(o0)",
+        ),
+        "channel" => (
+            "filter/channel",
+            "channel",
+            "search synth, filter\nnoise().channel(channel: V).write(o0)\nrender(o0)",
+        ),
+        "osc2d" => (
+            "synth/osc2d",
+            "oscType",
+            "search synth\nosc2d(oscType: V).write(o0)\nrender(o0)",
+        ),
+        "palette" => (
+            "filter/palette",
+            "index",
+            "search synth, filter\nnoise().palette(index: V).write(o0)\nrender(o0)",
+        ),
+        "palette3d" => (
+            "filter3d/palette3d",
+            "index",
+            "search synth3d, filter3d, render\nnoise3d(seed: 1).palette3d(index: V).render3d().write(o0)\nrender(o0)",
+        ),
+        other => unreachable!("unknown case {other}"),
+    }
+}
+
+fn nonfinite_program(effect: &str, bound: bool, value: &str) -> (String, String, String) {
+    let (effect_id, param, template) = nonfinite_template(effect);
+    let source = if bound {
+        let (head, tail) = template.split_once('\n').unwrap();
+        format!("{head}\nlet x = {value}\n{}", tail.replace('V', "x"))
+    } else {
+        template.replace('V', value)
+    };
+    (source, effect_id.to_owned(), param.to_owned())
+}
+
+#[test]
+fn compiler_coerces_nonfinite_bool_arguments_with_value_not_zero() {
+    for (effect, bound, value) in [
+        ("noise", false, "1 / 0"),
+        ("curl", false, "1 / 0"),
+        ("noise", true, "0 / 0"),
+        ("curl", true, "0 / 0"),
+        ("noise", false, "0"),
+        ("noise", false, "2"),
+    ] {
+        let (source, effect_id, param) = nonfinite_program(effect, bound, value);
+        let expected = ParamValue::Bool(value != "0");
+        assert_eq!(
+            nonfinite_param(&source, &effect_id, &param),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn compiler_passes_nonfinite_member_numbers_and_let_bound_nulls_through() {
+    for effect in ["channel", "osc2d", "palette", "palette3d"] {
+        for (value, expected) in [
+            ("1 / 0", f64::INFINITY),
+            ("-1 / 0", f64::NEG_INFINITY),
+            ("0 / 0", f64::NAN),
+        ] {
+            let (source, effect_id, param) = nonfinite_program(effect, false, value);
+            let ParamValue::NonFinite(actual) = nonfinite_param(&source, &effect_id, &param) else {
+                panic!("{effect}: direct {value} must pass validation, got {source}");
+            };
+            assert_eq!(actual.is_nan(), expected.is_nan(), "{effect}: {value}");
+            if !expected.is_nan() {
+                assert_eq!(actual, expected, "{effect}: {value}");
+            }
+            let (bound_source, effect_id, param) = nonfinite_program(effect, true, value);
+            assert_eq!(
+                nonfinite_param(&bound_source, &effect_id, &param),
+                ParamValue::Null,
+                "{effect}: let x = {value}"
+            );
+        }
+    }
+    // A let-bound -0 resolves through the JSON clone to positive zero.
+    for effect in ["channel", "palette"] {
+        let (source, effect_id, param) = nonfinite_program(effect, true, "-0");
+        assert_eq!(
+            nonfinite_param(&source, &effect_id, &param),
+            ParamValue::Int(0),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn compiler_keeps_strict_validation_for_other_numeric_parameter_types() {
+    // A let-bound non-finite number resolves to null, which float and int
+    // parameters still reject; direct Infinity to an int parameter stays a
+    // strict integer error.
+    for source in [
+        "search synth\nlet x = 1 / 0\nnoise(scaleX: x).write(o0)\nrender(o0)",
+        "search synth\nnoise(octaves: 1 / 0).write(o0)\nrender(o0)",
+    ] {
+        assert!(compile_dsl(source, "strict.dsl").is_err(), "{source}");
+    }
+}
+
+#[test]
+fn runtime_renders_nonfinite_and_null_member_and_palette_values_without_throwing() {
+    use noisemaker_cpu::{CpuRenderer, RenderOptions};
+    let mut renderer = CpuRenderer::new().unwrap();
+    let options = RenderOptions {
+        width: 8,
+        height: 8,
+        time: 0.25,
+        seed: 1,
+        ..RenderOptions::default()
+    };
+    for value in ["1 / 0", "-1 / 0", "0 / 0"] {
+        for bound in [false, true] {
+            for effect in ["noise", "curl", "channel", "osc2d", "palette"] {
+                let (source, _, _) = nonfinite_program(effect, bound, value);
+                let result = renderer.render(&source, &options).unwrap();
+                assert_eq!((result.surface.width(), result.surface.height()), (8, 8));
+                assert!(
+                    result.surface.data().iter().all(|pixel| pixel.is_finite()),
+                    "{source}"
+                );
+            }
+            // The 3d case renders at a small volume size, as the oracle's
+            // runtime regression does.
+            let (source, _, _) = nonfinite_program("palette3d", bound, value);
+            let source = source
+                .replace("noise3d(seed: 1)", "noise3d(seed: 1, volumeSize: 4)")
+                .replace("palette3d(", "palette3d(volumeSize: 4, ")
+                .replace("render3d()", "render3d(volumeSize: 4)");
+            let result = renderer.render(&source, &options).unwrap();
+            assert!(
+                result.surface.data().iter().all(|pixel| pixel.is_finite()),
+                "{source}"
+            );
+        }
+    }
+}

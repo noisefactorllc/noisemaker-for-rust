@@ -93,6 +93,9 @@ enum Evaluated {
     Array(Vec<Evaluated>),
     Surface(SurfaceRef),
     Automation(AutomationValue),
+    // The null a let-bound non-finite or -0 numeric argument resolves to
+    // through the JSON clone, as upstream's resolveArgValue does.
+    Null,
 }
 
 #[derive(Clone, Debug)]
@@ -779,8 +782,38 @@ fn resolve_args(
                 }
             }
         }
-        Ok(ResolvedArgument { name: argument.name.clone(), value: evaluate_value(&argument.value, scope, 0, &[])?, loc: argument.loc.clone() })
+        let mut value = evaluate_value(&argument.value, scope, 0, &[])?;
+        value = resolve_argument_value(&argument.value, scope, value);
+        Ok(ResolvedArgument {
+            name: argument.name.clone(),
+            value,
+            loc: argument.loc.clone(),
+        })
     }).collect()
+}
+
+// Mirrors upstream's resolveArgValue: a let-bound numeric argument that is
+// non-finite or -0 resolves through the JSON clone, so a member/palette
+// parameter sees null and a bool sees the number's truth. Direct numbers keep
+// Infinity, -Infinity, NaN and -0.
+fn resolve_argument_value(node: &DslValue, scope: &CompileScope, value: Evaluated) -> Evaluated {
+    let DslValue::Identifier { name, .. } = node else {
+        return value;
+    };
+    if !matches!(scope.bindings.get(name), Some(Binding::Value { .. })) {
+        return value;
+    }
+    let Evaluated::Number(number) = value else {
+        return value;
+    };
+    if number.is_finite() && !(number == 0.0 && number.is_sign_negative()) {
+        return value;
+    }
+    if number.is_finite() {
+        Evaluated::Number(0.0)
+    } else {
+        Evaluated::Null
+    }
 }
 
 // `resolving` threads the chain of binding names currently being resolved so a
@@ -1254,16 +1287,38 @@ fn apply_parameter(
             params.insert(name.into(), ParamValue::number(value, keep_precision));
         }
         "int" | "enum" | "member" | "palette" => {
+            // A member/palette parameter passes a direct non-finite Number
+            // and the JSON-cloned null through enum validation, as the pinned
+            // reference compiler does; every other type keeps strict
+            // integer validation.
+            match (&value, spec.parameter_type.as_str()) {
+                (Evaluated::Number(number), "member" | "palette") if !number.is_finite() => {
+                    params.insert(name.into(), ParamValue::NonFinite(*number));
+                    return Ok(());
+                }
+                (Evaluated::Null, "member" | "palette") => {
+                    params.insert(name.into(), ParamValue::Null);
+                    return Ok(());
+                }
+                _ => {}
+            }
             let integer = enum_or_integer(name, spec, value, loc)?;
             validate_parameter_number(name, spec, f64::from(integer), true)
                 .map_err(|message| DslError::new(message, loc))?;
             params.insert(name.into(), ParamValue::Int(integer));
         }
         "bool" | "boolean" => {
-            let Evaluated::Bool(value) = value else {
-                return Err(fail("must be boolean".into()));
+            // The DSL compiler lets a Number argument (non-finite included)
+            // and the JSON-cloned null reach bool validation: any Number with
+            // value !== 0, and null, coerce true, as the pinned reference
+            // compiler does. Non-numeric values keep strict validation.
+            let boolean = match value {
+                Evaluated::Bool(value) => value,
+                Evaluated::Number(value) => value != 0.0,
+                Evaluated::Null => true,
+                _ => return Err(fail("must be boolean".into())),
             };
-            params.insert(name.into(), ParamValue::Bool(value));
+            params.insert(name.into(), ParamValue::Bool(boolean));
         }
         "color" | "vec2" | "vec3" | "vec4" | "mat3" => {
             let value = match value {
