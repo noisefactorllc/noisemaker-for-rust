@@ -1202,3 +1202,256 @@ fn string_parameters_with_choices_resolve_valid_values_and_reject_unknowns() {
         );
     }
 }
+
+#[test]
+fn quoted_strings_and_bare_identifiers_are_distinguished_across_parameter_types() {
+    // Reject quoted string literals on non-string parameter types (direct and via let)
+    for (label, source) in [
+        (
+            "int_quoted_choice",
+            "search synth\nnoise(type: \"simplex\").write(o0)\nrender(o0)",
+        ),
+        (
+            "let_quoted_to_int",
+            "search synth\nlet t = \"simplex\"\nnoise(type: t).write(o0)\nrender(o0)",
+        ),
+        (
+            "member_quoted_choice",
+            "search synth, filter\nnoise().channel(channel: \"r\").write(o0)\nrender(o0)",
+        ),
+        (
+            "palette_quoted",
+            "search synth, filter\nnoise().palette(index: \"blueSkies\").write(o0)\nrender(o0)",
+        ),
+        (
+            "color_quoted_hex",
+            "search synth\nsolid(color: \"#ff0000\").write(o0)\nrender(o0)",
+        ),
+        (
+            "let_quoted_color",
+            "search synth\nlet c = \"#ff0000\"\nsolid(color: c).write(o0)\nrender(o0)",
+        ),
+        (
+            "float_quoted_choice",
+            "search synth, filter\nnoise().palette(rotation: \"fwd\").write(o0)\nrender(o0)",
+        ),
+        (
+            "osc_type_quoted",
+            "search synth\nnoise(scaleX: osc(type: \"sine\")).write(o0)\nrender(o0)",
+        ),
+        (
+            "let_osc_type_quoted",
+            "search synth\nlet k = \"sine\"\nnoise(scaleX: osc(type: k)).write(o0)\nrender(o0)",
+        ),
+        (
+            "surface_quoted_none",
+            "search synth, mixer\nnoise().blendMode(tex: \"none\").write(o0)\nrender(o0)",
+        ),
+        (
+            "surface_quoted_input",
+            "search synth, mixer\nnoise().blendMode(tex: \"inputTex\").write(o0)\nrender(o0)",
+        ),
+        (
+            "volume_quoted",
+            "search synth3d, render\ncellularAutomata3d(source: \"vol0\", geoSource: geo0).render3d().write(o0)\nrender(o0)",
+        ),
+        (
+            "geometry_quoted",
+            "search synth3d, render\ncellularAutomata3d(source: vol0, geoSource: \"geo0\").render3d().write(o0)\nrender(o0)",
+        ),
+        // Reject bare identifiers on free-form string parameters without choices
+        (
+            "text_bare_ident",
+            "search synth, filter\nnoise().text(text: hello).write(o0)\nrender(o0)",
+        ),
+        (
+            "style_bare_ident",
+            "search synth, filter\nnoise().text(style: italic).write(o0)\nrender(o0)",
+        ),
+        (
+            "invalid_string_choice_ident",
+            "search synth, filter\nnoise().text(font: bogus).write(o0)\nrender(o0)",
+        ),
+    ] {
+        assert!(
+            compile_dsl(source, "reject.dsl").is_err(),
+            "{label} should be rejected"
+        );
+    }
+
+    // Preserve valid controls: quoted strings, bare choices/enums/surfaces/volumes/osc kinds, hex colors, and catalog defaults
+    for (label, source) in [
+        (
+            "int_bare_choice",
+            "search synth\nnoise(type: simplex).write(o0)\nrender(o0)",
+        ),
+        (
+            "member_bare_choice",
+            "search synth, filter\nnoise().channel(channel: r).write(o0)\nrender(o0)",
+        ),
+        (
+            "member_dotted_enum",
+            "search synth, filter\nnoise().channel(channel: channel.g).write(o0)\nrender(o0)",
+        ),
+        (
+            "float_bare_choice",
+            "search synth, filter\nnoise().palette(rotation: fwd).write(o0)\nrender(o0)",
+        ),
+        (
+            "osc_bare_kind",
+            "search synth\nnoise(scaleX: osc(type: sine)).write(o0)\nrender(o0)",
+        ),
+        (
+            "osc_dotted_kind",
+            "search synth\nnoise(scaleX: osc(type: oscKind.tri)).write(o0)\nrender(o0)",
+        ),
+        (
+            "surface_bare_none",
+            "search synth, mixer\nnoise().blendMode(tex: none).write(o0)\nrender(o0)",
+        ),
+        (
+            "color_hex_literal",
+            "search synth\nsolid(color: #ff0000).write(o0)\nrender(o0)",
+        ),
+        (
+            "text_quoted",
+            "search synth, filter\nnoise().text(text: \"hello\", style: \"Bold\", justify: \"left\", font: \"Nunito\").write(o0)\nrender(o0)",
+        ),
+        (
+            "text_bare_choices",
+            "search synth, filter\nnoise().text(justify: left, font: sansSerif).write(o0)\nrender(o0)",
+        ),
+        (
+            "volume_bare_refs",
+            "search synth3d, render\ncellularAutomata3d(source: vol0, geoSource: geo0).render3d().write(o0)\nrender(o0)",
+        ),
+    ] {
+        assert!(
+            compile_dsl(source, "accept.dsl").is_ok(),
+            "{label} should compile"
+        );
+    }
+
+    // Verify bare choice on string parameter maps to the choice string value
+    let plan = compile_dsl(
+        "search synth, filter\nnoise().text(font: sansSerif, justify: left).write(o0)\nrender(o0)",
+        "choices.dsl",
+    )
+    .unwrap();
+    assert!(matches!(
+        &plan.chains[0].steps[1],
+        RenderStep::Effect { params, .. }
+            if params["font"] == ParamValue::String("sans-serif".into())
+                && params["justify"] == ParamValue::String("left".into())
+    ));
+}
+
+#[test]
+fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
+    // Generator name shadowed by value let
+    let noise_step =
+        effect_step("search synth\nlet noise = 10\nnoise(scaleX: noise).write(o0)\nrender(o0)");
+    assert!(matches!(
+        noise_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(10.0)
+    ));
+
+    // Filter name shadowed by value let
+    let blur_plan = compile_dsl(
+        "search synth, filter\nlet blur = 4\nnoise().blur(radiusX: blur).write(o0)\nrender(o0)",
+        "blur.dsl",
+    )
+    .unwrap();
+    assert!(matches!(
+        &blur_plan.chains[0].steps[1],
+        RenderStep::Effect { effect_id, params, .. }
+            if effect_id == "filter/blur" && params["radiusX"] == ParamValue::Float(4.0)
+    ));
+
+    // Explicit namespace override with same-name value binding
+    let from_step = effect_step(
+        "search filter\nlet noise = 10\nfrom(synth, noise(scaleX: noise)).write(o0)\nrender(o0)",
+    );
+    assert!(matches!(
+        from_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(10.0)
+    ));
+
+    // Built-in read() remains callable when shadowed by a value let
+    let read_plan = compile_dsl(
+        "search synth\nlet read = 5\nsolid().write(o0)\nread(o0).write(o1)\nrender(o1)",
+        "read.dsl",
+    )
+    .unwrap();
+    assert!(matches!(
+        &read_plan.chains[1].steps[0],
+        RenderStep::Read { surface, .. } if surface == "o0"
+    ));
+
+    // Member enum root shadowed by value let matches pinned 478f94ea fallback to 0
+    for (label, source, expected) in [
+        (
+            "default",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette().write(o0)\nrender(o0)",
+            0,
+        ),
+        (
+            "bound_var",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: palette).write(o0)\nrender(o0)",
+            5,
+        ),
+        (
+            "member_enum",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: palette.blueSkies).write(o0)\nrender(o0)",
+            0,
+        ),
+        (
+            "bare_choice",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: blueSkies).write(o0)\nrender(o0)",
+            0,
+        ),
+        (
+            "numeric_literal",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: 12).write(o0)\nrender(o0)",
+            12,
+        ),
+    ] {
+        let plan = compile_dsl(source, "palette.dsl").unwrap();
+        assert!(
+            matches!(
+                &plan.chains[0].steps[1],
+                RenderStep::Effect { effect_id, params, .. }
+                    if effect_id == "filter/palette" && params["index"] == ParamValue::Int(expected)
+            ),
+            "{label}"
+        );
+    }
+
+    // Non-effect value binding remains non-callable; out-of-search effect value binding also fails
+    for source in [
+        "search synth\nlet x = 1\nx().write(o0)\nrender(o0)",
+        "search synth\nlet blur = 4\nnoise().blur(radiusX: blur).write(o0)\nrender(o0)",
+    ] {
+        let err = compile_dsl(source, "non_callable.dsl").unwrap_err();
+        assert!(err.message.contains("is not callable"), "{source}: {err}");
+    }
+
+    // Alias and partial bindings continue to work as before
+    let alias_step = effect_step("search synth\nlet n = noise\nn(scaleX: 7).write(o0)\nrender(o0)");
+    assert!(matches!(
+        alias_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(7.0)
+    ));
+    let partial_step =
+        effect_step("search synth\nlet n = noise(scaleX: 7)\nn(octaves: 3).write(o0)\nrender(o0)");
+    assert!(matches!(
+        partial_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise"
+                && params["scaleX"] == ParamValue::Float(7.0)
+                && params["octaves"] == ParamValue::Int(3)
+    ));
+}

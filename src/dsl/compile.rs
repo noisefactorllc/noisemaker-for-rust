@@ -82,6 +82,8 @@ enum Evaluated {
     Undefined,
     Number(f64),
     String(String),
+    Identifier(String),
+    DefaultString(String),
     Bool(bool),
     Array(Vec<Evaluated>),
     Surface(SurfaceRef),
@@ -92,6 +94,7 @@ enum Evaluated {
 struct ResolvedArgument {
     name: Option<String>,
     value: Evaluated,
+    from_enum_identifier: bool,
     loc: Location,
 }
 
@@ -342,14 +345,12 @@ fn compile_chain(
     for (index, source_call) in calls.iter().enumerate() {
         let mut call = source_call.clone();
         let bound = scope.bindings.get(&call.name).cloned();
+        let mut value_binding_call = false;
         match bound {
             Some(Binding::Alias(alias)) => call.name = alias,
             Some(Binding::Partial(partial)) => call = merge_partial(&partial.call, &call)?,
-            Some(_) => {
-                return Err(DslError::new(
-                    format!("Binding {:?} is not callable", call.name),
-                    &call.loc,
-                ));
+            Some(Binding::Value { .. }) => {
+                value_binding_call = true;
             }
             None => {}
         }
@@ -448,14 +449,21 @@ fn compile_chain(
             .map(|namespace| format!("{namespace}/{}", call.name))
             .find(|effect_id| catalog.effects.contains_key(effect_id.as_str()))
             .ok_or_else(|| {
-                DslError::new(
-                    format!(
-                        "Unknown effect {:?} in search namespaces {}",
-                        call.name,
-                        namespaces.join(", ")
-                    ),
-                    &call_loc,
-                )
+                if value_binding_call {
+                    DslError::new(
+                        format!("Binding {:?} is not callable", call.name),
+                        &call_loc,
+                    )
+                } else {
+                    DslError::new(
+                        format!(
+                            "Unknown effect {:?} in search namespaces {}",
+                            call.name,
+                            namespaces.join(", ")
+                        ),
+                        &call_loc,
+                    )
+                }
             })?;
         let definition = &catalog.effects[&effect_id];
         let mut requires_bound_surface_to_start = false;
@@ -548,7 +556,8 @@ fn compile_chain(
             }
             _ => {}
         }
-        let normalized = normalize_arguments(&effect_id, definition, &args, &call_loc)?;
+        let normalized =
+            normalize_arguments(&effect_id, definition, &args, &scope.bindings, &call_loc)?;
         // External-input effects (render/meshLoader) begin a chain with no
         // surface binding at all: their pass inputs are host-fed data
         // textures, so only effects that declare surface parameters must
@@ -608,9 +617,14 @@ fn resolve_args(
     arguments
         .iter()
         .map(|argument| {
+            let from_enum_identifier = matches!(
+                &argument.value,
+                DslValue::Identifier { name, .. } if !scope.bindings.contains_key(name)
+            );
             Ok(ResolvedArgument {
                 name: argument.name.clone(),
                 value: evaluate_value(&argument.value, scope, 0, &[])?,
+                from_enum_identifier,
                 loc: argument.loc.clone(),
             })
         })
@@ -648,7 +662,7 @@ fn evaluate_value(
                 loc,
             )),
             // An effect alias used as a value stays the effect's bare name.
-            Some(Binding::Alias(alias)) => Ok(Evaluated::String(alias.clone())),
+            Some(Binding::Alias(alias)) => Ok(Evaluated::Identifier(alias.clone())),
             Some(_) => {
                 // A value binding resolves lazily at its first use. A name
                 // declared by a later let is pending here and reading it
@@ -690,7 +704,7 @@ fn evaluate_value(
                         loc,
                     ));
                 }
-                Ok(Evaluated::String(name.clone()))
+                Ok(Evaluated::Identifier(name.clone()))
             }
         },
         DslValue::Vector { width, values, loc } => {
@@ -886,16 +900,46 @@ struct NormalizedArguments {
     explicit_params: Vec<String>,
 }
 
+fn member_enum_root(spec: &ParameterSpec) -> Option<&str> {
+    if spec.parameter_type != "member" {
+        return None;
+    }
+    if let Some(path) = spec
+        .metadata
+        .get("enum")
+        .or_else(|| spec.metadata.get("enumPath"))
+        .and_then(JsonValue::as_str)
+    {
+        return path.split('.').next().filter(|root| !root.is_empty());
+    }
+    spec.default
+        .as_str()
+        .and_then(|text| text.split_once('.').map(|(root, _)| root))
+        .filter(|root| !root.is_empty())
+}
+
 fn normalize_arguments(
     effect_id: &str,
     definition: &EffectDefinition,
     args: &[ResolvedArgument],
+    bindings: &BTreeMap<String, Binding>,
     loc: &Location,
 ) -> Result<NormalizedArguments, DslError> {
     let mut params = BTreeMap::new();
     let mut surface_params = BTreeMap::new();
     for name in &definition.param_names {
         let spec = &definition.params[name];
+        if member_enum_root(spec).is_some_and(|root| bindings.contains_key(root)) {
+            apply_parameter(
+                name,
+                spec,
+                Evaluated::Number(0.0),
+                &mut params,
+                &mut surface_params,
+                loc,
+            )?;
+            continue;
+        }
         if let Some(value) = json_default(&spec.default) {
             apply_parameter(name, spec, value, &mut params, &mut surface_params, loc)?;
         }
@@ -962,10 +1006,27 @@ fn normalize_arguments(
         if supplied_name != Some(name.clone()) && canonical_supplied.contains(&name) {
             continue;
         }
+        let spec = &definition.params[&name];
+        let mut value = argument.value.clone();
+        if argument.from_enum_identifier
+            && member_enum_root(spec).is_some_and(|root| bindings.contains_key(root))
+        {
+            if let Evaluated::Identifier(ref text) = value {
+                let key = text.rsplit('.').next().unwrap_or(text);
+                let is_known_choice = spec
+                    .metadata
+                    .get("choices")
+                    .and_then(JsonValue::as_object)
+                    .is_none_or(|choices| choices.contains_key(key));
+                if is_known_choice {
+                    value = Evaluated::Number(0.0);
+                }
+            }
+        }
         apply_parameter(
             &name,
-            &definition.params[&name],
-            argument.value.clone(),
+            spec,
+            value,
             &mut params,
             &mut surface_params,
             &argument.loc,
@@ -1002,7 +1063,7 @@ fn json_default(value: &JsonValue) -> Option<Evaluated> {
         JsonValue::Null => None,
         JsonValue::Bool(value) => Some(Evaluated::Bool(*value)),
         JsonValue::Number(value) => value.as_f64().map(Evaluated::Number),
-        JsonValue::String(value) => Some(Evaluated::String(value.clone())),
+        JsonValue::String(value) => Some(Evaluated::DefaultString(value.clone())),
         JsonValue::Array(values) => Some(Evaluated::Array(
             values.iter().filter_map(json_default).collect(),
         )),
@@ -1020,7 +1081,13 @@ fn float_choice_value(
     value: Evaluated,
     loc: &Location,
 ) -> Result<Evaluated, DslError> {
-    let Evaluated::String(text) = &value else {
+    if matches!(value, Evaluated::String(_)) {
+        return Err(DslError::new(
+            format!("String literal not allowed for numeric parameter {name:?}"),
+            loc,
+        ));
+    }
+    let (Evaluated::Identifier(text) | Evaluated::DefaultString(text)) = &value else {
         return Ok(value);
     };
     let Some(choices) = spec.metadata.get("choices").and_then(JsonValue::as_object) else {
@@ -1056,14 +1123,19 @@ fn apply_parameter(
     }
     match spec.parameter_type.as_str() {
         "surface" => match value {
-            Evaluated::String(value) if value == "none" => {
+            Evaluated::Identifier(value) | Evaluated::DefaultString(value) if value == "none" => {
                 surfaces.remove(name);
             }
-            Evaluated::String(value) if value == "inputTex" => {
+            Evaluated::Identifier(value) | Evaluated::DefaultString(value)
+                if value == "inputTex" =>
+            {
                 surfaces.insert(name.into(), SurfaceBinding::Current);
             }
             Evaluated::Surface(surface) => {
                 surfaces.insert(name.into(), SurfaceBinding::Surface(surface.name));
+            }
+            Evaluated::String(_) => {
+                return Err(fail("does not allow a string literal".into()));
             }
             _ => return Err(fail("must be a surface reference".into())),
         },
@@ -1093,8 +1165,14 @@ fn apply_parameter(
             params.insert(name.into(), ParamValue::Bool(value));
         }
         "color" | "vec2" | "vec3" | "vec4" | "mat3" => {
+            if matches!(value, Evaluated::String(_)) {
+                return Err(fail(format!(
+                    "does not allow a string literal for {} parameter",
+                    spec.parameter_type
+                )));
+            }
             let value = match value {
-                Evaluated::String(value)
+                Evaluated::DefaultString(value)
                     if spec.parameter_type == "color" && value.starts_with('#') =>
                 {
                     Evaluated::Array(
@@ -1131,16 +1209,28 @@ fn apply_parameter(
                 .map_err(|message| DslError::new(message, loc))?;
             params.insert(name.into(), ParamValue::Vector(components));
         }
-        "string" => {
-            let Evaluated::String(value) = value else {
-                return Err(fail("must be a string".into()));
-            };
-            let normalized = resolve_string_choice(name, spec, &value)
-                .map_err(|message| DslError::new(message, loc))?;
-            params.insert(name.into(), ParamValue::String(normalized));
-        }
+        "string" => match value {
+            Evaluated::String(value) | Evaluated::DefaultString(value) => {
+                let normalized = resolve_string_choice(name, spec, &value)
+                    .map_err(|message| DslError::new(message, loc))?;
+                params.insert(name.into(), ParamValue::String(normalized));
+            }
+            Evaluated::Identifier(value) => {
+                if !spec
+                    .metadata
+                    .get("choices")
+                    .is_some_and(JsonValue::is_object)
+                {
+                    return Err(fail("requires a quoted string literal".into()));
+                }
+                let normalized = resolve_string_choice(name, spec, &value)
+                    .map_err(|message| DslError::new(message, loc))?;
+                params.insert(name.into(), ParamValue::String(normalized));
+            }
+            _ => return Err(fail("must be a string".into())),
+        },
         "volume" | "geometry" => {
-            let Evaluated::String(value) = value else {
+            let (Evaluated::Identifier(value) | Evaluated::DefaultString(value)) = value else {
                 return Err(fail(format!("must be a {} reference", spec.parameter_type)));
             };
             if value.is_empty() {
@@ -1176,7 +1266,13 @@ fn enum_or_integer(
     value: Evaluated,
     loc: &Location,
 ) -> Result<i32, DslError> {
-    if let Evaluated::String(value) = value {
+    if matches!(value, Evaluated::String(_)) {
+        return Err(DslError::new(
+            format!("String literal not allowed for parameter {name:?}"),
+            loc,
+        ));
+    }
+    if let Evaluated::Identifier(value) | Evaluated::DefaultString(value) = value {
         let key = value.rsplit('.').next().unwrap_or(&value);
         let choices = spec.metadata.get("choices").and_then(JsonValue::as_object);
         if choices.is_none() && spec.parameter_type == "member" {
@@ -1295,7 +1391,7 @@ fn compile_oscillator(
             }
             value as i32
         }
-        Evaluated::String(raw) => {
+        Evaluated::Identifier(raw) => {
             let kind_name = raw.strip_prefix("oscKind.").unwrap_or(&raw);
             match OSC_KIND_VALUES.iter().find(|(_, name)| *name == kind_name) {
                 Some((kind, _)) => *kind,
@@ -1309,6 +1405,12 @@ fn compile_oscillator(
                     ));
                 }
             }
+        }
+        Evaluated::String(raw) => {
+            return Err(DslError::new(
+                format!("String literal not allowed for osc() type: {raw:?}"),
+                &call.loc,
+            ));
         }
         _ => {
             return Err(DslError::new(
@@ -1421,6 +1523,7 @@ mod tests {
         ResolvedArgument {
             name: Some(name.to_string()),
             value,
+            from_enum_identifier: false,
             loc: loc(),
         }
     }
@@ -1428,8 +1531,10 @@ mod tests {
     #[test]
     fn alias_resolves_and_canonical_wins() {
         let definition = definition_with_alias();
+        let bindings = BTreeMap::new();
         let args = vec![named("alias", Evaluated::Number(10.0))];
-        let normalized = normalize_arguments("points/test", &definition, &args, &loc()).unwrap();
+        let normalized =
+            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
         assert_eq!(
             normalized.params.get("canonical"),
             Some(&ParamValue::Int(10))
@@ -1440,7 +1545,8 @@ mod tests {
             named("canonical", Evaluated::Number(20.0)),
             named("alias", Evaluated::Number(10.0)),
         ];
-        let normalized = normalize_arguments("points/test", &definition, &args, &loc()).unwrap();
+        let normalized =
+            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
         assert_eq!(
             normalized.params.get("canonical"),
             Some(&ParamValue::Int(20))
@@ -1450,8 +1556,10 @@ mod tests {
     #[test]
     fn undefined_alias_skipped() {
         let definition = definition_with_alias();
+        let bindings = BTreeMap::new();
         let args = vec![named("alias", Evaluated::Undefined)];
-        let normalized = normalize_arguments("points/test", &definition, &args, &loc()).unwrap();
+        let normalized =
+            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
         // An undefined alias value is skipped so the canonical parameter keeps
         // its declared default, as upstream's parameter loop does.
         assert_eq!(
