@@ -490,10 +490,13 @@ fn coerce(
             // resolves to through enum validation, matching the pinned
             // reference compiler. The null renders as 0, as JavaScript's
             // numeric coercion of null does; the non-finite number keeps its
-            // special value. Every other type keeps strict validation.
-            match value {
-                ParamValue::NonFinite(number) => return Ok(Value::Float(*number)),
-                ParamValue::Null => return Ok(Value::Int(0)),
+            // special value. Every other parameter type keeps strict
+            // validation, so an int or enum parameter rejects these values.
+            match (spec.parameter_type.as_str(), &value) {
+                ("member" | "palette", ParamValue::NonFinite(number)) => {
+                    return Ok(Value::Float(*number));
+                }
+                ("member" | "palette", ParamValue::Null) => return Ok(Value::Int(0)),
                 _ => {}
             }
             let number = match value {
@@ -601,6 +604,34 @@ mod tests {
     use crate::catalog::effect_catalog;
     use crate::pass_runner::{pass_enabled, repeat_count};
     use serde_json::json;
+
+    #[test]
+    fn direct_parameters_reject_nonfinite_and_null_values_outside_member_and_palette() {
+        // The DSL pass-through applies to member and palette parameters only;
+        // int and enum parameters keep finite-number, integer and range
+        // validation on the direct parameter path.
+        let catalog = effect_catalog().unwrap();
+        let perlin = &catalog.effects["synth/perlin"];
+        for value in [ParamValue::NonFinite(f64::INFINITY), ParamValue::Null] {
+            let supplied = BTreeMap::from([("octaves".into(), value)]);
+            assert!(normalize_parameters(perlin, &supplied, 1).is_err());
+        }
+        let channel = &catalog.effects["filter/channel"];
+        let supplied = BTreeMap::from([("channel".into(), ParamValue::NonFinite(f64::INFINITY))]);
+        assert_eq!(
+            normalize_parameters(channel, &supplied, 1)
+                .unwrap()
+                .uniforms["channel"],
+            Value::Float(f64::INFINITY)
+        );
+        let supplied = BTreeMap::from([("channel".into(), ParamValue::Null)]);
+        assert_eq!(
+            normalize_parameters(channel, &supplied, 1)
+                .unwrap()
+                .uniforms["channel"],
+            Value::Int(0)
+        );
+    }
 
     #[test]
     fn graph_binds_only_the_define_or_uniform_or_parameter_name_for_pass_conditions_and_repeats() {
