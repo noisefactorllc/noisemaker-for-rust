@@ -794,9 +794,6 @@ fn enum_tables(catalog: &EffectCatalog) -> EnumTables {
     }
     for definition in catalog.effects.values() {
         for (param_name, spec) in &definition.params {
-            // Specs carrying their own enum table or enum path (upstream
-            // enumsFor skips spec.enum and spec.enumPath) resolve through the
-            // static standard tables instead of the registry tables.
             if spec.metadata.contains_key("enum") || spec.metadata.contains_key("enumPath") {
                 continue;
             }
