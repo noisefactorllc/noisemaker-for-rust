@@ -105,12 +105,41 @@ struct ResolvedArgument {
     loc: Location,
 }
 
+// One unbound identifier that survives declaration-time substitution, with
+// the position its reference reports in a cycle error.
+#[derive(Clone, Debug)]
+struct UnboundRef {
+    name: String,
+    loc: Location,
+}
+
+// The per-argument unbound references of a partial. Named groups keep
+// first-occurrence order and the last duplicate wins, as upstream's Map does.
+#[derive(Clone, Debug, Default)]
+struct PartialArgs {
+    positional: Vec<Vec<UnboundRef>>,
+    named: Vec<(String, Vec<UnboundRef>)>,
+}
+
+impl PartialArgs {
+    fn set_named(&mut self, name: &str, group: Vec<UnboundRef>) {
+        match self.named.iter_mut().find(|(existing, _)| existing == name) {
+            Some(entry) => entry.1 = group,
+            None => self.named.push((name.to_string(), group)),
+        }
+    }
+}
+
 // A `let` partial keeps its call unresolved. Its arguments resolve where it is
 // called, as upstream's validator substitutes a symbol at each use.
 #[derive(Clone, Debug)]
 struct Partial {
     call: DslCall,
     color_splat_limit: Option<usize>,
+    // The unbound references of each argument slot, recorded at declaration so
+    // a later partial or call let can detect a cycle through this binding.
+    partial_args: PartialArgs,
+    unbound_refs: Vec<UnboundRef>,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +153,7 @@ enum Binding {
         expr: DslValue,
         resolved: bool,
         value: Option<Evaluated>,
+        unbound_refs: Vec<UnboundRef>,
     },
     // Upstream `let x = noise` makes `x` an alias of the effect function, and
     // `let y = x` copies a partial or an alias.
@@ -240,24 +270,221 @@ fn declare_through(
     Ok(())
 }
 
-// Declares one let. Statement order (upstream 9cc041d0): a later `let` of the
-// same name reassigns it for later statements, so a duplicate name is not an
-// error. A bare identifier value must name something resolvable now (an
-// earlier binding, an alias, or an effect), as upstream's declareVar requires.
+// Splits call arguments into positional and named slots. Named entries keep
+// first-occurrence order and the last duplicate wins, as upstream's Map does.
+fn call_args_by_slot(args: &[DslArgument]) -> (Vec<&DslArgument>, Vec<(String, &DslArgument)>) {
+    let mut positional = Vec::new();
+    let mut named: Vec<(String, &DslArgument)> = Vec::new();
+    for arg in args {
+        match &arg.name {
+            None => positional.push(arg),
+            Some(name) => match named.iter_mut().find(|(existing, _)| existing == name) {
+                Some(entry) => entry.1 = arg,
+                None => named.push((name.clone(), arg)),
+            },
+        }
+    }
+    (positional, named)
+}
+
+fn add_unique_ref(refs: &mut Vec<UnboundRef>, reference: UnboundRef) {
+    if !refs.iter().any(|item| item.name == reference.name) {
+        refs.push(reference);
+    }
+}
+
+// Tracks the unbound identifiers that survive declaration-time substitution,
+// mirroring upstream validator.js substitute(clone(v.expr), [v.name]) so
+// partial and call lets refuse direct and indirect cycles at declaration time.
+fn collect_unbound_refs(
+    node: &DslValue,
+    bindings: &BTreeMap<String, Binding>,
+    resolving: &[String],
+    throw_on_cycle: bool,
+    out: &mut Vec<UnboundRef>,
+) -> Result<(), DslError> {
+    match node {
+        DslValue::Identifier { name, loc } => {
+            if resolving.iter().any(|item| item == name) {
+                if throw_on_cycle {
+                    let start = resolving.iter().position(|item| item == name).unwrap();
+                    let mut cycle = resolving[start..].to_vec();
+                    cycle.push(name.clone());
+                    return Err(DslError {
+                        code: Some("S001"),
+                        ..DslError::new(
+                            format!("Automation cycle detected: {}", cycle.join(" -> ")),
+                            loc,
+                        )
+                    });
+                }
+                return Ok(());
+            }
+            let refs = match bindings.get(name) {
+                Some(Binding::Value { unbound_refs, .. }) => unbound_refs,
+                Some(Binding::Partial(partial)) => &partial.unbound_refs,
+                // An effect alias contributes no references of its own.
+                Some(Binding::Alias(_)) => return Ok(()),
+                None => {
+                    add_unique_ref(
+                        out,
+                        UnboundRef {
+                            name: name.clone(),
+                            loc: loc.clone(),
+                        },
+                    );
+                    return Ok(());
+                }
+            };
+            let mut next_resolving = resolving.to_vec();
+            next_resolving.push(name.clone());
+            for reference in refs {
+                collect_unbound_refs(
+                    &DslValue::Identifier {
+                        name: reference.name.clone(),
+                        loc: reference.loc.clone(),
+                    },
+                    bindings,
+                    &next_resolving,
+                    throw_on_cycle,
+                    out,
+                )?;
+            }
+            Ok(())
+        }
+        DslValue::Call(call) => {
+            let (positional, named) = call_args_by_slot(&call.args);
+            for arg in &positional {
+                collect_unbound_refs(&arg.value, bindings, resolving, throw_on_cycle, out)?;
+            }
+            for (_, arg) in &named {
+                collect_unbound_refs(&arg.value, bindings, resolving, throw_on_cycle, out)?;
+            }
+            Ok(())
+        }
+        DslValue::Chain(chain) => {
+            for element in &chain.calls {
+                if let DslChainElement::Call(call) = element {
+                    collect_unbound_refs(
+                        &DslValue::Call(Box::new(call.clone())),
+                        bindings,
+                        resolving,
+                        throw_on_cycle,
+                        out,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        DslValue::Vector { values, .. } => {
+            for item in values {
+                collect_unbound_refs(item, bindings, resolving, throw_on_cycle, out)?;
+            }
+            Ok(())
+        }
+        DslValue::Unary { argument, .. } => {
+            collect_unbound_refs(argument, bindings, resolving, throw_on_cycle, out)
+        }
+        DslValue::Binary { left, right, .. } => {
+            collect_unbound_refs(left, bindings, resolving, throw_on_cycle, out)?;
+            collect_unbound_refs(right, bindings, resolving, throw_on_cycle, out)
+        }
+        // Scalars, array literals and surfaces contribute no references.
+        _ => Ok(()),
+    }
+}
+
+// Re-resolves one stored argument group against the current bindings, as the
+// alias copy of a partial substitutes its references at declaration.
+fn resolve_ref_group(
+    group: &[UnboundRef],
+    bindings: &BTreeMap<String, Binding>,
+    resolving: &[String],
+    out: &mut Vec<UnboundRef>,
+) -> Result<(), DslError> {
+    for reference in group {
+        collect_unbound_refs(
+            &DslValue::Identifier {
+                name: reference.name.clone(),
+                loc: reference.loc.clone(),
+            },
+            bindings,
+            resolving,
+            true,
+            out,
+        )?;
+    }
+    Ok(())
+}
+
+// The partial's references in argument order: positional groups, then named
+// groups in insertion order, deduplicated by name (upstream addUniqueRef).
+fn flatten_partial_refs(partial_args: &PartialArgs) -> Vec<UnboundRef> {
+    let mut refs = Vec::new();
+    for group in &partial_args.positional {
+        for reference in group {
+            add_unique_ref(&mut refs, reference.clone());
+        }
+    }
+    for (_, group) in &partial_args.named {
+        for reference in group {
+            add_unique_ref(&mut refs, reference.clone());
+        }
+    }
+    refs
+}
+
+// Declares one let. Statement order (upstream 9cc041d0): a chain sees only the
+// lets declared at or before its own statement index; a later `let` of the same
+// name reassigns it for later statements; reading a pending name reports S003.
+// A bare identifier value must name something resolvable now (an earlier
+// binding, an alias, or an effect), as upstream's declareVar requires.
 fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(), DslError> {
     if let DslValue::Call(call) = &binding.value {
         if !matches!(call.name.as_str(), "osc" | "midi" | "audio") {
+            let resolving = std::slice::from_ref(&binding.name);
+            let (positional, named) = call_args_by_slot(&call.args);
+            let mut own_positional = Vec::new();
+            let mut own_named: Vec<(String, Vec<UnboundRef>)> = Vec::new();
+            for arg in &positional {
+                let mut group = Vec::new();
+                collect_unbound_refs(&arg.value, &scope.bindings, resolving, true, &mut group)?;
+                own_positional.push(group);
+            }
+            for (name, arg) in &named {
+                let mut group = Vec::new();
+                collect_unbound_refs(&arg.value, &scope.bindings, resolving, true, &mut group)?;
+                own_named.push((name.clone(), group));
+            }
+            // Other partial arguments keep their existing use-site resolution.
             let mut call = (**call).clone();
             capture_call_colors(&mut call, scope);
             let partial = match scope.bindings.get(&call.name) {
-                Some(Binding::Partial(previous)) => merge_partial(previous, &call),
+                Some(Binding::Partial(stored)) => {
+                    let mut merged = merge_partial(stored, &call);
+                    let mut partial_args = stored.partial_args.clone();
+                    partial_args.positional.extend(own_positional);
+                    for (name, group) in own_named {
+                        partial_args.set_named(&name, group);
+                    }
+                    merged.partial_args = partial_args;
+                    merged.unbound_refs = flatten_partial_refs(&merged.partial_args);
+                    merged
+                }
                 previous => {
                     if let Some(Binding::Alias(name)) = previous {
                         call.name = name.clone();
                     }
+                    let partial_args = PartialArgs {
+                        positional: own_positional,
+                        named: own_named,
+                    };
+                    let unbound_refs = flatten_partial_refs(&partial_args);
                     Partial {
                         call,
                         color_splat_limit: None,
+                        partial_args,
+                        unbound_refs,
                     }
                 }
             };
@@ -268,6 +495,40 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
         }
     }
     if let Some(alias) = alias_binding(&binding.value, scope) {
+        if let Binding::Partial(stored) = &alias {
+            // Copying a partial re-resolves its argument references against the
+            // bindings declared since, so the copy cannot hide a cycle the
+            // original recorded while a name was still unbound.
+            let resolving = [
+                binding.name.clone(),
+                match &binding.value {
+                    DslValue::Identifier { name, .. } => name.clone(),
+                    _ => unreachable!("alias bindings come from identifier values"),
+                },
+            ];
+            let mut partial_args = PartialArgs::default();
+            for group in &stored.partial_args.positional {
+                let mut resolved = Vec::new();
+                resolve_ref_group(group, &scope.bindings, &resolving, &mut resolved)?;
+                partial_args.positional.push(resolved);
+            }
+            for (name, group) in &stored.partial_args.named {
+                let mut resolved = Vec::new();
+                resolve_ref_group(group, &scope.bindings, &resolving, &mut resolved)?;
+                partial_args.set_named(name, resolved);
+            }
+            let unbound_refs = flatten_partial_refs(&partial_args);
+            scope.bindings.insert(
+                binding.name.clone(),
+                Binding::Partial(Partial {
+                    call: stored.call.clone(),
+                    color_splat_limit: stored.color_splat_limit,
+                    partial_args,
+                    unbound_refs,
+                }),
+            );
+            return Ok(());
+        }
         scope.bindings.insert(binding.name.clone(), alias);
         return Ok(());
     }
@@ -284,6 +545,14 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
             ));
         }
     }
+    let mut unbound_refs = Vec::new();
+    collect_unbound_refs(
+        &binding.value,
+        &scope.bindings,
+        std::slice::from_ref(&binding.name),
+        false,
+        &mut unbound_refs,
+    )?;
     let mut expr = binding.value.clone();
     capture_hex_colors(&mut expr, scope);
     scope.bindings.insert(
@@ -292,6 +561,7 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
             expr,
             resolved: false,
             value: None,
+            unbound_refs,
         },
     );
     Ok(())
@@ -1015,6 +1285,8 @@ fn merge_partial(stored: &Partial, call: &DslCall) -> Partial {
     Partial {
         call: merged,
         color_splat_limit,
+        partial_args: PartialArgs::default(),
+        unbound_refs: Vec::new(),
     }
 }
 
@@ -1741,6 +2013,8 @@ mod tests {
                 _ => Partial {
                     call: call.clone(),
                     color_splat_limit: None,
+                    partial_args: PartialArgs::default(),
+                    unbound_refs: Vec::new(),
                 },
             };
             let call = &mut partial.call;

@@ -101,6 +101,33 @@ pub fn parse_dsl(source: &str, source_name: &str) -> Result<DslProgram, DslError
     Parser::new(tokenize_dsl(source, source_name)?).parse_program()
 }
 
+// The value kinds that carry their own location. Upstream scalars and array
+// literals carry none, so their operand errors report the operator's position.
+fn operand_loc(value: &DslValue) -> Option<&Location> {
+    match value {
+        DslValue::Identifier { loc, .. }
+        | DslValue::Vector { loc, .. }
+        | DslValue::Unary { loc, .. }
+        | DslValue::Binary { loc, .. } => Some(loc),
+        DslValue::Call(call) => Some(&call.loc),
+        DslValue::Chain(chain) => Some(&chain.loc),
+        DslValue::Surface(surface) => Some(&surface.loc),
+        _ => None,
+    }
+}
+
+// Upstream's parser evaluates arithmetic at parse time and requires numeric
+// operands (toNumber in shaders/src/lang/parser.js).
+fn to_number(value: DslValue, operator_loc: &Location) -> Result<f64, DslError> {
+    match value {
+        DslValue::Number(number) => Ok(number),
+        other => {
+            let loc = operand_loc(&other).unwrap_or(operator_loc);
+            Err(DslError::new("Expected number", loc))
+        }
+    }
+}
+
 struct Parser {
     tokens: Vec<Token>,
     current: usize,
@@ -531,24 +558,30 @@ impl Parser {
             self.current += 1;
             let right = self.parse_value_expression(precedence + 1)?;
             let loc = operator.location();
-            left = DslValue::Binary {
-                operator: operator.lexeme,
-                left: Box::new(left),
-                right: Box::new(right),
-                loc,
-            };
+            // Upstream's parser evaluates arithmetic at parse time and requires
+            // numeric operands (toNumber in shaders/src/lang/parser.js), so a
+            // let name or other non-number operand reports "Expected number"
+            // here instead of resolving at the use site.
+            let left_value = to_number(left, &loc)?;
+            let right_value = to_number(right, &loc)?;
+            left = DslValue::Number(match operator.lexeme.as_str() {
+                "+" => left_value + right_value,
+                "-" => left_value - right_value,
+                "*" => left_value * right_value,
+                _ => left_value / right_value,
+            });
         }
         Ok(left)
     }
     fn parse_value_unary(&mut self) -> Result<DslValue, DslError> {
-        if self.take_if(&["-", "+"]) {
+        if self.take_if(&["+"]) {
+            return self.parse_value_unary();
+        }
+        if self.take_if(&["-"]) {
             let operator = self.tokens[self.current - 1].clone();
             let loc = operator.location();
-            return Ok(DslValue::Unary {
-                operator: operator.lexeme,
-                argument: Box::new(self.parse_value_unary()?),
-                loc,
-            });
+            let value = to_number(self.parse_value_unary()?, &loc)?;
+            return Ok(DslValue::Number(-value));
         }
         self.parse_value_primary()
     }

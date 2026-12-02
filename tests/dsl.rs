@@ -178,9 +178,9 @@ fn parser_builds_precedence_unary_arrays_vectors_booleans_and_enum_paths() {
         "values.dsl",
     )
     .unwrap();
-    assert!(
-        matches!(ast.bindings[0].value, DslValue::Binary { ref operator, .. } if operator == "+")
-    );
+    // Upstream's parser folds arithmetic at parse time (GAP-060), so the
+    // binding holds the folded number instead of a binary node.
+    assert!(matches!(ast.bindings[0].value, DslValue::Number(value) if value == 13.0));
     let args = &first_call(&ast).args;
     assert!(matches!(args[0].value, DslValue::Array { .. }));
     assert!(matches!(args[1].value, DslValue::Vector { width: 3, .. }));
@@ -717,14 +717,21 @@ fn a_chain_reading_a_let_declared_by_a_later_statement_reports_s003() {
 #[test]
 fn a_let_may_reference_a_later_let_inside_its_value_expression() {
     let plan = compile_dsl(
-        "search synth\nlet a = b + 1\nlet b = 5\nnoise(scaleX: a).write(o0)\n",
+        "search synth\nlet a = osc(type: oscKind.sine, speed: b)\nlet b = 5\nnoise(scaleX: a).write(o0)\n",
         "let-order.dsl",
     )
     .unwrap();
     let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
         panic!("expected an effect step");
     };
-    assert_eq!(params["scaleX"], ParamValue::Float(6.0));
+    // Arithmetic no longer resolves let names at parse time, so the value
+    // expression carries the reference through an automation value instead.
+    let ParamValue::Automation(noisemaker_cpu::AutomationValue::Oscillator { speed, .. }) =
+        &params["scaleX"]
+    else {
+        panic!("expected an oscillator automation value");
+    };
+    assert_eq!(*speed, AutomationField::Number(5.0));
 }
 
 #[test]
@@ -773,7 +780,7 @@ fn a_value_call_may_reference_a_later_let_in_its_arguments() {
 #[test]
 fn a_cyclic_let_set_fails_with_a_cycle_report() {
     let error = compile_dsl(
-        "search synth\nlet a = b + 1\nlet b = a + 1\nnoise(scaleX: a).write(o0)\n",
+        "search synth\nlet a = osc(type: oscKind.sine, speed: b)\nlet b = osc(type: oscKind.tri, speed: a)\nnoise(scaleX: a).write(o0)\n",
         "let-order.dsl",
     )
     .unwrap_err();
@@ -796,6 +803,164 @@ fn a_let_whose_bare_identifier_names_nothing_resolvable_reports_s003_at_declarat
             .message
             .contains("Variable used before assignment: 'x'")
     );
+}
+
+// --- GAP-060: arithmetic folds at parse time and requires numeric operands ----
+
+#[test]
+fn arithmetic_refuses_let_names_and_non_numeric_operands_while_literal_arithmetic_compiles() {
+    for body in [
+        "let n = 2\nnoise(scaleX: n + 1).write(o0)",
+        "let n = 2\nlet m = n + 1\nnoise(scaleX: m).write(o0)",
+        "let n = 2\nnoise(scaleX: 1 + n).write(o0)",
+        "let n = 2\nnoise(scaleX: -n).write(o0)",
+        "noise(scaleX: true + 1).write(o0)",
+    ] {
+        let error = compile_dsl(
+            &format!("search synth, filter\n{body}\nrender(o0)"),
+            "arithmetic.dsl",
+        )
+        .unwrap_err();
+        assert!(error.message.contains("Expected number"), "{body}");
+    }
+
+    for (body, expected) in [
+        (
+            "search synth\nnoise(scaleX: 2 + 1).write(o0)\nrender(o0)",
+            3.0,
+        ),
+        (
+            "search synth\nlet m = 2 * 3 - 1\nnoise(scaleX: m).write(o0)\nrender(o0)",
+            5.0,
+        ),
+        (
+            "search synth\nlet n = 2\nnoise(scaleX: +n).write(o0)\nrender(o0)",
+            2.0,
+        ),
+    ] {
+        let plan = compile_dsl(body, "arithmetic.dsl").unwrap();
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params["scaleX"], ParamValue::Float(expected), "{body}");
+    }
+}
+
+// --- GAP-055: declaration-time cycles in partial and call lets ----------------
+
+fn cycle_program(body: &str) -> String {
+    format!("search synth, filter, mixer\n{body}\nnoise().write(o0)\nrender(o0)\n")
+}
+
+#[test]
+fn partial_and_call_lets_refuse_declaration_time_self_references_and_indirect_cycles() {
+    let cyclic = [
+        ("let a = pick(noise(scaleX: a), solid())", "a -> a"),
+        ("let a = pick(noise(scaleX: a).tint(), solid())", "a -> a"),
+        ("let a = pick(solid(), noise(scaleX: a))", "a -> a"),
+        (
+            "let a = 3\nlet a = pick(noise(scaleX: a), solid())",
+            "a -> a",
+        ),
+        (
+            "let a = #ff0000\nlet a = pick(noise(scaleX: a), solid())",
+            "a -> a",
+        ),
+        ("let a = noise(scaleX: a)", "a -> a"),
+        ("let a = 3\nlet a = noise(scaleX: a)", "a -> a"),
+        ("let a = noise(scaleX: 2)\nlet a = a(scaleY: a)", "a -> a"),
+        (
+            "let a = pick(noise().tint(color: vec3(a, 1, 1)), solid())",
+            "a -> a",
+        ),
+        (
+            "let a = pick(noise(scaleX: osc(min: a)), solid())",
+            "a -> a",
+        ),
+        (
+            "let a = pick(noise(scaleX: midi(1, min: a)), solid())",
+            "a -> a",
+        ),
+        (
+            "let a = pick(noise(scaleX: audio(a, band: 0)), solid())",
+            "a -> a",
+        ),
+        ("let a = pick(noise(scaleX: pick(a, 2)), solid())", "a -> a"),
+        (
+            "let x = noise\nlet a = pick(x(scaleX: a), solid())",
+            "a -> a",
+        ),
+        (
+            "let b = noise(scaleX: a)\nlet a = pick(b, solid())",
+            "a -> b -> a",
+        ),
+        (
+            "let b = noise(scaleX: a)\nlet a = pick(solid().blendMode(tex: b), solid())",
+            "a -> b -> a",
+        ),
+        (
+            "let b = osc(min: a)\nlet a = pick(noise(scaleX: b), solid())",
+            "a -> b -> a",
+        ),
+        (
+            "let b = vec3(a, 1, 1)\nlet a = pick(noise().tint(color: b), solid())",
+            "a -> b -> a",
+        ),
+        (
+            "let b = noise(scaleX: a)\nlet c = b(scaleY: 2)\nlet a = pick(c, solid())",
+            "a -> c -> a",
+        ),
+        (
+            "let b = noise(scaleX: a)\nlet c = b\nlet a = pick(c, solid())",
+            "a -> c -> a",
+        ),
+        (
+            "let b = noise(scaleX: a)\nlet c = noise(scaleX: b)\nlet a = pick(c, solid())",
+            "a -> c -> a",
+        ),
+        (
+            "let a = pick(noise(scaleX: b), solid())\nlet b = noise(scaleX: c)\nlet c = noise(scaleX: a)",
+            "c -> a -> b -> c",
+        ),
+        (
+            "noise().write(o0)\nlet a = pick(noise(scaleX: a), solid())",
+            "a -> a",
+        ),
+    ];
+    for (body, cycle) in cyclic {
+        let error = compile_dsl(&cycle_program(body), "cycles.dsl").unwrap_err();
+        assert_eq!(error.code, Some("S001"), "{body}");
+        assert!(
+            error
+                .message
+                .contains(&format!("Automation cycle detected: {cycle}")),
+            "{body}: {}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn non_cyclic_partial_lets_shadowed_rebindings_overridden_kwargs_and_array_literals_stay_accepted()
+{
+    let accepted = [
+        "let a = pick(noise(scaleX: 3), solid())",
+        "let a = pick(noise(scaleX: 3).tint(), solid())",
+        "let a = pick(noise(scaleX: a, scaleX: 3), solid())",
+        "let a = pick(noise().tint(color: [a, 1, 1]), solid())",
+        "let b = blendMode(tex: noise(scaleX: a))\nlet a = pick(solid().b(), solid())",
+        "let a = noise(scaleX: 2)\nlet a = a(scaleY: 4)",
+        "let a = 1\nlet b = noise(scaleX: a)\nlet a = pick(b, solid())",
+        "let a = #ff0000\nlet b = noise(scaleX: a)\nlet c = b(scaleY: 2)\nlet a = pick(c, solid())",
+        "let b = noise(scaleX: a)\nlet c = b(scaleX: 3)\nlet a = pick(c, solid())",
+        "let b = noise(scaleX: a)\nlet a = 1\nlet c = b\nlet a = pick(c, solid())",
+        "let a = pick(noise().subchain() { .tint(amount: a) }, solid())",
+    ];
+    for body in accepted {
+        if let Err(error) = compile_dsl(&cycle_program(body), "cycles.dsl") {
+            panic!("{body}: {error}");
+        }
+    }
 }
 
 // --- GAP-045: subchain blocks -------------------------------------------------
