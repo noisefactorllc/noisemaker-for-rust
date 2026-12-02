@@ -805,8 +805,6 @@ fn a_let_whose_bare_identifier_names_nothing_resolvable_reports_s003_at_declarat
     );
 }
 
-// --- GAP-060: arithmetic folds at parse time and requires numeric operands ----
-
 #[test]
 fn arithmetic_refuses_let_names_and_non_numeric_operands_while_literal_arithmetic_compiles() {
     for body in [
@@ -845,8 +843,6 @@ fn arithmetic_refuses_let_names_and_non_numeric_operands_while_literal_arithmeti
         assert_eq!(params["scaleX"], ParamValue::Float(expected), "{body}");
     }
 }
-
-// --- GAP-055: declaration-time cycles in partial and call lets ----------------
 
 fn cycle_program(body: &str) -> String {
     format!("search synth, filter, mixer\n{body}\nnoise().write(o0)\nrender(o0)\n")
