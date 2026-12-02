@@ -13,7 +13,7 @@ pub struct Location {
 }
 
 pub use compile::{
-    CompiledChain, InlineChain, RenderPlan, RenderStep, SurfaceBinding, compile_dsl,
+    CompiledChain, DslDiagnostic, InlineChain, RenderPlan, RenderStep, SurfaceBinding, compile_dsl,
 };
 pub use error::DslError;
 pub use parse::{

@@ -329,7 +329,7 @@ impl Parser {
             loc,
         })
     }
-    // Positional I/O targets can be followed by a single authored element ID.
+    // Built-in I/O accepts one trailing _id keyword after its positional targets.
     fn parse_io_element_id(&mut self, args: &mut Vec<DslArgument>) -> Result<bool, DslError> {
         if !self.check(",")
             || self.peek(1).kind != TokenKind::Identifier
@@ -437,10 +437,9 @@ impl Parser {
         self.consume("(", "Expected \"(\"")?;
         let mut args = Vec::new();
         let mut mode: Option<String> = None;
-        // Upstream's parseCall lets the midi() and audio() value calls mix
-        // positional and keyword arguments (`allowMixed`); every other call keeps
-        // one form.
-        let allow_mixed = matches!(name.lexeme.as_str(), "midi" | "audio");
+        // Upstream's parseCall sets allowMixed = true for every call: keywords
+        // claim their own slots and positionals fill remaining unclaimed slots
+        // left to right.
         if !self.check(")") {
             loop {
                 let is_named =
@@ -452,12 +451,6 @@ impl Parser {
                     ));
                 }
                 let next_mode = if is_named { "named" } else { "positional" };
-                if mode.as_deref().is_some_and(|mode| mode != next_mode) && !allow_mixed {
-                    return Err(DslError::new(
-                        "Cannot mix positional and named arguments",
-                        &self.peek(0).location(),
-                    ));
-                }
                 mode = Some(if mode.as_deref().is_some_and(|mode| mode != next_mode) {
                     "mixed".into()
                 } else {

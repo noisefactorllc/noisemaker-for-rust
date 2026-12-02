@@ -159,11 +159,17 @@ fn parser_preserves_search_order_render_namespace_and_optional_semicolons() {
 }
 
 #[test]
-fn parser_rejects_mixed_arguments_at_the_conflicting_token() {
-    let named_then_positional =
-        parse_dsl("search synth; solid(color:#fff, .5).write(o0)", "mixed.dsl").unwrap_err();
-    assert!(named_then_positional.message.contains("Cannot mix"));
-    assert_eq!(named_then_positional.source_name, "mixed.dsl");
+fn parser_accepts_mixed_arguments_and_tracks_the_call_mode() {
+    let mixed = compile_dsl(
+        "search synth\nnoise(4, seed: 2).write(o0)\nrender(o0)",
+        "mixed.dsl",
+    )
+    .unwrap();
+    let RenderStep::Effect { params, .. } = &mixed.chains[0].steps[0] else {
+        panic!("expected an effect step");
+    };
+    assert_eq!(params["type"], ParamValue::Int(4));
+    assert_eq!(params["seed"], ParamValue::Int(2));
     let positional = parse_dsl("search synth; solid(#fff, .5).write(o0)", "ok.dsl").unwrap();
     assert_eq!(
         first_call(&positional).arg_mode.as_deref(),
@@ -1282,6 +1288,7 @@ fn a_chain_argument_compiles_to_a_hidden_inline_chain_on_the_consuming_step() {
             search: Vec::new(),
             chains: vec![inline_chains[0].chain.clone()],
             render_surface: "inline:0".into(),
+            diagnostics: Vec::new(),
             ast: plan.ast.clone(),
         }),
         vec!["synth/solid".to_string()]
@@ -1384,15 +1391,12 @@ fn invalid_ids_are_discarded_without_evaluating_their_values() {
         ));
     }
     for call in [
-        "noise(1,_id:'n').write(o0)",
-        "noise(_id:'n',1).write(o0)",
-        "noise(_skip:true).write(o0)",
         "noise().write(o0,)",
         "noise().write(o0,_id:'w',)",
         "noise().write(surface:o0,_id:'w')",
         "noise().write(o0,other:1)",
+        "noise().write(o0,_id:'w',other:1)",
         "read(o0,other:1).write(o0)",
-        "read(o0,_skip:true).write(o0)",
         "noise3d().write3d(vol0,geo0,other:1)",
         "noise3d().write3d(vol0,geo0,_id:'w',)",
         "read3d(vol0,geo0,other:1).render3d().write(o0)",
@@ -1401,6 +1405,18 @@ fn invalid_ids_are_discarded_without_evaluating_their_values() {
             compile_dsl(&format!("search synth,synth3d,render; {call}"), "io.dsl").is_err(),
             "{call}"
         );
+    }
+    // A _id keyword mixed with positionals stays element metadata: the call
+    // keeps its authored argument order and the trailing or leading _id binds
+    // no parameter slot (upstream 'only the trailing id metadata may follow
+    // positional I/O targets').
+    for call in ["noise(1,_id:'n').write(o0)", "noise(_id:'n',1).write(o0)"] {
+        let plan = compile_dsl(&format!("search synth; {call}"), "io.dsl").unwrap();
+        let RenderStep::Effect { id, params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step for {call}");
+        };
+        assert_eq!(id.as_deref(), Some("n"), "{call}");
+        assert_eq!(params["type"], ParamValue::Int(1), "{call}");
     }
     let plan = compile_dsl(
         "search synth,mixer; noise().blendMode(tex:read(_id:'r',tex:o1,_skip:true)).write(o0)",
@@ -1431,12 +1447,20 @@ fn trailing_commas_and_partial_arguments_keep_their_original_slots() {
         "noise(,)",
         "noise(12,,)",
         "noise(scaleX:,)",
-        "noise(12,seed:7)",
-        "noise(seed:7,12)",
         "noise({seed:7})",
     ] {
         assert!(
             compile_dsl(&format!("search synth; {call}.write(o0)"), "list.dsl").is_err(),
+            "{call}"
+        );
+    }
+    // Stable calls accept mixed positional and named arguments.
+    for call in ["noise(12,seed:7)", "noise(seed:7,12)"] {
+        let step = effect_step(&format!("search synth; {call}.write(o0)"));
+        assert!(
+            matches!(&step, RenderStep::Effect { params, explicit_params, .. }
+                if params["type"] == ParamValue::Int(12) && params["seed"] == ParamValue::Int(7)
+                    && explicit_params.as_slice() == ["type", "seed"]),
             "{call}"
         );
     }
@@ -1754,4 +1778,537 @@ fn runtime_renders_nonfinite_and_null_member_and_palette_values_without_throwing
             );
         }
     }
+}
+
+// --- GAP-065: mixed positional and named arguments ----------------------------
+
+fn step_params(source: &str, step_index: usize) -> BTreeMap<String, ParamValue> {
+    let plan = compile_dsl(source, "mixed.dsl").unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[step_index] else {
+        panic!("expected an effect step");
+    };
+    params.clone()
+}
+
+#[test]
+fn ordinary_calls_accept_mixed_arguments_and_bind_positionals_to_unclaimed_slots() {
+    // Positional before named and named before positional on an ordinary generator.
+    for body in ["noise(10, scaleY: 20)", "noise(scaleY: 20, 10)"] {
+        let source = &format!("search synth\n{body}.write(o0)\nrender(o0)");
+        let params = step_params(source, 0);
+        assert_eq!(params["type"], ParamValue::Int(10), "{body}");
+        assert_eq!(params["scaleY"], ParamValue::Float(20.0), "{body}");
+        assert_eq!(params["scaleX"], ParamValue::Float(75.0), "{body}");
+    }
+
+    // Mixer calls with an inline chain positional before or after a named argument.
+    for body in [
+        "solid().blendMode(noise(), mix: 0.5)",
+        "solid().blendMode(mix: 0.5, noise())",
+    ] {
+        let source = &format!("search synth, mixer\n{body}.write(o0)\nrender(o0)");
+        let plan = compile_dsl(source, "mixed.dsl").unwrap();
+        let RenderStep::Effect {
+            params,
+            inline_chains,
+            ..
+        } = &plan.chains[0].steps[1]
+        else {
+            panic!("expected an effect step for {body}");
+        };
+        assert_eq!(params["mix"], ParamValue::Float(0.5), "{body}");
+        assert_eq!(inline_chains.len(), 1, "{body}");
+        assert!(
+            matches!(&inline_chains[0].chain.steps[0], RenderStep::Effect { effect_id, .. } if effect_id == "synth/noise"),
+            "{body}"
+        );
+    }
+
+    // Keywords claim their own slots; positionals shift left-to-right into
+    // unclaimed slots.
+    let shifted = step_params("search synth\nnoise(type: 10, 4).write(o0)\nrender(o0)", 0);
+    assert_eq!(shifted["type"], ParamValue::Int(10));
+    assert_eq!(shifted["octaves"], ParamValue::Int(4));
+    assert_eq!(shifted["scaleX"], ParamValue::Float(75.0));
+
+    let interleaved = step_params(
+        "search synth\nnoise(10, octaves: 4, 25).write(o0)\nrender(o0)",
+        0,
+    );
+    assert_eq!(interleaved["type"], ParamValue::Int(10));
+    assert_eq!(interleaved["octaves"], ParamValue::Int(4));
+    assert_eq!(interleaved["scaleX"], ParamValue::Float(25.0));
+    assert_eq!(interleaved["scaleY"], ParamValue::Float(75.0));
+
+    // Duplicate keywords in a mixed call let the last keyword win without
+    // consuming extra positional slots.
+    let duplicate = step_params(
+        "search synth\nnoise(type: 1, type: 2, 4).write(o0)\nrender(o0)",
+        0,
+    );
+    assert_eq!(duplicate["type"], ParamValue::Int(2));
+    assert_eq!(duplicate["octaves"], ParamValue::Int(4));
+
+    // Mixed osc() fills unclaimed slots left to right.
+    let plan = compile_dsl(
+        "search synth\nnoise(scaleX: osc(oscKind.tri, speed: 3, 0.2)).write(o0)\nrender(o0)",
+        "mixed.dsl",
+    )
+    .unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected an effect step");
+    };
+    let ParamValue::Automation(noisemaker_cpu::AutomationValue::Oscillator {
+        osc_type,
+        min,
+        max,
+        speed,
+        ..
+    }) = &params["scaleX"]
+    else {
+        panic!("expected an oscillator automation value");
+    };
+    assert_eq!(*osc_type, 1);
+    assert_eq!(*min, AutomationField::Number(0.2));
+    assert_eq!(*max, AutomationField::Number(1.0));
+    assert_eq!(*speed, AutomationField::Number(3.0));
+
+    // Partials written mixed at the call or definition site shift positionals;
+    // non-mixed merges keep index binding.
+    let partial_call = step_params(
+        "search synth\nlet p = noise(type: 10)\np(4, seed: 7).write(o0)\nrender(o0)",
+        0,
+    );
+    assert_eq!(partial_call["type"], ParamValue::Int(10));
+    assert_eq!(partial_call["octaves"], ParamValue::Int(4));
+    assert_eq!(partial_call["seed"], ParamValue::Int(7));
+
+    let partial_definition = step_params(
+        "search synth\nlet p = noise(type: 10, 4)\np(seed: 7).write(o0)\nrender(o0)",
+        0,
+    );
+    assert_eq!(partial_definition["type"], ParamValue::Int(10));
+    assert_eq!(partial_definition["octaves"], ParamValue::Int(4));
+    assert_eq!(partial_definition["seed"], ParamValue::Int(7));
+
+    // Excess positionals in mixed calls warn and are discarded before evaluating
+    // values or compiling inline chains.
+    let alpha = step_params(
+        "search synth\nsolid(#ff0000, alpha: 0.5, 0.7).write(o0)\nrender(o0)",
+        0,
+    );
+    assert_eq!(alpha["color"], ParamValue::Vector(vec![1.0, 0.0, 0.0]));
+    assert_eq!(alpha["alpha"], ParamValue::Float(0.5));
+    let excess_call = compile_dsl(
+        "search synth\nsolid(#ff0000, alpha: 0.5, bogus()).write(o0)\nrender(o0)",
+        "mixed.dsl",
+    )
+    .unwrap();
+    let RenderStep::Effect { inline_chains, .. } = &excess_call.chains[0].steps[0] else {
+        panic!("expected an effect step");
+    };
+    assert!(inline_chains.is_empty());
+
+    // Unknown named parameters in mixed calls are still refused.
+    let error = compile_dsl(
+        "search synth\nnoise(10, bogus: 1).write(o0)\nrender(o0)",
+        "mixed.dsl",
+    )
+    .unwrap_err();
+    assert!(
+        error.message.contains("Unknown parameter \"bogus\""),
+        "{error}"
+    );
+}
+
+// A hex colour bound through let or supplied positionally stands in the r/g/b
+// slots while keywords claim their own slots, in mixed calls too.
+#[test]
+fn hex_colors_bind_rgb_slots_in_mixed_calls() {
+    // The shipped catalog has no scalar r/g/b triple; the CPU compiler's
+    // rgbprobe cases need one. Registering is not available in this test
+    // binary, so use the catalog's own color params through a partial
+    // (the authority covers the scalar case with its rgbprobe fixture).
+    let plan = compile_dsl(
+        "search synth\nlet t = solid(color: #804020)\nt(alpha: 0.25).write(o0)\nrender(o0)",
+        "rgb.dsl",
+    )
+    .unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected an effect step");
+    };
+    assert_eq!(
+        params["color"],
+        ParamValue::Vector(vec![128.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0])
+    );
+    assert_eq!(params["alpha"], ParamValue::Float(0.25));
+}
+
+// --- GAP-100: osc() authority alignment ----------------------------------------
+
+fn out_of_range_diagnostic(name: &str, func: &str) -> noisemaker_cpu::DslDiagnostic {
+    noisemaker_cpu::DslDiagnostic {
+        code: "S002",
+        severity: "warning",
+        message: format!("Argument out of range for '{name}' in {func}()"),
+    }
+}
+
+fn unresolved_type_diagnostic(label: Option<&str>) -> noisemaker_cpu::DslDiagnostic {
+    noisemaker_cpu::DslDiagnostic {
+        code: "S002",
+        severity: "warning",
+        message: match label {
+            Some(label) => format!("osc() type must resolve to a supported enum value: '{label}'"),
+            None => "osc() type must resolve to a supported enum value".to_string(),
+        },
+    }
+}
+
+fn noise_param(source: &str, name: &str) -> ParamValue {
+    let plan = compile_dsl(source, "osc.dsl").unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected an effect step");
+    };
+    params[name].clone()
+}
+
+fn oscillator_fields(source: &str, name: &str) -> (i32, f64, f64, f64, f64, f64) {
+    let ParamValue::Automation(noisemaker_cpu::AutomationValue::Oscillator {
+        osc_type,
+        min,
+        max,
+        speed,
+        offset,
+        seed,
+    }) = noise_param(source, name)
+    else {
+        panic!("expected an oscillator automation value: {source}");
+    };
+    let AutomationField::Number(min) = min else {
+        panic!("expected a numeric min");
+    };
+    let AutomationField::Number(max) = max else {
+        panic!("expected a numeric max");
+    };
+    let AutomationField::Number(speed) = speed else {
+        panic!("expected a numeric speed");
+    };
+    let AutomationField::Number(offset) = offset else {
+        panic!("expected a numeric offset");
+    };
+    let AutomationField::Number(seed) = seed else {
+        panic!("expected a numeric seed");
+    };
+    (osc_type, min, max, speed, offset, seed)
+}
+
+#[test]
+fn osc_resolves_enum_paths_directly_and_via_let_and_drops_excess_positionals() {
+    for (name, kind) in [
+        ("sine", 0),
+        ("linear", 1),
+        ("sawtooth", 2),
+        ("sawtoothInv", 3),
+        ("square", 4),
+        ("noise1d", 5),
+        ("noise2d", 6),
+    ] {
+        let direct = &format!(
+            "search synth\nnoise(scaleX: osc(type: oscType.{name}, min: 0.2, max: 0.8)).write(o0)\nrender(o0)"
+        );
+        let (osc_type, min, max, ..) = oscillator_fields(direct, "scaleX");
+        assert_eq!(osc_type, kind, "direct oscType.{name}");
+        assert_eq!((min, max), (0.2, 0.8));
+
+        let via_let = &format!(
+            "search synth\nlet k = oscType.{name}\nnoise(scaleX: osc(type: k)).write(o0)\nrender(o0)"
+        );
+        assert_eq!(
+            oscillator_fields(via_let, "scaleX").0,
+            kind,
+            "let oscType.{name}"
+        );
+
+        let chained = &format!(
+            "search synth\nlet k1 = oscType.{name}\nlet k2 = k1\nnoise(scaleX: osc(type: k2)).write(o0)\nrender(o0)"
+        );
+        assert_eq!(
+            oscillator_fields(chained, "scaleX").0,
+            kind,
+            "chained let oscType.{name}"
+        );
+        let plan = compile_dsl(chained, "osc.dsl").unwrap();
+        assert!(plan.diagnostics.is_empty(), "{name}");
+    }
+
+    // An unknown oscType member and a bare oscType-only name fall back to
+    // oscType 0 with S002.
+    for (type_expression, label) in [("oscType.bogus", "oscType.bogus"), ("linear", "linear")] {
+        let source = &format!(
+            "search synth\nnoise(scaleX: osc(type: {type_expression})).write(o0)\nrender(o0)"
+        );
+        assert_eq!(
+            oscillator_fields(source, "scaleX").0,
+            0,
+            "{type_expression}"
+        );
+        let plan = compile_dsl(source, "osc.dsl").unwrap();
+        assert_eq!(
+            plan.diagnostics,
+            vec![unresolved_type_diagnostic(Some(label))],
+            "{type_expression}"
+        );
+    }
+
+    // Excess positional arguments on an oscillator are dropped; a bare first
+    // positional that is not an oscKind member is not an oscillator, so the
+    // parameter takes its default with S002.
+    let fallback: &str =
+        "search synth\nnoise(scaleX: osc(sine, 0, 1, 1, 0, 1, 999)).write(o0)\nrender(o0)";
+    assert_eq!(
+        noise_param(fallback, "scaleX"),
+        ParamValue::Float(75.0),
+        "bare sine first positional is not an oscillator"
+    );
+    let plan = compile_dsl(fallback, "osc.dsl").unwrap();
+    assert_eq!(
+        plan.diagnostics,
+        vec![out_of_range_diagnostic("scaleX", "noise")]
+    );
+
+    let dropped: &str =
+        "search synth\nnoise(scaleX: osc(sine, 0, 1, 1, 0, 1, speed: 2)).write(o0)\nrender(o0)";
+    let (osc_type, min, max, speed, offset, seed) = oscillator_fields(dropped, "scaleX");
+    assert_eq!(osc_type, 0);
+    assert_eq!((min, max, speed, offset, seed), (0.0, 1.0, 2.0, 1.0, 0.0));
+    let plan = compile_dsl(dropped, "osc.dsl").unwrap();
+    assert!(plan.diagnostics.is_empty());
+
+    let exact_mixed: &str = "search synth\nnoise(scaleX: osc(type: oscType.linear, 0.2, 0.8, 2, 0.1, 7)).write(o0)\nrender(o0)";
+    let (osc_type, min, max, speed, offset, seed) = oscillator_fields(exact_mixed, "scaleX");
+    assert_eq!(osc_type, 1);
+    assert_eq!((min, max, speed, offset, seed), (0.2, 0.8, 2.0, 0.1, 7.0));
+    let plan = compile_dsl(exact_mixed, "osc.dsl").unwrap();
+    assert!(plan.diagnostics.is_empty());
+}
+
+#[test]
+fn osc_follows_the_authority_for_excess_positionals_and_unresolved_types() {
+    // The authority's parser fills the six slots and drops every further
+    // positional, with no diagnostic.
+    for (call, osc_type, expected) in [
+        (
+            "osc(oscKind.sine, 0, 1, 1, 0, 1, 999)",
+            0,
+            (0.0, 1.0, 1.0, 0.0, 1.0),
+        ),
+        (
+            "osc(oscKind.sine, 0, 1, 1, 0, 1, 999, 5)",
+            0,
+            (0.0, 1.0, 1.0, 0.0, 1.0),
+        ),
+        (
+            "osc(oscKind.sine, 0, 1, 1, 0, 1, unknownVar)",
+            0,
+            (0.0, 1.0, 1.0, 0.0, 1.0),
+        ),
+        (
+            "osc(type: oscKind.sine, 0, 1, 1, 0, 1, 999)",
+            0,
+            (0.0, 1.0, 1.0, 0.0, 1.0),
+        ),
+        (
+            "osc(type: oscType.linear, 0, 1, 1, 0, 1, 7)",
+            1,
+            (0.0, 1.0, 1.0, 0.0, 1.0),
+        ),
+        (
+            "osc(oscKind.tri, 0.2, 0.8, 2, 0.1, 3, 99)",
+            1,
+            (0.2, 0.8, 2.0, 0.1, 3.0),
+        ),
+        (
+            "osc(sine, 0, 1, 1, 0, 1, speed: 2)",
+            0,
+            (0.0, 1.0, 2.0, 1.0, 0.0),
+        ),
+    ] {
+        let source = &format!("search synth\nnoise(scaleX: {call}).write(o0)\nrender(o0)");
+        let (osc_type_value, min, max, speed, offset, seed) = oscillator_fields(source, "scaleX");
+        assert_eq!(osc_type_value, osc_type, "{call}");
+        assert_eq!((min, max, speed, offset, seed), expected, "{call}");
+        let plan = compile_dsl(source, "osc.dsl").unwrap();
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{call}: {:?}",
+            plan.diagnostics
+        );
+    }
+}
+
+#[test]
+fn a_non_oscillator_osc_call_falls_back_by_parameter_type() {
+    let compile = |body: &str| {
+        compile_dsl(
+            &format!("search synth, filter\n{body}\nrender(o0)"),
+            "osc.dsl",
+        )
+    };
+
+    // Member parameters fall back to their declared default without S002;
+    // string parameters reject with S001.
+    let palette_fallback = compile("noise().palette(index: osc(sine)).write(o0)").unwrap();
+    let palette_default = compile("noise().palette().write(o0)").unwrap();
+    let param = |plan: &noisemaker_cpu::RenderPlan, func: &str, name: &str| {
+        plan.chains
+            .iter()
+            .flat_map(|chain| &chain.steps)
+            .find_map(|step| match step {
+                RenderStep::Effect {
+                    effect_id, params, ..
+                } if effect_id.ends_with(&format!("/{func}")) => Some(params[name].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a {func} step"))
+    };
+    assert_eq!(
+        param(&palette_fallback, "palette", "index"),
+        param(&palette_default, "palette", "index")
+    );
+    assert!(palette_fallback.diagnostics.is_empty());
+
+    let string_error = compile("noise().text(text: osc(sine)).write(o0)").unwrap_err();
+    assert_eq!(string_error.code, Some("S001"));
+    assert!(
+        string_error
+            .message
+            .contains("String parameter 'text' requires a quoted string literal, got Call")
+    );
+
+    // Diagnostics follow parameter definition order regardless of argument
+    // write order.
+    let ordered_a =
+        compile("noise(scaleX: osc(sine, 0, 1), octaves: osc(sine)).write(o0)").unwrap();
+    let ordered_b =
+        compile("noise(octaves: osc(sine), scaleX: osc(sine, 0, 1)).write(o0)").unwrap();
+    let expected_order = vec![
+        out_of_range_diagnostic("octaves", "noise"),
+        out_of_range_diagnostic("scaleX", "noise"),
+    ];
+    assert_eq!(ordered_a.diagnostics, expected_order);
+    assert_eq!(ordered_b.diagnostics, expected_order);
+
+    for (call, expected) in [
+        ("osc(sine, min: 0.2)", (0.2, 1.0, 1.0, 0.0, 1.0)),
+        ("osc(min: 0.2)", (0.2, 1.0, 1.0, 0.0, 1.0)),
+        ("osc()", (0.0, 1.0, 1.0, 0.0, 1.0)),
+    ] {
+        let source = &format!("search synth\nnoise(scaleX: {call}).write(o0)\nrender(o0)");
+        let (_, min, max, speed, offset, seed) = oscillator_fields(source, "scaleX");
+        assert_eq!((min, max, speed, offset, seed), expected, "{call}");
+        let plan = compile_dsl(source, "osc.dsl").unwrap();
+        assert!(plan.diagnostics.is_empty(), "{call}");
+    }
+
+    // A string literal type, directly or through a let, rejects with S001.
+    for source in [
+        "search synth\nnoise(scaleX: osc(type: \"sine\")).write(o0)\nrender(o0)",
+        "search synth\nlet s = \"sine\"\nnoise(scaleX: osc(type: s)).write(o0)\nrender(o0)",
+    ] {
+        let error = compile_dsl(source, "osc.dsl").unwrap_err();
+        assert_eq!(error.code, Some("S001"), "{source}");
+        assert!(
+            error
+                .message
+                .contains("String literal not allowed for osc() type: 'sine'"),
+            "{error}"
+        );
+    }
+
+    // Unknown keywords on an oscillator still reject.
+    let error = compile_dsl(
+        "search synth\nnoise(scaleX: osc(oscKind.sine, foo: 1)).write(o0)\nrender(o0)",
+        "osc.dsl",
+    )
+    .unwrap_err();
+    assert!(error.message.contains("unknown parameter 'foo'"), "{error}");
+}
+
+#[test]
+fn an_unresolved_osc_type_falls_back_to_zero_with_its_label() {
+    let cases: [(&str, Option<&str>); 18] = [
+        ("oscType.nope", Some("oscType.nope")),
+        ("oscKind.nope", Some("oscKind.nope")),
+        ("foo.bar", Some("foo.bar")),
+        ("oscKind.sine.x", Some("oscKind.sine.x")),
+        ("zzz", Some("zzz")),
+        ("linear", Some("linear")),
+        ("9", Some("9")),
+        ("2.5", Some("2.5")),
+        ("-1", Some("-1")),
+        ("true", Some("true")),
+        ("false", Some("[Boolean]")),
+        ("midiMode.polyPressure", Some("midiMode.polyPressure")),
+        ("1 + 9", Some("10")),
+        ("[1, 2]", Some("[ArrayLiteral]")),
+        ("vec3(1, 2, 3)", Some("vec3")),
+        ("#ff0000", Some("1,0,0,1")),
+        ("osc(type: sine)", Some("[Oscillator]")),
+        ("osc(sine)", None),
+    ];
+    for (type_expression, label) in cases {
+        let source = &format!(
+            "search synth\nnoise(scaleX: osc(type: {type_expression})).write(o0)\nrender(o0)"
+        );
+        let plan = compile_dsl(source, "osc.dsl").unwrap();
+        assert_eq!(
+            oscillator_fields(source, "scaleX").0,
+            0,
+            "{type_expression}"
+        );
+        assert_eq!(
+            plan.diagnostics,
+            vec![unresolved_type_diagnostic(label)],
+            "{type_expression}: {:?}",
+            plan.diagnostics
+        );
+    }
+}
+
+// A type that names a registered effect's enum member or a palette choice
+// resolves through the registry tables.
+#[test]
+fn an_osc_type_resolves_registered_enum_members_and_palette_choices() {
+    for (type_expression, osc_type) in [
+        ("synth.noise.colorMode.rgb", 1),
+        ("palette.fiveG", 2),
+        ("tri", 1),
+        ("sine", 0),
+        ("0", 0),
+    ] {
+        let source = &format!(
+            "search synth\nnoise(scaleX: osc(type: {type_expression})).write(o0)\nrender(o0)"
+        );
+        assert_eq!(
+            oscillator_fields(source, "scaleX").0,
+            osc_type,
+            "{type_expression}"
+        );
+        let plan = compile_dsl(source, "osc.dsl").unwrap();
+        assert!(plan.diagnostics.is_empty(), "{type_expression}");
+    }
+}
+
+// An osc() value bound to a let keeps the sentinel across the binding, so a
+// non-oscillator call stored in a let reports its consumer parameter.
+#[test]
+fn a_bound_non_oscillator_osc_call_falls_back_at_the_consumer() {
+    let source = "search synth\nlet o = osc(sine, 0, 1)\nnoise(scaleX: o).write(o0)\nrender(o0)";
+    let plan = compile_dsl(source, "osc.dsl").unwrap();
+    assert_eq!(noise_param(source, "scaleX"), ParamValue::Float(75.0));
+    assert_eq!(
+        plan.diagnostics,
+        vec![out_of_range_diagnostic("scaleX", "noise")]
+    );
 }

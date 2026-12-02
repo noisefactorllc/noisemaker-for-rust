@@ -78,7 +78,17 @@ pub struct RenderPlan {
     pub search: Vec<String>,
     pub chains: Vec<CompiledChain>,
     pub render_surface: String,
+    pub diagnostics: Vec<DslDiagnostic>,
     pub ast: DslProgram,
+}
+
+// One compiler warning the pinned authority reports on the compiled program
+// (upstream pushDiag): an S002 out-of-range argument falls back to a default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DslDiagnostic {
+    pub code: &'static str,
+    pub severity: &'static str,
+    pub message: String,
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +106,12 @@ enum Evaluated {
     // The null a let-bound non-finite or -0 numeric argument resolves to
     // through the JSON clone, as upstream's resolveArgValue does.
     Null,
+    // Upstream's parser makes osc() an oscillator only when it has a `type:`
+    // keyword, an oscKind member as its first positional, no arguments at all,
+    // or keywords that are all oscillator fields. Any other osc() stays a call
+    // to an effect named `osc`, which a parameter gives its default with S002,
+    // without evaluating the call's arguments (upstream OSC_EFFECT_CALL).
+    EffectCall,
 }
 
 #[derive(Clone, Debug)]
@@ -153,12 +169,30 @@ enum Binding {
         expr: DslValue,
         resolved: bool,
         value: Option<Evaluated>,
+        // Whether the bound expression evaluates to a string literal or a let
+        // bound to one; upstream's evaluateValue meta. A let whose value came
+        // from a string literal, reached through a chain of lets, reports it
+        // where an osc() type needs an enum member.
+        from_string: bool,
         unbound_refs: Vec<UnboundRef>,
     },
     // Upstream `let x = noise` makes `x` an alias of the effect function, and
     // `let y = x` copies a partial or an alias.
     Alias(String),
     Partial(Partial),
+}
+
+// The registry-driven enum tables of one compile (upstream enumsFor): the
+// static standard tables, the palette choices of filter/palette, and the
+// choices of every registered effect parameter.
+pub type RegisteredEnumTables =
+    BTreeMap<String, BTreeMap<String, BTreeMap<String, BTreeMap<String, i64>>>>;
+
+#[derive(Default)]
+pub(crate) struct EnumTables {
+    // [namespace][func][paramName] = choice name -> value.
+    registered: RegisteredEnumTables,
+    standard: BTreeMap<String, BTreeMap<String, i64>>,
 }
 
 // The `let` bindings of a program, plus the compiler of chain arguments.
@@ -173,6 +207,10 @@ struct CompileScope {
     // Names of the program's lets that a later statement declares. Reading one
     // before its let reports S003, as upstream's validator does.
     pending_names: Option<BTreeSet<String>>,
+    // Warnings the compile reports on the result, in argument-definition order
+    // (upstream CompileScope.diagnostics).
+    diagnostics: Vec<DslDiagnostic>,
+    enums: EnumTables,
 }
 
 impl CompileScope {
@@ -207,6 +245,8 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         pending: None,
         inline_count: 0,
         pending_names: None,
+        diagnostics: Vec::new(),
+        enums: enum_tables(catalog),
     };
     // Statement order (upstream 9cc041d0): a chain sees only the lets declared
     // at or before its own statement index; a later `let` of the same name
@@ -251,6 +291,7 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         search: ast.search.clone(),
         chains,
         render_surface,
+        diagnostics: scope.diagnostics,
         ast,
     })
 }
@@ -561,6 +602,7 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
             expr,
             resolved: false,
             value: None,
+            from_string: false,
             unbound_refs,
         },
     );
@@ -625,6 +667,166 @@ fn resolvable_effect(scope: &CompileScope, name: &str) -> bool {
             .effects
             .contains_key(&format!("{namespace}/{name}"))
     })
+}
+
+// Mirrors upstream shaders/src/renderer/canvas.js sanitizeEnumName.
+fn sanitize_enum_name(name: &str) -> Option<String> {
+    let mut result = String::new();
+    let mut uppercase_next = false;
+    for character in name.chars() {
+        if character.is_whitespace() {
+            uppercase_next = true;
+        } else {
+            result.push(if uppercase_next {
+                uppercase_next = false;
+                character.to_ascii_uppercase()
+            } else {
+                character
+            });
+        }
+    }
+    if result.is_empty()
+        || !(result.chars().next().unwrap().is_ascii_alphabetic() || result.starts_with('_'))
+        || result
+            .chars()
+            .any(|character| !(character.is_ascii_alphanumeric() || character == '_'))
+    {
+        return None;
+    }
+    Some(result)
+}
+
+// Upstream resolveEnumPath over enumsFor's tables: a head in the registered
+// namespace tables or the standard tables, then one member per further segment.
+fn resolve_enum_path(segments: &[&str], enums: &EnumTables) -> Option<i64> {
+    let (head, rest) = segments.split_first()?;
+    let mut current = if let Some(registered) = enums.registered.get(*head) {
+        serde_json::to_value(registered).ok()?
+    } else {
+        serde_json::to_value(enums.standard.get(*head)?).ok()?
+    };
+    for part in rest {
+        current = current.get(part)?.clone();
+    }
+    current.as_i64()
+}
+
+// Mirrors upstream std_enums.js (palette entries come from the registry's
+// filter/palette definition so they stay in lockstep with the catalog).
+fn static_std_enums() -> BTreeMap<String, BTreeMap<String, i64>> {
+    let table = |entries: &[(&str, i64)]| {
+        entries
+            .iter()
+            .map(|(name, value)| (name.to_string(), *value))
+            .collect::<BTreeMap<_, _>>()
+    };
+    [
+        ("channel", table(&[("r", 0), ("g", 1), ("b", 2), ("a", 3)])),
+        ("color", table(&[("mono", 0), ("rgb", 1), ("hsv", 2)])),
+        (
+            "oscType",
+            table(&[
+                ("sine", 0),
+                ("linear", 1),
+                ("sawtooth", 2),
+                ("sawtoothInv", 3),
+                ("square", 4),
+                ("noise1d", 5),
+                ("noise2d", 6),
+            ]),
+        ),
+        (
+            "oscKind",
+            OSC_KIND_VALUES
+                .iter()
+                .map(|(value, name)| (name.to_string(), i64::from(*value)))
+                .collect(),
+        ),
+        (
+            "midiMode",
+            table(&[
+                ("noteChange", 0),
+                ("gateNote", 1),
+                ("gateVelocity", 2),
+                ("triggerNote", 3),
+                ("velocity", 4),
+                ("cc", 5),
+                ("cc14", 6),
+                ("nrpn", 7),
+                ("pitchBend", 8),
+                ("pressure", 9),
+                ("polyPressure", 10),
+            ]),
+        ),
+        ("midiZone", table(&[("lower", 0), ("upper", 1)])),
+        (
+            "audioBand",
+            table(&[("low", 0), ("mid", 1), ("high", 2), ("vol", 3), ("raw", 4)]),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, entries)| (name.to_string(), entries))
+    .collect()
+}
+
+// Mirrors upstream enumsFor: the standard tables plus a palette table from
+// filter/palette's index choices, plus the choices of every registered effect
+// parameter with sanitized aliases (skipping deprecated ':' names and nulls).
+fn enum_tables(catalog: &EffectCatalog) -> EnumTables {
+    let mut tables = EnumTables::default();
+    if let Some(palette) = catalog
+        .effects
+        .get("filter/palette")
+        .and_then(|definition| definition.params.get("index"))
+        .and_then(|spec| spec.metadata.get("choices"))
+        .and_then(serde_json::Value::as_object)
+    {
+        let mut palette_table = BTreeMap::new();
+        for (name, value) in palette {
+            if name.ends_with(':') {
+                continue;
+            }
+            if let Some(value) = value.as_i64() {
+                palette_table.insert(name.clone(), value);
+            }
+        }
+        tables.standard.insert("palette".into(), palette_table);
+    }
+    for definition in catalog.effects.values() {
+        for (param_name, spec) in &definition.params {
+            let Some(choices) = spec
+                .metadata
+                .get("choices")
+                .and_then(serde_json::Value::as_object)
+            else {
+                continue;
+            };
+            let mut choice_table = BTreeMap::new();
+            for (choice_name, value) in choices {
+                if choice_name.ends_with(':') {
+                    continue;
+                }
+                let Some(value) = value.as_i64() else {
+                    continue;
+                };
+                choice_table.insert(choice_name.clone(), value);
+                if let Some(sanitized) =
+                    sanitize_enum_name(choice_name).filter(|sanitized| *sanitized != *choice_name)
+                {
+                    choice_table.insert(sanitized, value);
+                }
+            }
+            tables
+                .registered
+                .entry(definition.namespace.clone())
+                .or_default()
+                .entry(definition.func.clone())
+                .or_default()
+                .insert(param_name.clone(), choice_table);
+        }
+    }
+    tables.standard.extend(static_std_enums());
+    tables
 }
 
 // Upstream `let x = noise` makes `x` an alias of the effect function, and
@@ -979,6 +1181,100 @@ fn effect_arguments(
         .cloned()
         .partition(|arg| arg.name.is_none());
     let names = &definition.param_names;
+    if call.arg_mode.as_deref() == Some("mixed") {
+        // Keywords claim their own slots; positionals fill the remaining
+        // unclaimed slots left to right (upstream effectArguments 'mixed').
+        let mut named_by_canonical: BTreeMap<String, Vec<DslArgument>> = BTreeMap::new();
+        let mut extra_named = Vec::new();
+        let param_set: BTreeSet<&str> =
+            BTreeSet::from_iter(definition.param_names.iter().map(String::as_str));
+        for argument in named {
+            let canonical = canonical_name(definition, argument.name.as_deref().unwrap_or(""));
+            if !param_set.contains(canonical) {
+                extra_named.push(argument);
+                continue;
+            }
+            named_by_canonical
+                .entry(canonical.to_string())
+                .or_default()
+                .push(argument);
+        }
+        let mut bound = Vec::new();
+        let mut pos_cursor = 0usize;
+        let mut splat_values: Option<[f64; 3]> = None;
+        let mut splat_arg: Option<DslArgument> = None;
+        for (index, param_name) in names.iter().enumerate() {
+            let from_keyword = named_by_canonical.contains_key(param_name.as_str());
+            if pos_cursor < positional.len()
+                && param_name == "r"
+                && definition.params["r"].parameter_type != "color"
+                && names.get(index + 1).map(String::as_str) == Some("g")
+                && names.get(index + 2).map(String::as_str) == Some("b")
+            {
+                if let DslValue::Array {
+                    hex_color: true,
+                    values,
+                    ..
+                } = bound_expression(&positional[pos_cursor].value, scope)
+                {
+                    let rgb = values
+                        .iter()
+                        .filter_map(|value| match value {
+                            DslValue::Number(value) => Some(*value),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if rgb.len() == values.len() {
+                        splat_arg = Some(positional[pos_cursor].clone());
+                        pos_cursor += 1;
+                        splat_values = Some([
+                            rgb.first().copied().unwrap_or_default(),
+                            rgb.get(1).copied().unwrap_or_default(),
+                            rgb.get(2).copied().unwrap_or_default(),
+                        ]);
+                    }
+                }
+            }
+            if from_keyword {
+                bound.extend(named_by_canonical.remove(param_name.as_str()).unwrap());
+            } else if let (Some(splat_values), Some(splat_arg)) = (&splat_values, &splat_arg) {
+                let value = match param_name.as_str() {
+                    "r" => Some(splat_values[0]),
+                    "g" => Some(splat_values[1]),
+                    "b" => Some(splat_values[2]),
+                    _ => None,
+                };
+                if let Some(value) = value {
+                    bound.push(DslArgument {
+                        name: Some(param_name.clone()),
+                        value: DslValue::Number(value),
+                        loc: splat_arg.loc.clone(),
+                    });
+                    continue;
+                }
+                if pos_cursor < positional.len() {
+                    let mut argument = positional[pos_cursor].clone();
+                    pos_cursor += 1;
+                    argument.name = Some(param_name.clone());
+                    bound.push(argument);
+                }
+            } else if pos_cursor < positional.len() {
+                let mut argument = positional[pos_cursor].clone();
+                pos_cursor += 1;
+                argument.name = Some(param_name.clone());
+                bound.push(argument);
+            }
+        }
+        if pos_cursor < positional.len() {
+            eprintln!(
+                "Too many positional arguments for {0}(): '{0}' takes {1}",
+                call.name,
+                names.len()
+            );
+        }
+        bound.extend(extra_named);
+        return bound;
+    }
     if positional.len() > names.len() {
         eprintln!(
             "Too many positional arguments for {0}(): '{0}' takes {1}",
@@ -1039,27 +1335,129 @@ fn resolve_args(
     definition: Option<&EffectDefinition>,
     scope: &mut CompileScope,
 ) -> Result<Vec<ResolvedArgument>, DslError> {
-    call.args.iter().enumerate().map(|(index, argument)| {
-        if let Some(definition) = definition {
+    // Positionals fill definition slots left to right; a nameless argument
+    // consumes a slot only when a definition is known (upstream
+    // `arg.name ?? definition?.paramNames[positional++]`).
+    let mut positional = 0usize;
+    let mut diagnostic_groups: Vec<(i64, Vec<DslDiagnostic>)> = Vec::new();
+    let mut resolved_args = Vec::new();
+    for argument in &call.args {
+        let diagnostic_start = scope.diagnostics.len();
+        let written = argument.name.clone().or_else(|| {
+            let definition = definition?;
+            let name = definition.param_names.get(positional)?;
+            Some(name.clone())
+        });
+        if definition.is_some() && argument.name.is_none() {
+            positional += 1;
+        }
+        let name = definition.and_then(|definition| {
+            written
+                .as_ref()
+                .map(|written| canonical_name(definition, written).to_string())
+        });
+        if definition.is_some() {
             if let DslValue::Chain(chain) = bound_expression(&argument.value, scope) {
-                if chain.calls.iter().any(|element| !matches!(element,
-                    DslChainElement::Call(call) if !matches!(call.name.as_str(), "read" | "read3d"))) {
-                    let name = argument.name.as_deref().map(|name| canonical_name(definition, name)).unwrap_or_else(|| &definition.param_names[index]);
+                if chain.calls.iter().any(|element| {
+                    !matches!(element,
+                    DslChainElement::Call(call) if !matches!(call.name.as_str(), "read" | "read3d"))
+                }) {
+                    let name = name.clone().unwrap_or_else(|| "undefined".to_string());
                     return Err(DslError {
                         code: Some("S001"),
-                        ..DslError::new(format!("Chain for argument '{name}' in {}() may contain only effect calls", call.name), &chain.loc)
+                        ..DslError::new(
+                            format!(
+                                "Chain for argument '{name}' in {}() may contain only effect calls",
+                                call.name
+                            ),
+                            &chain.loc,
+                        )
                     });
                 }
             }
         }
-        let mut value = evaluate_value(&argument.value, scope, 0, &[])?;
+        let mut value = evaluate_value(&argument.value, scope, 0, &[], None)?;
         value = resolve_argument_value(&argument.value, scope, value);
-        Ok(ResolvedArgument {
+        if let Evaluated::EffectCall = value {
+            if let (Some(definition), Some(name)) = (definition, &name) {
+                let param = definition.params.get(name.as_str());
+                if let Some(param) = param {
+                    match param.parameter_type.as_str() {
+                        "string" => {
+                            return Err(DslError {
+                                code: Some("S001"),
+                                ..DslError::new(
+                                    format!(
+                                        "String parameter '{name}' requires a quoted string literal, got Call"
+                                    ),
+                                    value_or_call_loc(Some(&&argument.value), &argument.loc),
+                                )
+                            });
+                        }
+                        "bool" | "boolean" => {
+                            scope.diagnostics.push(DslDiagnostic {
+                                code: "S002",
+                                severity: "warning",
+                                message: format!(
+                                    "Argument out of range for '{name}' in {}()",
+                                    call.name
+                                ),
+                            });
+                            value = match json_default(&param.default) {
+                                Some(Evaluated::Bool(value)) => Evaluated::Bool(value),
+                                Some(Evaluated::Number(value)) => Evaluated::Bool(value != 0.0),
+                                _ => Evaluated::Bool(false),
+                            };
+                        }
+                        "member" | "enum" => {
+                            if let Some(default) = json_default(&param.default) {
+                                value = default;
+                            }
+                        }
+                        "float" | "int" | "palette" | "color" | "vec4" | "vec3" | "vec2"
+                        | "mat3"
+                            if !param.default.is_null() =>
+                        {
+                            scope.diagnostics.push(DslDiagnostic {
+                                code: "S002",
+                                severity: "warning",
+                                message: format!(
+                                    "Argument out of range for '{name}' in {}()",
+                                    call.name
+                                ),
+                            });
+                            if let Some(default) = json_default(&param.default) {
+                                value = default;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let group_index = definition
+            .and_then(|definition| {
+                name.as_ref().map(|name| {
+                    definition
+                        .param_names
+                        .iter()
+                        .position(|param| param == name)
+                        .map_or(-1, |index| index as i64)
+                })
+            })
+            .unwrap_or(0);
+        diagnostic_groups.push((group_index, scope.diagnostics.split_off(diagnostic_start)));
+        resolved_args.push(ResolvedArgument {
             name: argument.name.clone(),
             value,
             loc: argument.loc.clone(),
-        })
-    }).collect()
+        });
+    }
+    diagnostic_groups.sort_by_key(|(index, _)| *index);
+    for (_, entries) in diagnostic_groups {
+        scope.diagnostics.extend(entries);
+    }
+    Ok(resolved_args)
 }
 
 // Mirrors upstream's resolveArgValue: a let-bound numeric argument that is
@@ -1089,29 +1487,43 @@ fn resolve_argument_value(node: &DslValue, scope: &CompileScope, value: Evaluate
 // `resolving` threads the chain of binding names currently being resolved so a
 // cyclic let set (`let a = b`, `let b = a`) fails instead of looping forever,
 // as upstream's validator substitution detects the same cycle. `osc_depth` is
-// the automation nesting depth: only oscillator fields deepen it.
+// the automation nesting depth: only oscillator fields deepen it. `from_string`
+// reports whether the value came from a string literal or a let bound to one;
+// nested components, arithmetic operands and chains never propagate it.
 fn evaluate_value(
     value: &DslValue,
     scope: &mut CompileScope,
     osc_depth: usize,
     resolving: &[String],
+    mut from_string: Option<&mut bool>,
 ) -> Result<Evaluated, DslError> {
     match value {
         DslValue::Number(value) => Ok(Evaluated::Number(*value)),
-        DslValue::String(value) => Ok(Evaluated::String(value.clone())),
+        DslValue::String(value) => {
+            if let Some(flag) = from_string.as_deref_mut() {
+                *flag = true;
+            }
+            Ok(Evaluated::String(value.clone()))
+        }
         DslValue::Bool(value) => Ok(Evaluated::Bool(*value)),
         DslValue::Surface(surface) => Ok(Evaluated::Surface(surface.clone())),
         DslValue::Array { values, .. } => values
             .iter()
-            .map(|value| evaluate_value(value, scope, osc_depth, resolving))
+            .map(|value| evaluate_value(value, scope, osc_depth, resolving, None))
             .collect::<Result<Vec<_>, _>>()
             .map(Evaluated::Array),
         DslValue::Identifier { name, loc } => match scope.bindings.get(name) {
             Some(Binding::Value {
                 resolved,
                 value: bound,
+                from_string: literal,
                 ..
-            }) if *resolved => Ok(bound.clone().expect("resolved bindings hold a value")),
+            }) if *resolved => {
+                if let Some(flag) = from_string {
+                    *flag |= *literal;
+                }
+                Ok(bound.clone().expect("resolved bindings hold a value"))
+            }
             Some(Binding::Partial(_)) => Err(DslError::new(
                 format!("Effect partial {name:?} cannot be used as a value"),
                 loc,
@@ -1136,15 +1548,27 @@ fn evaluate_value(
                 };
                 let mut next_resolving = resolving.to_vec();
                 next_resolving.push(name.clone());
-                let value = evaluate_value(&expr, scope, osc_depth, &next_resolving)?;
+                let mut binding_from_string = false;
+                let value = evaluate_value(
+                    &expr,
+                    scope,
+                    osc_depth,
+                    &next_resolving,
+                    Some(&mut binding_from_string),
+                )?;
                 if let Some(Binding::Value {
                     resolved,
                     value: bound,
+                    from_string: literal,
                     ..
                 }) = scope.bindings.get_mut(name)
                 {
                     *resolved = true;
                     *bound = Some(value.clone());
+                    *literal = binding_from_string;
+                }
+                if let Some(flag) = from_string {
+                    *flag |= binding_from_string;
                 }
                 Ok(value)
             }
@@ -1165,7 +1589,7 @@ fn evaluate_value(
         DslValue::Vector { width, values, loc } => {
             let values = values
                 .iter()
-                .map(|value| evaluate_value(value, scope, 0, resolving))
+                .map(|value| evaluate_value(value, scope, 0, resolving, None))
                 .collect::<Result<Vec<_>, _>>()?;
             if values.len() != *width
                 || values
@@ -1184,7 +1608,8 @@ fn evaluate_value(
             argument,
             loc,
         } => {
-            let Evaluated::Number(value) = evaluate_value(argument, scope, 0, resolving)? else {
+            let Evaluated::Number(value) = evaluate_value(argument, scope, 0, resolving, None)?
+            else {
                 return Err(DslError::new("Unary arithmetic requires a number", loc));
             };
             Ok(Evaluated::Number(if operator == "-" {
@@ -1200,8 +1625,8 @@ fn evaluate_value(
             loc,
         } => {
             let (Evaluated::Number(left), Evaluated::Number(right)) = (
-                evaluate_value(left, scope, 0, resolving)?,
-                evaluate_value(right, scope, 0, resolving)?,
+                evaluate_value(left, scope, 0, resolving, None)?,
+                evaluate_value(right, scope, 0, resolving, None)?,
             ) else {
                 return Err(DslError::new("Arithmetic requires numeric values", loc));
             };
@@ -1215,7 +1640,12 @@ fn evaluate_value(
         // Upstream parses `osc(...)`, `midi(...)` and `audio(...)` as automation
         // value calls. The CPU port has no live MIDI or audio input, so midi()
         // and audio() warn and leave their consumers' offline defaults in
-        // place.
+        // place. An osc() that the parser does not make an oscillator stays a
+        // call to an effect named `osc`: the consumer parameter gives it its
+        // default with S002, and its arguments are never evaluated.
+        DslValue::Call(call) if call.name == "osc" && !is_oscillator_call(call) => {
+            Ok(Evaluated::EffectCall)
+        }
         DslValue::Call(call) if matches!(call.name.as_str(), "osc" | "midi" | "audio") => {
             compile_automation_call(call, scope, osc_depth, resolving)
         }
@@ -1255,9 +1685,13 @@ fn merge_partial(stored: &Partial, call: &DslCall) -> Partial {
                 named.push(arg.clone());
             }
         }
+        let written_mixed = previous.arg_mode.as_deref() == Some("mixed")
+            || call.arg_mode.as_deref() == Some("mixed");
         merged.arg_mode = Some(
             if positional.is_empty() {
                 "named"
+            } else if written_mixed {
+                "mixed"
             } else if named.is_empty() {
                 "positional"
             } else {
@@ -1265,7 +1699,8 @@ fn merge_partial(stored: &Partial, call: &DslCall) -> Partial {
             }
             .into(),
         );
-        if !positional.is_empty()
+        if !written_mixed
+            && !positional.is_empty()
             && previous
                 .args
                 .iter()
@@ -1730,21 +2165,154 @@ const OSC_KIND_VALUES: [(i32, &str); 8] = [
 
 const OSC_PARAM_ORDER: [&str; 6] = ["type", "min", "max", "speed", "offset", "seed"];
 
+// Upstream's parser makes osc() an oscillator only when it has a `type:`
+// keyword, an oscKind member as its first positional, no arguments at all, or
+// keywords that are all oscillator fields. Any other osc() stays a call to an
+// effect named `osc`, which a parameter gives its default with S002, without
+// evaluating the call's arguments.
+fn is_oscillator_call(call: &DslCall) -> bool {
+    let first_positional = call
+        .args
+        .iter()
+        .find(|arg| arg.name.is_none())
+        .map(|arg| &arg.value);
+    call.args
+        .iter()
+        .filter_map(|arg| arg.name.as_deref())
+        .any(|name| name == "type")
+        || matches!(first_positional, Some(DslValue::Identifier { name, .. })
+            if name.starts_with("oscKind."))
+        || call.args.is_empty()
+        || (call.args.iter().filter(|arg| arg.name.is_some()).count() > 0
+            && call
+                .args
+                .iter()
+                .filter_map(|arg| arg.name.as_deref())
+                .all(|name| OSC_PARAM_ORDER.contains(&name)))
+}
+
+// Upstream resolveAutomationEnum(node.oscType, 'oscKind', 0, 0..6, 'osc', 'type'):
+// a number, an enum member path or a bare oscKind name gives the kind it names
+// when that is one of 0 to 6. Anything else gives undefined, and the caller
+// falls back to 0 with S002.
+fn osc_type_of(raw_type: &Evaluated, scope: &CompileScope) -> Option<i32> {
+    let kind: f64 = match raw_type {
+        Evaluated::Number(value) => *value,
+        Evaluated::String(raw) if raw.contains('.') => {
+            let segments = raw.split('.').map(str::trim).collect::<Vec<_>>();
+            resolve_enum_path(&segments, &scope.enums)? as f64
+        }
+        Evaluated::String(raw) => OSC_KIND_VALUES
+            .iter()
+            .find(|(_, name)| name == raw)
+            .map(|(value, _)| f64::from(*value))?,
+        _ => return None,
+    };
+    if kind.fract() == 0.0 && (0.0..=6.0).contains(&kind) {
+        Some(kind as i32)
+    } else {
+        None
+    }
+}
+
+// The name upstream's pushDiag appends to the S002 message
+// (extractIdentifierName): an identifier or member path, or the literal's
+// value, with `[Type]` when the value is falsy or the node has none.
+fn osc_type_label(raw_type: &Evaluated, node: Option<&&DslValue>, scope: &CompileScope) -> String {
+    let node: Option<&DslValue> = node.map(|node| bound_expression(node, scope));
+    match raw_type {
+        Evaluated::EffectCall => "osc".into(),
+        Evaluated::String(raw) => raw.clone(),
+        Evaluated::Number(value) if *value != 0.0 && !value.is_nan() => format_number(*value),
+        Evaluated::Number(_) => "[Number]".into(),
+        Evaluated::Bool(true) => "true".into(),
+        Evaluated::Bool(false) => "[Boolean]".into(),
+        Evaluated::Array(_) => {
+            if let Some(DslValue::Array {
+                hex_color: true,
+                values: node_values,
+                ..
+            }) = node
+            {
+                let mut all = node_values
+                    .iter()
+                    .filter_map(|value| match value {
+                        DslValue::Number(value) => Some(*value),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                if all.len() == 3 {
+                    all.push(1.0);
+                }
+                return all
+                    .iter()
+                    .map(|value| format_number(*value))
+                    .collect::<Vec<_>>()
+                    .join(",");
+            }
+            if let Some(DslValue::Vector { width, .. }) = node {
+                return format!("vec{width}");
+            }
+            "[ArrayLiteral]".into()
+        }
+        Evaluated::Automation(_) => "[Oscillator]".into(),
+        Evaluated::Undefined | Evaluated::Surface(_) | Evaluated::Null => {
+            let name = match node {
+                Some(DslValue::Call(call)) => Some(call.name.as_str()),
+                _ => None,
+            };
+            let node_type = match name {
+                Some("osc") => Some("Oscillator"),
+                Some("midi") => Some("Midi"),
+                Some("audio") => Some("Audio"),
+                _ => None,
+            };
+            format!("[{}]", node_type.unwrap_or("unknown"))
+        }
+    }
+}
+
+// Formats a number like upstream's String(number): integers without a
+// fractional part, everything else in its shortest round-trip form.
+fn format_number(value: f64) -> String {
+    if value == value.trunc() && value.abs() < 1.0e15 {
+        return format!("{}", value as i64);
+    }
+    format!("{value}")
+}
+
+// The node's own location when it carries one, else the call's (upstream
+// `fields.type?.loc ?? call.loc`).
+fn value_or_call_loc<'a>(node: Option<&&'a DslValue>, call_loc: &'a Location) -> &'a Location {
+    match node {
+        Some(
+            DslValue::Identifier { loc, .. }
+            | DslValue::Array { loc, .. }
+            | DslValue::Vector { loc, .. }
+            | DslValue::Unary { loc, .. }
+            | DslValue::Binary { loc, .. },
+        ) => loc,
+        Some(DslValue::Call(call)) => &call.loc,
+        Some(DslValue::Chain(chain)) => &chain.loc,
+        Some(DslValue::Surface(surface)) => &surface.loc,
+        _ => call_loc,
+    }
+}
+
 fn compile_oscillator(
     call: &DslCall,
     scope: &mut CompileScope,
     depth: usize,
     resolving: &[String],
 ) -> Result<AutomationValue, DslError> {
-    // Mirrors upstream std_enums.js oscKind (sine..noise2d; noise/noise1d alias
-    // kind 5, noise2d is the two-stage periodic noise). Compiles an `osc(...)`
-    // value-position call into the automation value shape the runtime evaluator
-    // consumes, mirroring upstream's parser transformOscInvocation plus the
-    // validator's compileAutomationDescriptor: positional args fill
-    // type/min/max/speed/offset/seed in order, kwargs select by name, every
-    // field defaults as upstream defaults, min/max clamp into [0,1], nested
-    // osc() fields are allowed, and the oscType resolves from an integer 0..6
-    // or an oscKind name (bare or oscKind-qualified). Invalid programs throw
+    // Compiles an `osc(...)` value-position call into the automation value shape
+    // the runtime evaluator consumes, mirroring upstream's parser
+    // transformOscInvocation plus the validator's compileAutomationDescriptor:
+    // positional args fill type/min/max/speed/offset/seed in order, kwargs
+    // select by name, every field defaults as upstream defaults, min/max clamp
+    // into [0,1], nested osc() fields are allowed, positionals past the sixth
+    // slot are dropped, and the oscType resolves as upstream
+    // resolveAutomationEnum does (see osc_type_of). Invalid programs throw
     // DslError, as everywhere else in this compiler.
     if depth > crate::automation::MAX_AUTOMATION_DEPTH {
         return Err(DslError::new(
@@ -1756,11 +2324,9 @@ fn compile_oscillator(
         ));
     }
     let mut fields: BTreeMap<&str, &DslValue> = BTreeMap::new();
-    if call.arg_mode.as_deref() == Some("named") {
-        for argument in &call.args {
-            let Some(name) = &argument.name else {
-                continue;
-            };
+    let mut positional = Vec::new();
+    for argument in &call.args {
+        if let Some(name) = &argument.name {
             if !OSC_PARAM_ORDER.contains(&name.as_str()) {
                 return Err(DslError::new(
                     format!(
@@ -1771,49 +2337,58 @@ fn compile_oscillator(
                 ));
             }
             fields.insert(name.as_str(), &argument.value);
+        } else {
+            positional.push(&argument.value);
         }
-    } else {
-        for (argument, name) in call.args.iter().zip(OSC_PARAM_ORDER) {
-            fields.insert(name, &argument.value);
+    }
+    // Positionals left after the six slots are filled bind to nothing and are
+    // never evaluated, with no diagnostic (upstream transformOscInvocation).
+    let mut pos_cursor = 0usize;
+    for param_name in OSC_PARAM_ORDER {
+        if !fields.contains_key(param_name) && pos_cursor < positional.len() {
+            fields.insert(param_name, positional[pos_cursor]);
+            pos_cursor += 1;
         }
     }
 
+    let mut raw_type_from_string = false;
     let raw_type = match fields.get("type") {
-        Some(node) => evaluate_value(node, scope, depth + 1, resolving)?,
+        Some(node) => evaluate_value(
+            node,
+            scope,
+            depth + 1,
+            resolving,
+            Some(&mut raw_type_from_string),
+        )?,
         None => Evaluated::Number(0.0),
     };
-    let osc_type = match raw_type {
-        Evaluated::Number(value) => {
-            if !value.is_finite() || value.fract() != 0.0 || !(0.0..=6.0).contains(&value) {
-                return Err(DslError::new(
-                    "osc() type must resolve to a supported oscKind value (0-6)",
-                    &call.loc,
-                ));
-            }
-            value as i32
-        }
-        Evaluated::String(raw) => {
-            let kind_name = raw.strip_prefix("oscKind.").unwrap_or(&raw);
-            match OSC_KIND_VALUES.iter().find(|(_, name)| *name == kind_name) {
-                Some((kind, _)) => *kind,
-                None => {
-                    return Err(DslError::new(
-                        format!(
-                            "osc() type must resolve to a supported oscKind value; got {:?}",
-                            raw
-                        ),
-                        &call.loc,
-                    ));
-                }
-            }
-        }
-        _ => {
-            return Err(DslError::new(
-                "osc() type must resolve to a supported oscKind value",
-                &call.loc,
-            ));
-        }
-    };
+    if let (Evaluated::String(raw), true) = (&raw_type, raw_type_from_string) {
+        let base_message = "String literal not allowed for osc() type";
+        let message = if !raw.is_empty() && !base_message.contains(raw.as_str()) {
+            format!("{base_message}: '{raw}'")
+        } else {
+            base_message.to_string()
+        };
+        return Err(DslError {
+            code: Some("S001"),
+            ..DslError::new(message, value_or_call_loc(fields.get("type"), &call.loc))
+        });
+    }
+    let osc_type = osc_type_of(&raw_type, scope).unwrap_or_else(|| {
+        let base_message = "osc() type must resolve to a supported enum value";
+        let label = osc_type_label(&raw_type, fields.get("type"), scope);
+        let message = if !label.is_empty() && !base_message.contains(&label) {
+            format!("{base_message}: '{label}'")
+        } else {
+            base_message.to_string()
+        };
+        scope.diagnostics.push(DslDiagnostic {
+            code: "S002",
+            severity: "warning",
+            message,
+        });
+        0
+    });
 
     let number_field = |node: Option<&&DslValue>,
                         name: &str,
@@ -1824,7 +2399,7 @@ fn compile_oscillator(
         let Some(node) = node else {
             return Ok(AutomationField::Number(fallback));
         };
-        let value = evaluate_value(node, scope, depth + 1, resolving)?;
+        let value = evaluate_value(node, scope, depth + 1, resolving, None)?;
         match value {
             Evaluated::Undefined => Ok(AutomationField::Number(fallback)),
             Evaluated::Automation(descriptor) => Ok(AutomationField::Ref(Box::new(descriptor))),
@@ -2001,6 +2576,8 @@ mod tests {
                 pending_names: None,
                 pending: None,
                 inline_count: 0,
+                diagnostics: Vec::new(),
+                enums: enum_tables(effect_catalog().unwrap()),
             };
             for binding in &ast.bindings {
                 declare_binding(binding, &mut scope).unwrap();
