@@ -1215,17 +1215,20 @@ fn apply_parameter(
                     .map_err(|message| DslError::new(message, loc))?;
                 params.insert(name.into(), ParamValue::String(normalized));
             }
+            // Upstream admits only a bare choice key here: a dotted name
+            // is a member expression, which a string parameter refuses.
             Evaluated::Identifier(value) => {
-                if !spec
-                    .metadata
-                    .get("choices")
-                    .is_some_and(JsonValue::is_object)
-                {
+                let Some(choices) = spec.metadata.get("choices").and_then(JsonValue::as_object)
+                else {
+                    return Err(fail("requires a quoted string literal".into()));
+                };
+                if value.contains('.') {
                     return Err(fail("requires a quoted string literal".into()));
                 }
-                let normalized = resolve_string_choice(name, spec, &value)
-                    .map_err(|message| DslError::new(message, loc))?;
-                params.insert(name.into(), ParamValue::String(normalized));
+                let Some(mapped) = choices.get(value.as_str()).and_then(JsonValue::as_str) else {
+                    return Err(fail(format!("has invalid choice {value:?}")));
+                };
+                params.insert(name.into(), ParamValue::String(mapped.to_owned()));
             }
             _ => return Err(fail("must be a string".into())),
         },

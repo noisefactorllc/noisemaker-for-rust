@@ -1157,15 +1157,18 @@ fn string_parameters_with_choices_resolve_valid_values_and_reject_unknowns() {
         compile_dsl(&source, "text_choices.dsl")
     };
 
+    // Quoted values follow the CPU authority's normalizeValue: a choice key,
+    // a dotted key or a choice value. A bare value must be a choice key
+    // (pinned 478f94ea validator).
     for (args, param, expected) in [
-        ("font: textFont.sansSerif", "font", "sans-serif"),
         ("font: sansSerif", "font", "sans-serif"),
         ("font: \"sansSerif\"", "font", "sans-serif"),
+        ("font: \"textFont.sansSerif\"", "font", "sans-serif"),
         ("font: \"sans-serif\"", "font", "sans-serif"),
         ("font: nunito", "font", "Nunito"),
         ("font: \"Nunito\"", "font", "Nunito"),
         ("justify: left", "justify", "left"),
-        ("justify: textJustify.right", "justify", "right"),
+        ("justify: \"textJustify.right\"", "justify", "right"),
         ("justify: \"center\"", "justify", "center"),
         (
             "text: \"arbitrary text\", style: \"bold\"",
@@ -1184,19 +1187,43 @@ fn string_parameters_with_choices_resolve_valid_values_and_reject_unknowns() {
         );
     }
 
-    for (args, expected_param) in [
-        ("justify: \"bogus\"", "justify"),
-        ("justify: bogus", "justify"),
-        ("justify: textJustify.bogus", "justify"),
-        ("font: \"invalid_font\"", "font"),
-        ("font: bogus", "font"),
-        ("font: textFont.bogus", "font"),
-        ("font: textFont.Nunito", "font"),
-        ("font: \"\"", "font"),
+    for (args, expected_param, expected_reason) in [
+        (
+            "font: textFont.sansSerif",
+            "font",
+            "requires a quoted string literal",
+        ),
+        (
+            "justify: textJustify.right",
+            "justify",
+            "requires a quoted string literal",
+        ),
+        ("font: Nunito", "font", "invalid choice"),
+        (
+            "justify: textJustify.bogus",
+            "justify",
+            "requires a quoted string literal",
+        ),
+        (
+            "font: textFont.bogus",
+            "font",
+            "requires a quoted string literal",
+        ),
+        ("justify: bogus", "justify", "invalid choice"),
+        ("font: bogus", "font", "invalid choice"),
+        ("justify: \"bogus\"", "justify", "must be one of"),
+        (
+            "justify: \"textJustify.bogus\"",
+            "justify",
+            "must be one of",
+        ),
+        ("font: \"invalid_font\"", "font", "must be one of"),
+        ("font: \"textFont.Nunito\"", "font", "must be one of"),
+        ("font: \"\"", "font", "must be one of"),
     ] {
         let err = compile_text(args).expect_err(&format!("expected failure for {args}"));
         assert!(
-            err.message.contains(expected_param) && err.message.contains("must be one of"),
+            err.message.contains(expected_param) && err.message.contains(expected_reason),
             "{args}: unexpected error: {}",
             err.message
         );

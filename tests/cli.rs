@@ -781,18 +781,21 @@ fn cli_validates_string_choices_on_run_and_apply() {
         .unwrap();
     assert!(generated.status.success());
 
-    for (case, dsl) in [
+    for (case, dsl, reason) in [
         (
             "justify-bogus",
             "search synth, filter\nnoise(seed: 1).text(justify: \"bogus\").write(o0)\nrender(o0)\n",
+            "must be one of",
         ),
         (
             "font-invalid",
             "search synth, filter\nnoise(seed: 1).text(font: \"invalid_font\").write(o0)\nrender(o0)\n",
+            "must be one of",
         ),
         (
             "font-bare-invalid",
             "search synth, filter\nnoise(seed: 1).text(font: bogus).write(o0)\nrender(o0)\n",
+            "invalid choice",
         ),
     ] {
         let source = root.join(format!("{case}.dsl"));
@@ -807,7 +810,7 @@ fn cli_validates_string_choices_on_run_and_apply() {
             .unwrap();
         assert!(!output.status.success(), "{case} should fail");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("must be one of"),
+            String::from_utf8_lossy(&output.stderr).contains(reason),
             "{case}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -834,7 +837,7 @@ fn cli_validates_string_choices_on_run_and_apply() {
     let valid_run_out = root.join("valid-run.png");
     fs::write(
         &valid_dsl,
-        "search synth, filter\nnoise(seed: 1).text(font: textFont.sansSerif, justify: left).write(o0)\nrender(o0)\n",
+        "search synth, filter\nnoise(seed: 1).text(font: \"textFont.sansSerif\", justify: left).write(o0)\nrender(o0)\n",
     )
     .unwrap();
     let valid_run = cli()
