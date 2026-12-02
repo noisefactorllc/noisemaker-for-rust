@@ -120,7 +120,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: noisefactorllc/noisemaker-for-cpu
-          ref: cb19ecfd52e112a2fc7052aae0491124d4307f47
+          ref: 1627e68050f498a4a5ecdaa03f5e18291f0eaf25
           path: oracle
           persist-credentials: false
 
@@ -167,7 +167,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: noisefactorllc/noisemaker-for-cpu
-          ref: cb19ecfd52e112a2fc7052aae0491124d4307f47
+          ref: 1627e68050f498a4a5ecdaa03f5e18291f0eaf25
           path: oracle
           persist-credentials: false
 
@@ -206,7 +206,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: noisefactorllc/noisemaker-for-cpu
-          ref: cb19ecfd52e112a2fc7052aae0491124d4307f47
+          ref: 1627e68050f498a4a5ecdaa03f5e18291f0eaf25
           path: oracle
           persist-credentials: false
 
