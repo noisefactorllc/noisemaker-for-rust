@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: noisefactorllc/noisemaker-for-cpu
-          ref: 1627e68050f498a4a5ecdaa03f5e18291f0eaf25
+          ref: df9ec0eb610da89773d5687fc6b4b4ac33085816
           path: oracle
           persist-credentials: false
 
