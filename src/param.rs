@@ -433,9 +433,11 @@ fn coerce(
         }
         "string" => match value {
             ParamValue::String(value) => {
-                resolve_string_choice(name, spec, value)
+                // The CPU authority's normalizeValue keeps the mapped choice
+                // string in the normalized parameter values.
+                let normalized = resolve_string_choice(name, spec, value)
                     .map_err(|message| RenderError::InvalidParameter { message })?;
-                Ok(Value::Int(0))
+                Ok(Value::Str(normalized))
             }
             _ => Err(bad()),
         },
@@ -557,19 +559,26 @@ mod tests {
             );
         }
 
-        assert!(
-            normalize_parameters(
-                effect,
-                &BTreeMap::from([
-                    (
-                        "font".into(),
-                        ParamValue::String("textFont.sansSerif".into())
-                    ),
-                    ("justify".into(), ParamValue::String("right".into())),
-                ]),
-                1,
-            )
-            .is_ok()
-        );
+        // The direct path returns the mapped choice string, as the CPU
+        // authority's normalizeValue does.
+        let normalized = normalize_parameters(
+            effect,
+            &BTreeMap::from([
+                (
+                    "font".into(),
+                    ParamValue::String("textFont.sansSerif".into()),
+                ),
+                ("justify".into(), ParamValue::String("right".into())),
+            ]),
+            1,
+        )
+        .unwrap();
+        assert_eq!(normalized.values["font"], Value::Str("sans-serif".into()));
+        assert_eq!(normalized.values["justify"], Value::Str("right".into()));
+
+        let defaults = normalize_parameters(effect, &BTreeMap::new(), 1).unwrap();
+        assert_eq!(defaults.values["font"], Value::Str("Nunito".into()));
+        assert_eq!(defaults.values["justify"], Value::Str("center".into()));
+        assert_eq!(defaults.values["text"], Value::Str("Hello World".into()));
     }
 }

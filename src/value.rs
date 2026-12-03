@@ -23,6 +23,11 @@ pub enum Value {
     },
     Array(Vec<Value>),
     Struct(BTreeMap<String, Value>),
+    /// A normalized string parameter value (the CPU authority's
+    /// `normalizeValue` keeps mapped choice strings in its parameter values).
+    /// A `string` parameter declares no uniform binding, so this variant never
+    /// reaches a shader uniform.
+    Str(String),
     /// Stable index into a [`crate::Runtime`] texture table.
     Sampler(usize),
 }
@@ -48,6 +53,7 @@ impl Value {
             Self::Mat { .. } => "mat",
             Self::Array(_) => "array",
             Self::Struct(_) => "struct",
+            Self::Str(_) => "string",
             Self::Sampler(_) => "sampler2D",
         }
     }
