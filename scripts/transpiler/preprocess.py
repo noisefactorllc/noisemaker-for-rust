@@ -86,6 +86,120 @@ def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
     return source
 
 
+def _adapt_normalized_source(effect_id: str | None, source: str) -> str:
+    """Mirror the CPU oracle's post-normalization canonical adaptations.
+
+    The CPU's compile-glsl.js adapts each program's *normalized* canonical
+    source (after define expansion) before transpilation. The pre-normalize
+    adaptations above handle define-free rewrites; these need the expanded
+    text (e.g. the noise periodic function reads the expanded TAU constant).
+    """
+
+    def replace_once(before, after):
+        nonlocal source
+        if before not in source:
+            raise ValueError(f"{effect_id}: canonical source changed: {before.splitlines()[0]}")
+        source = source.replace(before, after, 1)
+
+    if effect_id == "filter/chrome" and "vec2 dirPx =" in source:
+        # Metal lowers `smoothness / 100.0` to float32 reciprocal multiplication
+        # `float(smoothness) * float(1.0 / 100.0)`. At smoothness=40 this
+        # produces radius=6.9999995 (6 taps instead of 7); verified across
+        # neighboring smoothness values on Apple M4 ANGLE Metal.
+        replace_once(
+            "mix(1.0, 16.0, smoothness / 100.0)",
+            "mix(1.0, 16.0, float(float(smoothness) * float(1.0 / 100.0)))",
+        )
+    if effect_id == "filter/rotate":
+        # Metal folds the constant factor `TAU * float(1.0 / 360.0)` before
+        # multiplying `-angle`, and evaluates rotate2D's trig and the
+        # matrix-vector multiply with Metal's quarter-turn FMA lowering, which
+        # the runtime exposes as builtins.
+        replace_once(
+            "rotate2D(-angle * TAU / 360.0)",
+            "rotate2D(float(-angle * float(TAU * float(1.0 / 360.0))))",
+        )
+        replace_once("float c = cos(angle);", "float c = metalCos(angle);")
+        replace_once("float s = sin(angle);", "float s = metalSin(angle);")
+        replace_once(
+            "uv = rotate2D(float(-angle * float(TAU * float(1.0 / 360.0)))) * uv;",
+            "uv = metalRotateMat2Vec2(rotate2D(float(-angle * float(TAU * "
+            "float(1.0 / 360.0)))), uv);",
+        )
+    if effect_id == "synth/noise":
+        # Match Metal float32 lowering in simplex noise: round `uv - i` and
+        # `p * TAU` to float32, and hoist the octave base x coordinate
+        # `float(float(st.x * freq.x) + s)` across inlined RGB simplex calls
+        # while keeping a single simplex body.
+        source = _adapt_noise_simplex(effect_id, source)
+    return source
+
+
+def _adapt_noise_simplex(effect_id: str | None, source: str) -> str:
+    """In-place simplex/octave restructure mirroring the CPU's noise lowering."""
+    simplex_x0 = "vec2 x0 = uv - i + dot(i, C.xx);"
+    periodic = "return map(cos(p * 6.28318530718), -1.0, 1.0, 0.0, 1.0);"
+    octave = "\n".join([
+        "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {",
+        "    vec3 color = vec3(0.0);",
+        "    color.r = value(st, freq, s, blend);",
+        "    color.g = value(st, freq, s + 10.0, blend);",
+        "    color.b = value(st, freq, s + 20.0, blend);",
+        "    return color;",
+        "}",
+    ])
+    simplex_match = re.search(r"float simplexValue\(vec2 st, vec2 freq, float s, float blend\) \{[\s\S]*?\n\}", source)
+    simplex_uv = "    vec2 uv = st * freq;\n    uv.x += s;"
+    if (
+        not simplex_match
+        or simplex_match[0].count(simplex_x0) != 1
+        or simplex_match[0].count(simplex_uv) != 1
+        or source.count(periodic) != 1
+        or source.count(octave) != 1
+    ):
+        raise ValueError(f"{effect_id}: synth/noise simplex/octave source changed")
+    simplex_body = simplex_match[0]
+    simplex_with_uv_x = (
+        simplex_body
+        .replace(
+            "float simplexValue(vec2 st, vec2 freq, float s, float blend) {",
+            "float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {",
+        )
+        .replace(simplex_uv, "    vec2 uv = vec2(uvX, float(st.y * freq.y));")
+        .replace(
+            simplex_x0,
+            "vec2 x0 = vec2(float(uv.x - i.x), float(uv.y - i.y)) + dot(i, C.xx);",
+        )
+    )
+    simplex_wrapper = "\n".join([
+        "float simplexValue(vec2 st, vec2 freq, float s, float blend) {",
+        "    return simplexValueWithUvX(st, freq, float(float(st.x * freq.x) + s), blend);",
+        "}",
+    ])
+    octave_new = "\n".join([
+        "vec3 generate_octave(vec2 st, vec2 freq, float s, float blend, float layer) {",
+        "    vec3 color = vec3(0.0);",
+        "    if (NOISE_TYPE == 10) {",
+        "        float baseX = float(float(st.x * freq.x) + s);",
+        "        color.r = simplexValueWithUvX(st, freq, baseX, blend);",
+        "        color.g = simplexValueWithUvX(st, freq, float(baseX + 10.0), blend);",
+        "        color.b = simplexValueWithUvX(st, freq, float(baseX + 20.0), blend);",
+        "        return color;",
+        "    }",
+        "    color.r = value(st, freq, s, blend);",
+        "    color.g = value(st, freq, s + 10.0, blend);",
+        "    color.b = value(st, freq, s + 20.0, blend);",
+        "    return color;",
+        "}",
+    ])
+    source = (
+        source.replace(simplex_body, f"{simplex_with_uv_x}\n{simplex_wrapper}", 1)
+        .replace(periodic, "return map(cos(float(p * 6.28318530718)), -1.0, 1.0, 0.0, 1.0);", 1)
+        .replace(octave, octave_new, 1)
+    )
+    return source
+
+
 def normalize(source: str, runtime_defines: dict | None = None, *, effect_id: str | None = None) -> dict:
     runtime_defines = runtime_defines or {}
     source = _adapt_canonical_source(source, effect_id)
@@ -110,8 +224,9 @@ def normalize(source: str, runtime_defines: dict | None = None, *, effect_id: st
 
     # Declare runtime-define uniforms (they were lowered to runtime branches).
     decls = "".join(f"uniform {'float' if t == 'float' else 'int'} {name};\n" for name, t in runtime_defines.items())
+    normalized = decls + "\n".join(out_lines)
     return {
-        "source": decls + "\n".join(out_lines),
+        "source": _adapt_normalized_source(effect_id, normalized),
         "outputs": outputs or ["fragColor"],
         "varyings": varyings,
         "varyingTypes": varying_types,

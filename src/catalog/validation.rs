@@ -36,6 +36,9 @@ const BUILTINS: &[(&str, &[usize])] = &[
     ("log", &[1]),
     ("log2", &[1]),
     ("max", &[2]),
+    ("metalCos", &[1]),
+    ("metalRotateMat2Vec2", &[2]),
+    ("metalSin", &[1]),
     ("min", &[2]),
     ("mix", &[3]),
     ("mod", &[2]),
@@ -1181,9 +1184,9 @@ fn builtin_return_type(name: &str, arguments: &[String]) -> Result<String, Strin
         }
         "cross" | "normalize" | "reflect" | "refract" | "abs" | "acos" | "ceil" | "cos"
         | "dFdx" | "dFdy" | "degrees" | "exp" | "floor" | "fract" | "fwidth" | "inversesqrt"
-        | "log" | "log2" | "radians" | "round" | "sign" | "sin" | "sqrt" | "tan" | "tanh" => {
-            Ok(first.clone())
-        }
+        | "metalCos" | "metalSin" | "log" | "log2" | "radians" | "round" | "sign" | "sin"
+        | "sqrt" | "tan" | "tanh" => Ok(first.clone()),
+        "metalRotateMat2Vec2" => Ok("vec2".into()),
         "step" => Ok(arguments[1].clone()),
         "smoothstep" => Ok(arguments[2].clone()),
         "mix" => {

@@ -252111,20 +252111,49 @@
                           "value": 16.0
                         },
                         {
-                          "kind": "binary",
-                          "left": {
-                            "kind": "identifier",
-                            "name": "smoothness",
-                            "storage": "uniform",
-                            "type": "float"
-                          },
-                          "operator": "/",
-                          "right": {
-                            "kind": "literal",
-                            "source": "100.0",
-                            "type": "float",
-                            "value": 100.0
-                          },
+                          "arguments": [
+                            {
+                              "kind": "binary",
+                              "left": {
+                                "arguments": [
+                                  {
+                                    "kind": "identifier",
+                                    "name": "smoothness",
+                                    "storage": "uniform",
+                                    "type": "float"
+                                  }
+                                ],
+                                "kind": "construct",
+                                "type": "float"
+                              },
+                              "operator": "*",
+                              "right": {
+                                "arguments": [
+                                  {
+                                    "kind": "binary",
+                                    "left": {
+                                      "kind": "literal",
+                                      "source": "1.0",
+                                      "type": "float",
+                                      "value": 1.0
+                                    },
+                                    "operator": "/",
+                                    "right": {
+                                      "kind": "literal",
+                                      "source": "100.0",
+                                      "type": "float",
+                                      "value": 100.0
+                                    },
+                                    "type": "float"
+                                  }
+                                ],
+                                "kind": "construct",
+                                "type": "float"
+                              },
+                              "type": "float"
+                            }
+                          ],
+                          "kind": "construct",
                           "type": "float"
                         }
                       ],
@@ -252745,20 +252774,49 @@
                           "value": 16.0
                         },
                         {
-                          "kind": "binary",
-                          "left": {
-                            "kind": "identifier",
-                            "name": "smoothness",
-                            "storage": "uniform",
-                            "type": "float"
-                          },
-                          "operator": "/",
-                          "right": {
-                            "kind": "literal",
-                            "source": "100.0",
-                            "type": "float",
-                            "value": 100.0
-                          },
+                          "arguments": [
+                            {
+                              "kind": "binary",
+                              "left": {
+                                "arguments": [
+                                  {
+                                    "kind": "identifier",
+                                    "name": "smoothness",
+                                    "storage": "uniform",
+                                    "type": "float"
+                                  }
+                                ],
+                                "kind": "construct",
+                                "type": "float"
+                              },
+                              "operator": "*",
+                              "right": {
+                                "arguments": [
+                                  {
+                                    "kind": "binary",
+                                    "left": {
+                                      "kind": "literal",
+                                      "source": "1.0",
+                                      "type": "float",
+                                      "value": 1.0
+                                    },
+                                    "operator": "/",
+                                    "right": {
+                                      "kind": "literal",
+                                      "source": "100.0",
+                                      "type": "float",
+                                      "value": 100.0
+                                    },
+                                    "type": "float"
+                                  }
+                                ],
+                                "kind": "construct",
+                                "type": "float"
+                              },
+                              "type": "float"
+                            }
+                          ],
+                          "kind": "construct",
                           "type": "float"
                         }
                       ],
@@ -480516,8 +480574,8 @@
                         }
                       ],
                       "kind": "call",
-                      "name": "cos",
-                      "target": "builtin:cos",
+                      "name": "metalCos",
+                      "target": "builtin:metalCos",
                       "type": "float"
                     },
                     "name": "c",
@@ -480540,8 +480598,8 @@
                         }
                       ],
                       "kind": "call",
-                      "name": "sin",
-                      "target": "builtin:sin",
+                      "name": "metalSin",
+                      "target": "builtin:metalSin",
                       "type": "float"
                     },
                     "name": "s",
@@ -480889,55 +480947,87 @@
                   "operator": "=",
                   "type": "vec2",
                   "value": {
-                    "kind": "binary",
-                    "left": {
-                      "arguments": [
-                        {
-                          "kind": "binary",
-                          "left": {
-                            "kind": "binary",
-                            "left": {
-                              "kind": "unary",
-                              "operand": {
-                                "kind": "identifier",
-                                "name": "angle",
-                                "storage": "local",
+                    "arguments": [
+                      {
+                        "arguments": [
+                          {
+                            "arguments": [
+                              {
+                                "kind": "binary",
+                                "left": {
+                                  "kind": "unary",
+                                  "operand": {
+                                    "kind": "identifier",
+                                    "name": "angle",
+                                    "storage": "local",
+                                    "type": "float"
+                                  },
+                                  "operator": "-",
+                                  "type": "float"
+                                },
+                                "operator": "*",
+                                "right": {
+                                  "arguments": [
+                                    {
+                                      "kind": "binary",
+                                      "left": {
+                                        "kind": "identifier",
+                                        "name": "TAU",
+                                        "storage": "global",
+                                        "type": "float"
+                                      },
+                                      "operator": "*",
+                                      "right": {
+                                        "arguments": [
+                                          {
+                                            "kind": "binary",
+                                            "left": {
+                                              "kind": "literal",
+                                              "source": "1.0",
+                                              "type": "float",
+                                              "value": 1.0
+                                            },
+                                            "operator": "/",
+                                            "right": {
+                                              "kind": "literal",
+                                              "source": "360.0",
+                                              "type": "float",
+                                              "value": 360.0
+                                            },
+                                            "type": "float"
+                                          }
+                                        ],
+                                        "kind": "construct",
+                                        "type": "float"
+                                      },
+                                      "type": "float"
+                                    }
+                                  ],
+                                  "kind": "construct",
+                                  "type": "float"
+                                },
                                 "type": "float"
-                              },
-                              "operator": "-",
-                              "type": "float"
-                            },
-                            "operator": "*",
-                            "right": {
-                              "kind": "identifier",
-                              "name": "TAU",
-                              "storage": "global",
-                              "type": "float"
-                            },
+                              }
+                            ],
+                            "kind": "construct",
                             "type": "float"
-                          },
-                          "operator": "/",
-                          "right": {
-                            "kind": "literal",
-                            "source": "360.0",
-                            "type": "float",
-                            "value": 360.0
-                          },
-                          "type": "float"
-                        }
-                      ],
-                      "kind": "call",
-                      "name": "rotate2D",
-                      "target": "rotate2D__float",
-                      "type": "mat2"
-                    },
-                    "operator": "*",
-                    "right": {
-                      "kind": "identifier",
-                      "name": "uv",
-                      "storage": "local",
-                      "type": "vec2"
-                    },
+                          }
+                        ],
+                        "kind": "call",
+                        "name": "rotate2D",
+                        "target": "rotate2D__float",
+                        "type": "mat2"
+                      },
+                      {
+                        "kind": "identifier",
+                        "name": "uv",
+                        "storage": "local",
+                        "type": "vec2"
+                      }
+                    ],
+                    "kind": "call",
+                    "name": "metalRotateMat2Vec2",
+                    "target": "builtin:metalRotateMat2Vec2",
                     "type": "vec2"
                   }
                 },
@@ -816158,20 +816248,26 @@
                     {
                       "arguments": [
                         {
-                          "kind": "binary",
-                          "left": {
-                            "kind": "identifier",
-                            "name": "p",
-                            "storage": "parameter",
-                            "type": "float"
-                          },
-                          "operator": "*",
-                          "right": {
-                            "kind": "literal",
-                            "source": "6.28318530718",
-                            "type": "float",
-                            "value": 6.2831854820251465
-                          },
+                          "arguments": [
+                            {
+                              "kind": "binary",
+                              "left": {
+                                "kind": "identifier",
+                                "name": "p",
+                                "storage": "parameter",
+                                "type": "float"
+                              },
+                              "operator": "*",
+                              "right": {
+                                "kind": "literal",
+                                "source": "6.28318530718",
+                                "type": "float",
+                                "value": 6.2831854820251465
+                              },
+                              "type": "float"
+                            }
+                          ],
+                          "kind": "construct",
                           "type": "float"
                         }
                       ],
@@ -823454,20 +823550,48 @@
                   {
                     "arraySize": null,
                     "initializer": {
-                      "kind": "binary",
-                      "left": {
-                        "kind": "identifier",
-                        "name": "st",
-                        "storage": "parameter",
-                        "type": "vec2"
-                      },
-                      "operator": "*",
-                      "right": {
-                        "kind": "identifier",
-                        "name": "freq",
-                        "storage": "parameter",
-                        "type": "vec2"
-                      },
+                      "arguments": [
+                        {
+                          "kind": "identifier",
+                          "name": "uvX",
+                          "storage": "parameter",
+                          "type": "float"
+                        },
+                        {
+                          "arguments": [
+                            {
+                              "kind": "binary",
+                              "left": {
+                                "field": "y",
+                                "kind": "member",
+                                "object": {
+                                  "kind": "identifier",
+                                  "name": "st",
+                                  "storage": "parameter",
+                                  "type": "vec2"
+                                },
+                                "type": "float"
+                              },
+                              "operator": "*",
+                              "right": {
+                                "field": "y",
+                                "kind": "member",
+                                "object": {
+                                  "kind": "identifier",
+                                  "name": "freq",
+                                  "storage": "parameter",
+                                  "type": "vec2"
+                                },
+                                "type": "float"
+                              },
+                              "type": "float"
+                            }
+                          ],
+                          "kind": "construct",
+                          "type": "float"
+                        }
+                      ],
+                      "kind": "construct",
                       "type": "vec2"
                     },
                     "name": "uv",
@@ -823475,31 +823599,6 @@
                   }
                 ],
                 "kind": "declaration"
-              },
-              {
-                "expression": {
-                  "kind": "assignment",
-                  "lvalue": {
-                    "field": "x",
-                    "kind": "member",
-                    "object": {
-                      "kind": "identifier",
-                      "name": "uv",
-                      "storage": "local",
-                      "type": "vec2"
-                    },
-                    "type": "float"
-                  },
-                  "operator": "+=",
-                  "type": "float",
-                  "value": {
-                    "kind": "identifier",
-                    "name": "s",
-                    "storage": "parameter",
-                    "type": "float"
-                  }
-                },
-                "kind": "expression"
               },
               {
                 "declarations": [
@@ -823562,20 +823661,75 @@
                     "initializer": {
                       "kind": "binary",
                       "left": {
-                        "kind": "binary",
-                        "left": {
-                          "kind": "identifier",
-                          "name": "uv",
-                          "storage": "local",
-                          "type": "vec2"
-                        },
-                        "operator": "-",
-                        "right": {
-                          "kind": "identifier",
-                          "name": "i",
-                          "storage": "local",
-                          "type": "vec2"
-                        },
+                        "arguments": [
+                          {
+                            "arguments": [
+                              {
+                                "kind": "binary",
+                                "left": {
+                                  "field": "x",
+                                  "kind": "member",
+                                  "object": {
+                                    "kind": "identifier",
+                                    "name": "uv",
+                                    "storage": "local",
+                                    "type": "vec2"
+                                  },
+                                  "type": "float"
+                                },
+                                "operator": "-",
+                                "right": {
+                                  "field": "x",
+                                  "kind": "member",
+                                  "object": {
+                                    "kind": "identifier",
+                                    "name": "i",
+                                    "storage": "local",
+                                    "type": "vec2"
+                                  },
+                                  "type": "float"
+                                },
+                                "type": "float"
+                              }
+                            ],
+                            "kind": "construct",
+                            "type": "float"
+                          },
+                          {
+                            "arguments": [
+                              {
+                                "kind": "binary",
+                                "left": {
+                                  "field": "y",
+                                  "kind": "member",
+                                  "object": {
+                                    "kind": "identifier",
+                                    "name": "uv",
+                                    "storage": "local",
+                                    "type": "vec2"
+                                  },
+                                  "type": "float"
+                                },
+                                "operator": "-",
+                                "right": {
+                                  "field": "y",
+                                  "kind": "member",
+                                  "object": {
+                                    "kind": "identifier",
+                                    "name": "i",
+                                    "storage": "local",
+                                    "type": "vec2"
+                                  },
+                                  "type": "float"
+                                },
+                                "type": "float"
+                              }
+                            ],
+                            "kind": "construct",
+                            "type": "float"
+                          }
+                        ],
+                        "kind": "construct",
                         "type": "vec2"
                       },
                       "operator": "+",
@@ -824587,6 +824741,114 @@
                   "kind": "call",
                   "name": "periodicFunction",
                   "target": "periodicFunction__float",
+                  "type": "float"
+                }
+              }
+            ],
+            "mangledName": "simplexValueWithUvX__vec2_vec2_float_float",
+            "name": "simplexValueWithUvX",
+            "parameters": [
+              {
+                "name": "st",
+                "qualifier": "in",
+                "type": "vec2"
+              },
+              {
+                "name": "freq",
+                "qualifier": "in",
+                "type": "vec2"
+              },
+              {
+                "name": "uvX",
+                "qualifier": "in",
+                "type": "float"
+              },
+              {
+                "name": "blend",
+                "qualifier": "in",
+                "type": "float"
+              }
+            ],
+            "returnType": "float"
+          },
+          {
+            "body": [
+              {
+                "kind": "return",
+                "value": {
+                  "arguments": [
+                    {
+                      "kind": "identifier",
+                      "name": "st",
+                      "storage": "parameter",
+                      "type": "vec2"
+                    },
+                    {
+                      "kind": "identifier",
+                      "name": "freq",
+                      "storage": "parameter",
+                      "type": "vec2"
+                    },
+                    {
+                      "arguments": [
+                        {
+                          "kind": "binary",
+                          "left": {
+                            "arguments": [
+                              {
+                                "kind": "binary",
+                                "left": {
+                                  "field": "x",
+                                  "kind": "member",
+                                  "object": {
+                                    "kind": "identifier",
+                                    "name": "st",
+                                    "storage": "parameter",
+                                    "type": "vec2"
+                                  },
+                                  "type": "float"
+                                },
+                                "operator": "*",
+                                "right": {
+                                  "field": "x",
+                                  "kind": "member",
+                                  "object": {
+                                    "kind": "identifier",
+                                    "name": "freq",
+                                    "storage": "parameter",
+                                    "type": "vec2"
+                                  },
+                                  "type": "float"
+                                },
+                                "type": "float"
+                              }
+                            ],
+                            "kind": "construct",
+                            "type": "float"
+                          },
+                          "operator": "+",
+                          "right": {
+                            "kind": "identifier",
+                            "name": "s",
+                            "storage": "parameter",
+                            "type": "float"
+                          },
+                          "type": "float"
+                        }
+                      ],
+                      "kind": "construct",
+                      "type": "float"
+                    },
+                    {
+                      "kind": "identifier",
+                      "name": "blend",
+                      "storage": "parameter",
+                      "type": "float"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "simplexValueWithUvX",
+                  "target": "simplexValueWithUvX__vec2_vec2_float_float",
                   "type": "float"
                 }
               }
@@ -828258,6 +828520,289 @@
                   }
                 ],
                 "kind": "declaration"
+              },
+              {
+                "condition": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "identifier",
+                    "name": "NOISE_TYPE",
+                    "storage": "uniform",
+                    "type": "int"
+                  },
+                  "operator": "==",
+                  "right": {
+                    "kind": "literal",
+                    "source": "10",
+                    "type": "int",
+                    "value": 10
+                  },
+                  "type": "bool"
+                },
+                "else": null,
+                "hoistedDeclarations": [],
+                "kind": "if",
+                "then": {
+                  "body": [
+                    {
+                      "declarations": [
+                        {
+                          "arraySize": null,
+                          "initializer": {
+                            "arguments": [
+                              {
+                                "kind": "binary",
+                                "left": {
+                                  "arguments": [
+                                    {
+                                      "kind": "binary",
+                                      "left": {
+                                        "field": "x",
+                                        "kind": "member",
+                                        "object": {
+                                          "kind": "identifier",
+                                          "name": "st",
+                                          "storage": "parameter",
+                                          "type": "vec2"
+                                        },
+                                        "type": "float"
+                                      },
+                                      "operator": "*",
+                                      "right": {
+                                        "field": "x",
+                                        "kind": "member",
+                                        "object": {
+                                          "kind": "identifier",
+                                          "name": "freq",
+                                          "storage": "parameter",
+                                          "type": "vec2"
+                                        },
+                                        "type": "float"
+                                      },
+                                      "type": "float"
+                                    }
+                                  ],
+                                  "kind": "construct",
+                                  "type": "float"
+                                },
+                                "operator": "+",
+                                "right": {
+                                  "kind": "identifier",
+                                  "name": "s",
+                                  "storage": "parameter",
+                                  "type": "float"
+                                },
+                                "type": "float"
+                              }
+                            ],
+                            "kind": "construct",
+                            "type": "float"
+                          },
+                          "name": "baseX",
+                          "type": "float"
+                        }
+                      ],
+                      "kind": "declaration"
+                    },
+                    {
+                      "expression": {
+                        "kind": "assignment",
+                        "lvalue": {
+                          "field": "r",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "color",
+                            "storage": "local",
+                            "type": "vec3"
+                          },
+                          "type": "float"
+                        },
+                        "operator": "=",
+                        "type": "float",
+                        "value": {
+                          "arguments": [
+                            {
+                              "kind": "identifier",
+                              "name": "st",
+                              "storage": "parameter",
+                              "type": "vec2"
+                            },
+                            {
+                              "kind": "identifier",
+                              "name": "freq",
+                              "storage": "parameter",
+                              "type": "vec2"
+                            },
+                            {
+                              "kind": "identifier",
+                              "name": "baseX",
+                              "storage": "local",
+                              "type": "float"
+                            },
+                            {
+                              "kind": "identifier",
+                              "name": "blend",
+                              "storage": "parameter",
+                              "type": "float"
+                            }
+                          ],
+                          "kind": "call",
+                          "name": "simplexValueWithUvX",
+                          "target": "simplexValueWithUvX__vec2_vec2_float_float",
+                          "type": "float"
+                        }
+                      },
+                      "kind": "expression"
+                    },
+                    {
+                      "expression": {
+                        "kind": "assignment",
+                        "lvalue": {
+                          "field": "g",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "color",
+                            "storage": "local",
+                            "type": "vec3"
+                          },
+                          "type": "float"
+                        },
+                        "operator": "=",
+                        "type": "float",
+                        "value": {
+                          "arguments": [
+                            {
+                              "kind": "identifier",
+                              "name": "st",
+                              "storage": "parameter",
+                              "type": "vec2"
+                            },
+                            {
+                              "kind": "identifier",
+                              "name": "freq",
+                              "storage": "parameter",
+                              "type": "vec2"
+                            },
+                            {
+                              "arguments": [
+                                {
+                                  "kind": "binary",
+                                  "left": {
+                                    "kind": "identifier",
+                                    "name": "baseX",
+                                    "storage": "local",
+                                    "type": "float"
+                                  },
+                                  "operator": "+",
+                                  "right": {
+                                    "kind": "literal",
+                                    "source": "10.0",
+                                    "type": "float",
+                                    "value": 10.0
+                                  },
+                                  "type": "float"
+                                }
+                              ],
+                              "kind": "construct",
+                              "type": "float"
+                            },
+                            {
+                              "kind": "identifier",
+                              "name": "blend",
+                              "storage": "parameter",
+                              "type": "float"
+                            }
+                          ],
+                          "kind": "call",
+                          "name": "simplexValueWithUvX",
+                          "target": "simplexValueWithUvX__vec2_vec2_float_float",
+                          "type": "float"
+                        }
+                      },
+                      "kind": "expression"
+                    },
+                    {
+                      "expression": {
+                        "kind": "assignment",
+                        "lvalue": {
+                          "field": "b",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "color",
+                            "storage": "local",
+                            "type": "vec3"
+                          },
+                          "type": "float"
+                        },
+                        "operator": "=",
+                        "type": "float",
+                        "value": {
+                          "arguments": [
+                            {
+                              "kind": "identifier",
+                              "name": "st",
+                              "storage": "parameter",
+                              "type": "vec2"
+                            },
+                            {
+                              "kind": "identifier",
+                              "name": "freq",
+                              "storage": "parameter",
+                              "type": "vec2"
+                            },
+                            {
+                              "arguments": [
+                                {
+                                  "kind": "binary",
+                                  "left": {
+                                    "kind": "identifier",
+                                    "name": "baseX",
+                                    "storage": "local",
+                                    "type": "float"
+                                  },
+                                  "operator": "+",
+                                  "right": {
+                                    "kind": "literal",
+                                    "source": "20.0",
+                                    "type": "float",
+                                    "value": 20.0
+                                  },
+                                  "type": "float"
+                                }
+                              ],
+                              "kind": "construct",
+                              "type": "float"
+                            },
+                            {
+                              "kind": "identifier",
+                              "name": "blend",
+                              "storage": "parameter",
+                              "type": "float"
+                            }
+                          ],
+                          "kind": "call",
+                          "name": "simplexValueWithUvX",
+                          "target": "simplexValueWithUvX__vec2_vec2_float_float",
+                          "type": "float"
+                        }
+                      },
+                      "kind": "expression"
+                    },
+                    {
+                      "kind": "return",
+                      "value": {
+                        "kind": "identifier",
+                        "name": "color",
+                        "storage": "local",
+                        "type": "vec3"
+                      }
+                    }
+                  ],
+                  "kind": "block"
+                }
               },
               {
                 "expression": {

@@ -563,6 +563,12 @@ class TypedIrEmitter:
             return "bool"
         if name == "isnan":
             return _type_for("bool", _width(arguments[0]) if arguments else 1)
+        if name in {"metalCos", "metalSin"}:
+            # Runtime Metal quarter-turn trig (Apple M4 lowering, glsl-runtime.js).
+            return "float"
+        if name == "metalRotateMat2Vec2":
+            # Runtime Metal FMA-scheduled mat2 * vec2 rotate multiply.
+            return "vec2"
         if name in {"lessThan", "lessThanEqual", "greaterThan", "greaterThanEqual", "equal", "notEqual"}:
             return _type_for("bool", _width(arguments[0]) if arguments else 1)
         if name == "packHalf2x16":

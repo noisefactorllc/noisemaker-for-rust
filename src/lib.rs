@@ -11,6 +11,7 @@ pub mod external_input;
 mod generated;
 pub mod iteration;
 mod metal_division;
+mod metal_trig;
 mod overlay;
 mod param;
 pub mod pass_runner;

@@ -594,13 +594,14 @@ impl Runtime {
             "atan" => &[1, 2],
             "abs" | "acos" | "all" | "any" | "ceil" | "cos" | "dFdx" | "dFdy" | "degrees"
             | "exp" | "floatBitsToUint" | "floor" | "fract" | "fwidth" | "inversesqrt"
-            | "isnan" | "length" | "log" | "log2" | "normalize" | "packHalf2x16" | "radians"
-            | "round" | "sign" | "sin" | "sqrt" | "tan" | "tanh" | "uintBitsToFloat"
-            | "unpackHalf2x16" => &[1],
+            | "isnan" | "length" | "log" | "log2" | "metalCos" | "metalSin" | "normalize"
+            | "packHalf2x16" | "radians" | "round" | "sign" | "sin" | "sqrt" | "tan" | "tanh"
+            | "uintBitsToFloat" | "unpackHalf2x16" => &[1],
             "cross" | "distance" | "dot" | "equal" | "greaterThan" | "greaterThanEqual"
             | "lessThan" | "lessThanEqual" | "max" | "min" | "mod" | "notEqual" | "pow"
             | "reflect" | "step" | "texture" => &[2],
             "clamp" | "mix" | "refract" | "smoothstep" | "texelFetch" | "textureLod" => &[3],
+            "metalRotateMat2Vec2" => &[2],
             "textureSize" => &[2],
             _ => return Err(VmError::UnknownBuiltin { name: name.into() }),
         };
@@ -655,6 +656,7 @@ impl Runtime {
                     f16_to_f32((u >> 16) as u16),
                 ]))
             }
+            "metalRotateMat2Vec2" => metal_rotate_mat2_vec2_value(&arguments[0], &arguments[1]),
             _ => component_builtin(name, arguments),
         }
     }
@@ -1050,6 +1052,22 @@ fn zero_like(v: &Value) -> Result<Value, VmError> {
         _ => Err(type_error("derivatives require float scalar or vector")),
     }
 }
+fn metal_rotate_mat2_vec2_value(matrix: &Value, uv: &Value) -> Result<Value, VmError> {
+    let columns = match matrix {
+        Value::Mat {
+            dimension: 2,
+            columns,
+        } => columns,
+        _ => return Err(type_error("metalRotateMat2Vec2 needs a mat2 matrix")),
+    };
+    let lanes = match uv {
+        Value::Vec(lanes) if lanes.len() == 2 => lanes,
+        _ => return Err(type_error("metalRotateMat2Vec2 needs a vec2 vector")),
+    };
+    let mut output = lanes.clone();
+    crate::metal_trig::metal_rotate_mat2_vec2(columns, &mut output);
+    Ok(Value::Vec(output))
+}
 fn matrix_product(a: &Value, b: &Value) -> Result<Option<Value>, VmError> {
     match (a, b) {
         (
@@ -1257,6 +1275,8 @@ fn component_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
             "ceil" => get(0).ceil(),
             "clamp" => glsl_min(glsl_max(get(0), get(1)), get(2)),
             "cos" => get(0).cos(),
+            "metalCos" => crate::metal_trig::metal_cos(get(0)),
+            "metalSin" => crate::metal_trig::metal_sin(get(0)),
             "degrees" => get(0).to_degrees(),
             "exp" => get(0).exp(),
             "floor" => get(0).floor(),
