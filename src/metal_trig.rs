@@ -1,27 +1,15 @@
-// Apple M4 Metal float32 lowering for the CPU-authority kernels, mirroring
-// the JavaScript oracle's glsl-runtime.js lowering: the multi-term
-// float32 FMA quarter-turn reduction `x * (2 / pi) - q`, the hardware
-// `sin_pt_2` product `y * P(y)` with UQ0.23 input truncation and accumulator
-// bias, the exactly rounded float32 fused multiply-add, and the FMA-scheduled
-// column-major mat2 * vec2 rotate multiply. Operands are f64 Numbers holding
-// float32 values, like the oracle's JavaScript runtime.
-
 const TWO_OVER_PI: f64 = 2.0 / std::f64::consts::PI;
 const HALF_PI: f64 = std::f64::consts::FRAC_PI_2;
 const TWO_OVER_PI_HI: f64 = TWO_OVER_PI as f32 as f64;
 const TWO_OVER_PI_LO: f64 = (TWO_OVER_PI - TWO_OVER_PI_HI) as f32 as f64;
 const TWO_OVER_PI_LO2: f64 = ((TWO_OVER_PI - TWO_OVER_PI_HI) - TWO_OVER_PI_LO) as f32 as f64;
 const UQ0_23_SCALE: f64 = 8388608.0;
-// 2 ** -26, exact in f64.
 const SIN_PT2_BIAS: f64 = 1.0 / 67108864.0;
 
-// Math.fround: round to float32, keep the value as an f64 Number.
 fn f32_held(value: f64) -> f64 {
     f64::from(value as f32)
 }
 
-// JavaScript Math.round: floor(x + 0.5) with ties toward +Infinity and -0
-// preserved for negative inputs that round to zero.
 fn js_round(value: f64) -> f64 {
     if !value.is_finite() {
         return value;
@@ -34,8 +22,7 @@ fn js_round(value: f64) -> f64 {
     }
 }
 
-// Exactly rounded float32 fused multiply-add of float32 operands, using the
-// oracle's double-arithmetic error-free transformation over f64 Numbers.
+// Exactly rounded float32 fused multiply-add of float32 operands.
 pub(crate) fn fma32(a: f64, b: f64, c: f64) -> f64 {
     let product = a * b;
     let sum = product + c;
@@ -72,6 +59,9 @@ pub(crate) fn fma32(a: f64, b: f64, c: f64) -> f64 {
     }
 }
 
+// Apple M4 Metal sin/cos lowering: multi-term float32 FMA quarter-turn
+// reduction `x * (2 / pi) - q` followed by the hardware `sin_pt_2` product
+// `y * P(y)` with UQ0.23 input truncation and accumulator bias.
 fn sin_pt_2_product(y: f64) -> f64 {
     if y == 0.0 {
         return 0.0;
@@ -100,8 +90,6 @@ fn reduce_quarter_turn(value: f64) -> (f64, f64) {
     (q, t)
 }
 
-// t < 0 || Object.is(t, -0): the finite sign bit, without promoting -0's
-// comparison to 0 < t like a plain `<` would.
 fn t_negative(t: f64) -> bool {
     t.is_sign_negative()
 }
@@ -149,8 +137,7 @@ pub(crate) fn metal_cos(value: f64) -> f64 {
 }
 
 // Column-major 2x2 rotation matrix multiply matching Metal's FMA schedule:
-// `fma(c, vx, f32(s * vy))` and `fma(c, vy, f32((-s) * vx))`. `matrix` holds
-// the flat column-major lanes [c, -s, s, c]; `uv` is overwritten in place.
+// `fma(c, vx, f32(s * vy))` and `fma(c, vy, f32((-s) * vx))`.
 pub(crate) fn metal_rotate_mat2_vec2(matrix: &[f32], uv: &mut [f32]) {
     let vx = f32_held(f64::from(uv[0]));
     let vy = f32_held(f64::from(uv[1]));
@@ -170,8 +157,6 @@ pub(crate) fn metal_rotate_mat2_vec2(matrix: &[f32], uv: &mut [f32]) {
 mod tests {
     use super::*;
 
-    // Reference values captured from the oracle's glsl-runtime.js lowering
-    // (fma32, sin_pt_2, quarter-turn reduction) over the f64 angles below.
     #[test]
     fn quarter_turn_trig_matches_the_oracle_reference() {
         for &(angle, sin, cos) in &[
@@ -216,7 +201,6 @@ mod tests {
 
     #[test]
     fn fma32_matches_exactly_rounded_f32_fma() {
-        // 0.1f32 * 3 rounds to 0.3f32 nearest neighbor cases.
         let a = f64::from(0.1_f32);
         let c = f64::from(0.2_f32);
         let product = f64::from((a * 3.0) as f32);

@@ -87,14 +87,6 @@ def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
 
 
 def _adapt_normalized_source(effect_id: str | None, source: str) -> str:
-    """Mirror the CPU oracle's post-normalization canonical adaptations.
-
-    The CPU's compile-glsl.js adapts each program's *normalized* canonical
-    source (after define expansion) before transpilation. The pre-normalize
-    adaptations above handle define-free rewrites; these need the expanded
-    text (e.g. the noise periodic function reads the expanded TAU constant).
-    """
-
     def replace_once(before, after):
         nonlocal source
         if before not in source:
@@ -111,10 +103,8 @@ def _adapt_normalized_source(effect_id: str | None, source: str) -> str:
             "mix(1.0, 16.0, float(float(smoothness) * float(1.0 / 100.0)))",
         )
     if effect_id == "filter/rotate":
-        # Metal folds the constant factor `TAU * float(1.0 / 360.0)` before
-        # multiplying `-angle`, and evaluates rotate2D's trig and the
-        # matrix-vector multiply with Metal's quarter-turn FMA lowering, which
-        # the runtime exposes as builtins.
+        # Metal lowers `-angle * TAU / 360.0` by folding the constant factor
+        # `TAU * float(1.0 / 360.0)` before multiplying `-angle`.
         replace_once(
             "rotate2D(-angle * TAU / 360.0)",
             "rotate2D(float(-angle * float(TAU * float(1.0 / 360.0))))",
@@ -127,16 +117,16 @@ def _adapt_normalized_source(effect_id: str | None, source: str) -> str:
             "float(1.0 / 360.0)))), uv);",
         )
     if effect_id == "synth/noise":
-        # Match Metal float32 lowering in simplex noise: round `uv - i` and
-        # `p * TAU` to float32, and hoist the octave base x coordinate
+        # Match Apple Metal float32 lowering in simplex noise: round `uv - i`
+        # and `p * TAU` to float32, and hoist the octave base x coordinate
         # `float(float(st.x * freq.x) + s)` across inlined RGB simplex calls
-        # while keeping a single simplex body.
+        # while keeping a single simplex body so the vector-write corpus stays
+        # unchanged.
         source = _adapt_noise_simplex(effect_id, source)
     return source
 
 
 def _adapt_noise_simplex(effect_id: str | None, source: str) -> str:
-    """In-place simplex/octave restructure mirroring the CPU's noise lowering."""
     simplex_x0 = "vec2 x0 = uv - i + dot(i, C.xx);"
     periodic = "return map(cos(p * 6.28318530718), -1.0, 1.0, 0.0, 1.0);"
     octave = "\n".join([
