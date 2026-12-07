@@ -93,12 +93,11 @@ fn coerce_discrete_int_enforces_2_24_bound_and_math_round_before_clamp() {
 }
 
 #[test]
-fn shaders_pragma_parses_all_three_1x_precisions_and_2x() {
+fn shaders_pragma_parses_all_three_1x_precisions_and_rejects_invalid() {
     for (pragma, expected_version, expected_precision) in [
         ("shaders 1", "1", "major"),
         ("shaders 1.0", "1.0", "minor"),
         ("shaders 1.0.353", "1.0.353", "patch"),
-        ("shaders 2", "2", "major"),
     ] {
         let src = format!("search synth\n{pragma}\nsolid().write(o0)\nrender(o0)\n");
         let ast = parse_dsl(&src, "<test>").expect("parse shaders pragma");
@@ -114,6 +113,20 @@ fn shaders_pragma_parses_all_three_1x_precisions_and_2x() {
         assert_eq!(
             plan.shaders.as_ref().map(|p| p.version.as_str()),
             Some(expected_version)
+        );
+    }
+
+    for bad in [
+        "shaders 1\nsearch synth\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 2\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1.01\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1.0 .353\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1\nshaders 1.0\nsolid().write(o0)\nrender(o0)\n",
+        "search synth\nsolid().write(o0)\nshaders 1\nrender(o0)\n",
+    ] {
+        assert!(
+            parse_dsl(bad, "<test>").is_err(),
+            "expected invalid shaders pragma to fail: {bad}"
         );
     }
 }

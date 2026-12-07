@@ -159,60 +159,91 @@ impl Parser {
         self.current += 1;
         Ok(token)
     }
-    fn parse_shaders_pragma(&mut self) -> Result<Option<ShadersPragma>, DslError> {
-        let start = self.peek(0).clone();
+    fn is_shaders_directive_start(&self) -> bool {
+        let start = self.peek(0);
         if start.kind != TokenKind::Identifier || start.lexeme != "shaders" {
+            return false;
+        }
+        let next = self.peek(1);
+        !(next.kind == TokenKind::Punctuation && (next.lexeme == "(" || next.lexeme == "."))
+    }
+    fn is_valid_shaders_1x_version(version: &str) -> bool {
+        let parts: Vec<&str> = version.split('.').collect();
+        if parts.is_empty() || parts.len() > 3 || parts[0] != "1" {
+            return false;
+        }
+        parts[1..].iter().all(|p| {
+            !p.is_empty()
+                && p.chars().all(|c| c.is_ascii_digit())
+                && (*p == "0" || !p.starts_with('0'))
+        })
+    }
+    fn parse_shaders_pragma(&mut self, program: &DslProgram) -> Result<Option<ShadersPragma>, DslError> {
+        if !self.is_shaders_directive_start() {
             return Ok(None);
         }
+        let start = self.peek(0).clone();
         self.current += 1;
-        let first = self.peek(0).clone();
-        if first.kind != TokenKind::Number {
+        if program.shaders.is_some() {
             return Err(DslError::new(
-                "Expected shader edition version after shaders",
+                "Only one shaders directive is allowed per program",
+                &start.location(),
+            ));
+        }
+        if !program.chains.is_empty() || !program.bindings.is_empty() || program.render.is_some() {
+            return Err(DslError::new(
+                "'shaders' directive must appear before other statements",
+                &start.location(),
+            ));
+        }
+        if program.search.is_empty() {
+            return Err(DslError::new(
+                "'shaders' directive must follow the search directive",
+                &start.location(),
+            ));
+        }
+        let first = self.peek(0).clone();
+        if first.kind != TokenKind::Number || first.line != start.line {
+            return Err(DslError::new(
+                "The shaders version must be a 1.x version (1, 1.0, or 1.0.353)",
                 &first.location(),
             ));
         }
+        let mut prev = first.clone();
         self.current += 1;
-        let mut version = first.lexeme.clone();
-        loop {
-            if self.take_if(&["."]) {
-                let part = self.peek(0).clone();
-                if part.kind != TokenKind::Number {
-                    return Err(DslError::new(
-                        "Expected version component in shaders directive",
-                        &part.location(),
-                    ));
-                }
-                self.current += 1;
-                version.push('.');
-                version.push_str(&part.lexeme);
-            } else if self.peek(0).kind == TokenKind::Number && self.peek(0).lexeme.starts_with('.')
-            {
-                let part = self.peek(0).clone();
-                self.current += 1;
-                version.push_str(&part.lexeme);
-            } else {
-                break;
-            }
+        let mut version = prev.lexeme.clone();
+        while self.peek(0).kind == TokenKind::Number
+            && self.peek(0).lexeme.starts_with('.')
+            && self.peek(0).line == prev.line
+            && self.peek(0).column == prev.column + prev.lexeme.len()
+        {
+            prev = self.peek(0).clone();
+            self.current += 1;
+            version.push_str(&prev.lexeme);
         }
-        let parts: Vec<&str> = version.split('.').collect();
-        if parts.len() > 3
-            || parts
-                .iter()
-                .any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()))
+        let trailing = self.peek(0).clone();
+        if trailing.line == start.line
+            && trailing.kind != TokenKind::Eof
+            && !(trailing.kind == TokenKind::Punctuation && trailing.lexeme == ";")
         {
             return Err(DslError::new(
-                format!("Invalid shaders version {version:?}"),
+                format!("Unexpected token '{}' in shaders directive", trailing.lexeme),
+                &trailing.location(),
+            ));
+        }
+        if !Self::is_valid_shaders_1x_version(&version) {
+            return Err(DslError::new(
+                format!("The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353)"),
                 &first.location(),
             ));
         }
-        let precision = match parts.len() {
+        let precision = match version.split('.').count() {
             1 => "major",
             2 => "minor",
             _ => "patch",
         }
         .to_owned();
-        self.take_if(&[";"]);
+        while self.take_if(&[";"]) {}
         Ok(Some(ShadersPragma {
             version,
             precision,
@@ -230,8 +261,8 @@ impl Parser {
             render: None,
             loc,
         };
-        if let Some(pragma) = self.parse_shaders_pragma()? {
-            program.shaders = Some(pragma);
+        if self.is_shaders_directive_start() {
+            self.parse_shaders_pragma(&program)?;
         }
         if self.take_if(&["search"]) {
             loop {
@@ -252,14 +283,12 @@ impl Parser {
             }
             self.take_if(&[";"]);
         }
-        if let Some(pragma) = self.parse_shaders_pragma()? {
-            if program.shaders.is_some() {
-                return Err(DslError::new("Duplicate shaders directive", &pragma.loc));
-            }
-            program.shaders = Some(pragma);
-        }
         while !self.at_end() {
             if self.take_if(&[";"]) {
+                continue;
+            }
+            if self.is_shaders_directive_start() {
+                program.shaders = self.parse_shaders_pragma(&program)?;
                 continue;
             }
             if self.take_if(&["let"]) {
