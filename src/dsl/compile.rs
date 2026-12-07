@@ -1064,7 +1064,7 @@ fn normalize_arguments(
                 && warned_aliases.insert(supplied.clone())
             {
                 eprintln!(
-                    "param '{}' is deprecated, use '{}' instead. Aliases will be removed on 2027-06-01.",
+                    "param '{}' is deprecated, use '{}' instead. Aliases will be removed on 2028-06-01.",
                     supplied, name
                 );
             }
