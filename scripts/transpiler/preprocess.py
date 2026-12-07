@@ -86,30 +86,118 @@ def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
     return source
 
 
-def _expand_includes(source: str, includes, stack: tuple[str, ...] = ()) -> str:
-    if includes is None:
-        return source
+_BUILTIN_HASH_GLSL = """// Bit-exact 32-bit unsigned integer hash, random, and lattice helpers (GLSL ES 3.00).
+// Shared module shared/hash.glsl. Contains no version directive.
+
+uint nm_hash_u32(uint u) {
+    uint state = u * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+uint nm_hash_uvec2(uvec2 v) {
+    return nm_hash_u32(v.x ^ nm_hash_u32(v.y));
+}
+
+uint nm_hash_uvec3(uvec3 v) {
+    return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z)));
+}
+
+uint nm_hash_uvec4(uvec4 v) {
+    return nm_hash_u32(v.x ^ nm_hash_u32(v.y ^ nm_hash_u32(v.z ^ nm_hash_u32(v.w))));
+}
+
+uvec3 nm_pcg3d(uvec3 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v;
+}
+
+float nm_hash_to_unorm(uint h) {
+    return float(h >> 8u) * (1.0 / 16777216.0);
+}
+
+uint nm_seed_u32(int seed) {
+    return uint(seed);
+}
+
+uint nm_rand_u32(uint seed, uint index) {
+    return nm_hash_uvec2(uvec2(seed, index));
+}
+
+float nm_rand_f32(uint seed, uint index) {
+    return nm_hash_to_unorm(nm_rand_u32(seed, index));
+}
+
+int nm_lattice_i32(float x) {
+    return int(floor(x));
+}
+
+ivec2 nm_lattice_ivec2(vec2 p) {
+    return ivec2(floor(p));
+}
+
+ivec3 nm_lattice_ivec3(vec3 p) {
+    return ivec3(floor(p));
+}
+
+uint nm_cell_hash2(ivec2 cell, uint seed) {
+    return nm_hash_uvec3(uvec3(uint(cell.x), uint(cell.y), seed));
+}
+
+uint nm_cell_hash3(ivec3 cell, uint seed) {
+    return nm_hash_uvec4(uvec4(uint(cell.x), uint(cell.y), uint(cell.z), seed));
+}
+"""
+
+BUILTIN_INCLUDES = {"shared/hash.glsl": _BUILTIN_HASH_GLSL}
+_INCLUDE_DIRECTIVE = re.compile(r'^#\s*include\b')
+_VALID_INCLUDE = re.compile(r'^#\s*include\s+"(shared/[A-Za-z0-9_.-]+)"\s*$')
+
+
+def _expand_includes(
+    source: str,
+    includes=None,
+    stack: tuple[str, ...] = (),
+    seen: set[str] | None = None,
+) -> str:
+    if seen is None:
+        seen = set()
     out = []
     for raw in source.split("\n"):
         s = raw.strip()
-        m = re.match(r'^#\s*include\s+[<"]([^">]+)[>"]\s*$', s)
-        if not m:
+        if not _INCLUDE_DIRECTIVE.match(s):
             out.append(raw)
             continue
+        m = _VALID_INCLUDE.match(s)
+        if not m or ".." in m.group(1):
+            raise ValueError(f"Invalid #include directive: {s}")
         inc_name = m.group(1)
         if inc_name in stack:
             cycle = " -> ".join([*stack, inc_name])
             raise ValueError(f"Cyclic #include detected: {cycle}")
+        if inc_name in seen:
+            continue
         if callable(includes):
             resolved = includes(inc_name)
         elif isinstance(includes, dict):
-            resolved = includes.get(inc_name)
+            resolved = includes.get(inc_name, BUILTIN_INCLUDES.get(inc_name))
+        elif includes is None:
+            resolved = BUILTIN_INCLUDES.get(inc_name)
         else:
             resolved = None
         if resolved is None:
             raise FileNotFoundError(f"Missing #include target: {inc_name}")
         cleaned = _strip_comments(resolved)
-        out.append(_expand_includes(cleaned, includes, (*stack, inc_name)))
+        expanded = _expand_includes(cleaned, includes, (*stack, inc_name), seen)
+        seen.add(inc_name)
+        out.append(expanded)
     return "\n".join(out)
 
 
@@ -117,8 +205,7 @@ def normalize(source: str, runtime_defines: dict | None = None, *, effect_id: st
     runtime_defines = runtime_defines or {}
     source = _adapt_canonical_source(source, effect_id)
     stripped = _strip_comments(source)
-    if includes is not None:
-        stripped = _expand_includes(stripped, includes)
+    stripped = _expand_includes(stripped, includes)
     body = _preprocess(stripped, runtime_defines)
 
     out_lines = []
