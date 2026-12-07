@@ -86,10 +86,40 @@ def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
     return source
 
 
-def normalize(source: str, runtime_defines: dict | None = None, *, effect_id: str | None = None) -> dict:
+def _expand_includes(source: str, includes, stack: tuple[str, ...] = ()) -> str:
+    if includes is None:
+        return source
+    out = []
+    for raw in source.split("\n"):
+        s = raw.strip()
+        m = re.match(r'^#\s*include\s+[<"]([^">]+)[>"]\s*$', s)
+        if not m:
+            out.append(raw)
+            continue
+        inc_name = m.group(1)
+        if inc_name in stack:
+            cycle = " -> ".join([*stack, inc_name])
+            raise ValueError(f"Cyclic #include detected: {cycle}")
+        if callable(includes):
+            resolved = includes(inc_name)
+        elif isinstance(includes, dict):
+            resolved = includes.get(inc_name)
+        else:
+            resolved = None
+        if resolved is None:
+            raise FileNotFoundError(f"Missing #include target: {inc_name}")
+        cleaned = _strip_comments(resolved)
+        out.append(_expand_includes(cleaned, includes, (*stack, inc_name)))
+    return "\n".join(out)
+
+
+def normalize(source: str, runtime_defines: dict | None = None, *, effect_id: str | None = None, includes=None) -> dict:
     runtime_defines = runtime_defines or {}
     source = _adapt_canonical_source(source, effect_id)
-    body = _preprocess(_strip_comments(source), runtime_defines)
+    stripped = _strip_comments(source)
+    if includes is not None:
+        stripped = _expand_includes(stripped, includes)
+    body = _preprocess(stripped, runtime_defines)
 
     out_lines = []
     outputs = []

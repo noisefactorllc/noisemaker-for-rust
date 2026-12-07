@@ -14,10 +14,11 @@ pub struct Location {
 
 pub use compile::{
     CompiledChain, InlineChain, RenderPlan, RenderStep, SurfaceBinding, compile_dsl,
+    state_key_for_step,
 };
 pub use error::DslError;
 pub use parse::{
     DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslProgram, DslSubchain, DslValue,
-    SurfaceRef, parse_dsl,
+    ShadersPragma, SurfaceRef, parse_dsl,
 };
 pub use tokenize::{Token, TokenKind, tokenize_dsl};

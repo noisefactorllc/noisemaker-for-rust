@@ -4,7 +4,7 @@ use serde_json::Value as JsonValue;
 
 use super::{
     DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslError, DslProgram, DslValue,
-    Location, SurfaceRef, parse_dsl,
+    Location, ShadersPragma, SurfaceRef, parse_dsl,
 };
 use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
@@ -39,6 +39,8 @@ pub enum RenderStep {
         surface_params: BTreeMap<String, SurfaceBinding>,
         explicit_params: Vec<String>,
         inline_chains: Vec<InlineChain>,
+        element_id: Option<String>,
+        inline_starter: bool,
         loc: Location,
     },
     Write {
@@ -69,9 +71,18 @@ pub struct CompiledChain {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderPlan {
     pub search: Vec<String>,
+    pub shaders: Option<ShadersPragma>,
     pub chains: Vec<CompiledChain>,
     pub render_surface: String,
     pub ast: DslProgram,
+}
+
+#[must_use]
+pub fn state_key_for_step(step_index: usize, element_id: Option<&str>) -> String {
+    match element_id {
+        Some(id) if !id.is_empty() => format!("id_{id}"),
+        _ => format!("node_{step_index}"),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -127,6 +138,7 @@ enum Binding {
 struct CompileScope {
     catalog: &'static EffectCatalog,
     search: Vec<String>,
+    legacy_1x: bool,
     bindings: BTreeMap<String, Binding>,
     // Chain arguments of the call whose arguments are resolving. `None` outside
     // chain compilation, where a chain is not a usable value.
@@ -162,9 +174,14 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         return Err(DslError::new("Missing required search directive", &ast.loc));
     }
 
+    let legacy_1x = ast
+        .shaders
+        .as_ref()
+        .is_some_and(|p| p.version.split('.').next() == Some("1"));
     let mut scope = CompileScope {
         catalog,
         search: ast.search.clone(),
+        legacy_1x,
         bindings: BTreeMap::new(),
         pending: None,
         inline_count: 0,
@@ -211,6 +228,7 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         })?;
     Ok(RenderPlan {
         search: ast.search.clone(),
+        shaders: ast.shaders.clone(),
         chains,
         render_surface,
         ast,
@@ -467,13 +485,19 @@ fn compile_chain(
             })?;
         let definition = &catalog.effects[&effect_id];
         let mut requires_bound_surface_to_start = false;
+        let mut inline_starter = false;
+        let received_image = has_image;
+        let received_volume = has_volume;
         match definition.domain.as_str() {
             "volume-generator" => {
                 if index != 0 && !(definition.iterated && has_volume) {
-                    return Err(DslError::new(
-                        format!("Generator {effect_id} must begin a chain"),
-                        &call_loc,
-                    ));
+                    if scope.legacy_1x || definition.starter != Some(true) {
+                        return Err(DslError::new(
+                            format!("Generator {effect_id} must begin a chain"),
+                            &call_loc,
+                        ));
+                    }
+                    inline_starter = true;
                 }
                 if index == 0 {
                     starts_with_generator = true;
@@ -527,14 +551,18 @@ fn compile_chain(
                 }
                 open_loop = None;
             }
-            _ if definition.kind == "generator" => {
+            _ if definition.kind == "generator" || definition.starter == Some(true) => {
                 if index != 0 {
-                    return Err(DslError::new(
-                        format!("Generator {effect_id} must begin a chain"),
-                        &call_loc,
-                    ));
+                    if scope.legacy_1x {
+                        return Err(DslError::new(
+                            format!("Generator {effect_id} must begin a chain"),
+                            &call_loc,
+                        ));
+                    }
+                    inline_starter = true;
+                } else {
+                    starts_with_generator = true;
                 }
-                starts_with_generator = true;
                 has_image = true;
             }
             _ if !has_image => {
@@ -556,8 +584,34 @@ fn compile_chain(
             }
             _ => {}
         }
-        let normalized =
+        let mut normalized =
             normalize_arguments(&effect_id, definition, &args, &scope.bindings, &call_loc)?;
+        if inline_starter {
+            if received_image {
+                if let Some(target_input) = definition.param_names.iter().find(|pname| {
+                    !normalized.explicit_params.contains(*pname)
+                        && definition
+                            .params
+                            .get(*pname)
+                            .is_some_and(|spec| spec.parameter_type == "surface")
+                }) {
+                    normalized
+                        .surface_params
+                        .insert(target_input.clone(), SurfaceBinding::Current);
+                }
+            } else if received_volume {
+                if let Some(target_input) = definition.param_names.iter().find(|pname| {
+                    !normalized.explicit_params.contains(*pname)
+                        && definition.params.get(*pname).is_some_and(|spec| {
+                            matches!(spec.parameter_type.as_str(), "volume" | "geometry")
+                        })
+                }) {
+                    normalized
+                        .surface_params
+                        .insert(target_input.clone(), SurfaceBinding::Current);
+                }
+            }
+        }
         // External-input effects (render/meshLoader) begin a chain with no
         // surface binding at all: their pass inputs are host-fed data
         // textures, so only effects that declare surface parameters must
@@ -583,6 +637,8 @@ fn compile_chain(
             surface_params: normalized.surface_params,
             explicit_params: normalized.explicit_params,
             inline_chains,
+            element_id: normalized.element_id,
+            inline_starter,
             loc: call_loc,
         });
     }
@@ -898,6 +954,7 @@ struct NormalizedArguments {
     params: BTreeMap<String, ParamValue>,
     surface_params: BTreeMap<String, SurfaceBinding>,
     explicit_params: Vec<String>,
+    element_id: Option<String>,
 }
 
 fn member_enum_root(spec: &ParameterSpec) -> Option<&str> {
@@ -946,6 +1003,7 @@ fn normalize_arguments(
     }
     let mut explicit_params = Vec::new();
     let mut explicit_seen = BTreeSet::new();
+    let mut element_id: Option<String> = None;
     // Canonical names supplied explicitly by named arguments: an alias never
     // overrides an explicitly supplied canonical name; the canonical name wins.
     let canonical_supplied = args
@@ -964,6 +1022,20 @@ fn normalize_arguments(
             .name
             .clone()
             .or_else(|| definition.param_names.get(index).cloned());
+        if argument.name.as_deref() == Some("_id") {
+            match &argument.value {
+                Evaluated::String(id) if !id.is_empty() => {
+                    element_id = Some(id.clone());
+                    continue;
+                }
+                _ => {
+                    return Err(DslError::new(
+                        "Parameter \"_id\" must be a non-empty string",
+                        &argument.loc,
+                    ));
+                }
+            }
+        }
         let resolved_name = supplied_name.as_ref().and_then(|supplied| {
             definition
                 .param_aliases
@@ -1055,6 +1127,7 @@ fn normalize_arguments(
         params,
         surface_params,
         explicit_params,
+        element_id,
     })
 }
 
@@ -1488,6 +1561,7 @@ mod tests {
             func: "test".into(),
             kind: "filter".into(),
             domain: "image".into(),
+            starter: None,
             params: BTreeMap::from([(
                 "canonical".to_string(),
                 ParameterSpec {

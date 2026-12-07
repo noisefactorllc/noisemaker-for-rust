@@ -86,8 +86,12 @@ pub fn resolve_effect_automation(
         let number =
             resolve_automation_uniform(descriptor, f64::from(normalized_time), automation_spec);
         *value = match automation_spec {
-            Some(spec) if spec.round => ParamValue::Int(number as i32),
-            Some(_) if spec.parameter_type == "int" => ParamValue::Int(number as i32),
+            Some(spec) if spec.round => {
+                ParamValue::Int(crate::automation::math_round(number) as i32)
+            }
+            Some(_) if spec.parameter_type == "int" => {
+                ParamValue::Int(crate::automation::math_round(number) as i32)
+            }
             _ => ParamValue::Float(number as f32),
         };
     }
@@ -184,6 +188,52 @@ pub fn normalize_parameters(
         }
     }
     Ok(normalized)
+}
+
+pub const DISCRETE_INT_LIMIT: f64 = 16_777_216.0;
+
+pub fn coerce_discrete_int(
+    name: &str,
+    value: f64,
+    min: Option<f64>,
+    max: Option<f64>,
+    clamp: bool,
+) -> Result<i32, String> {
+    if !value.is_finite() {
+        return Err(format!("Parameter {name:?} must be a finite integer"));
+    }
+    if value.abs() >= DISCRETE_INT_LIMIT {
+        return Err(format!(
+            "Parameter {name:?} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})"
+        ));
+    }
+    let rounded = crate::automation::math_round(value);
+    if rounded.abs() >= DISCRETE_INT_LIMIT {
+        return Err(format!(
+            "Parameter {name:?} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})"
+        ));
+    }
+    let mut integer = rounded as i32;
+    if clamp {
+        if let Some(minimum) = min {
+            integer = integer.max(crate::automation::math_round(minimum) as i32);
+        }
+        if let Some(maximum) = max {
+            integer = integer.min(crate::automation::math_round(maximum) as i32);
+        }
+    } else {
+        if let Some(minimum) = min {
+            if f64::from(integer) < minimum {
+                return Err(format!("Parameter {name:?} must be at least {minimum}"));
+            }
+        }
+        if let Some(maximum) = max {
+            if f64::from(integer) > maximum {
+                return Err(format!("Parameter {name:?} must be at most {maximum}"));
+            }
+        }
+    }
+    Ok(integer)
 }
 
 pub(crate) fn validate_parameter_number(

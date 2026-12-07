@@ -12,9 +12,10 @@ mod generated;
 pub mod iteration;
 mod metal_division;
 mod overlay;
-mod param;
+pub mod param;
 pub mod pass_runner;
 mod png;
+pub mod portable;
 mod renderer;
 mod runtime;
 mod sampler;
@@ -31,7 +32,8 @@ pub use automation::{
 pub use draw_ops::{draw_op_keys, execute_draw_pass, scatter_point_pixel};
 pub use dsl::{
     DslCall, DslChain, DslChainElement, DslError, DslProgram, DslValue, RenderPlan, RenderStep,
-    SurfaceBinding, Token, TokenKind, compile_dsl, parse_dsl, tokenize_dsl,
+    ShadersPragma, SurfaceBinding, Token, TokenKind, compile_dsl, parse_dsl, state_key_for_step,
+    tokenize_dsl,
 };
 pub use error::{PngError, SurfaceError, VmError};
 pub use external_input::{

@@ -472,6 +472,19 @@ pub fn automation_param_spec(param: &ParameterSpec) -> Option<AutomationSpec> {
     None
 }
 
+// Exact ECMAScript Math.round: nearest integer with exact .5 ties toward +infinity,
+// preserving binary64 edge behavior (0.49999999999999994 -> 0.0) and canonicalizing -0.0 -> 0.0.
+#[must_use]
+pub fn math_round(x: f64) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    let floored = x.floor();
+    let diff = x - floored;
+    let rounded = if diff >= 0.5 { floored + 1.0 } else { floored };
+    if rounded == 0.0 { 0.0 } else { rounded }
+}
+
 // Port of upstream Pipeline.resolveUniformValue: resolve an automation value for
 // the current frame, scaled into the consumer parameter's declared range, with
 // the upstream integer rounding for `type: 'int'` consumers.
@@ -483,7 +496,7 @@ pub fn resolve_automation_uniform(
 ) -> f64 {
     let resolved = evaluate_automation(value, normalized_time, spec.and_then(|spec| spec.range), 0);
     if spec.is_some_and(|spec| spec.round) {
-        resolved.round()
+        math_round(resolved)
     } else {
         resolved
     }

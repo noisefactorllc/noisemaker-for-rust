@@ -87,9 +87,17 @@ pub struct DslBinding {
     pub plan_index: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShadersPragma {
+    pub version: String,
+    pub precision: String,
+    pub loc: Location,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DslProgram {
     pub search: Vec<String>,
+    pub shaders: Option<ShadersPragma>,
     pub bindings: Vec<DslBinding>,
     pub chains: Vec<DslChain>,
     pub render: Option<SurfaceRef>,
@@ -151,15 +159,80 @@ impl Parser {
         self.current += 1;
         Ok(token)
     }
+    fn parse_shaders_pragma(&mut self) -> Result<Option<ShadersPragma>, DslError> {
+        let start = self.peek(0).clone();
+        if start.kind != TokenKind::Identifier || start.lexeme != "shaders" {
+            return Ok(None);
+        }
+        self.current += 1;
+        let first = self.peek(0).clone();
+        if first.kind != TokenKind::Number {
+            return Err(DslError::new(
+                "Expected shader edition version after shaders",
+                &first.location(),
+            ));
+        }
+        self.current += 1;
+        let mut version = first.lexeme.clone();
+        loop {
+            if self.take_if(&["."]) {
+                let part = self.peek(0).clone();
+                if part.kind != TokenKind::Number {
+                    return Err(DslError::new(
+                        "Expected version component in shaders directive",
+                        &part.location(),
+                    ));
+                }
+                self.current += 1;
+                version.push('.');
+                version.push_str(&part.lexeme);
+            } else if self.peek(0).kind == TokenKind::Number && self.peek(0).lexeme.starts_with('.')
+            {
+                let part = self.peek(0).clone();
+                self.current += 1;
+                version.push_str(&part.lexeme);
+            } else {
+                break;
+            }
+        }
+        let parts: Vec<&str> = version.split('.').collect();
+        if parts.len() > 3
+            || parts
+                .iter()
+                .any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()))
+        {
+            return Err(DslError::new(
+                format!("Invalid shaders version {version:?}"),
+                &first.location(),
+            ));
+        }
+        let precision = match parts.len() {
+            1 => "major",
+            2 => "minor",
+            _ => "patch",
+        }
+        .to_owned();
+        self.take_if(&[";"]);
+        Ok(Some(ShadersPragma {
+            version,
+            precision,
+            loc: start.location(),
+        }))
+    }
+
     fn parse_program(mut self) -> Result<DslProgram, DslError> {
         let loc = self.peek(0).location();
         let mut program = DslProgram {
             search: Vec::new(),
+            shaders: None,
             bindings: Vec::new(),
             chains: Vec::new(),
             render: None,
             loc,
         };
+        if let Some(pragma) = self.parse_shaders_pragma()? {
+            program.shaders = Some(pragma);
+        }
         if self.take_if(&["search"]) {
             loop {
                 let token = self.peek(0).clone();
@@ -178,6 +251,12 @@ impl Parser {
                 }
             }
             self.take_if(&[";"]);
+        }
+        if let Some(pragma) = self.parse_shaders_pragma()? {
+            if program.shaders.is_some() {
+                return Err(DslError::new("Duplicate shaders directive", &pragma.loc));
+            }
+            program.shaders = Some(pragma);
         }
         while !self.at_end() {
             if self.take_if(&[";"]) {

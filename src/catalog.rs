@@ -74,6 +74,8 @@ pub struct EffectDefinition {
     pub output_tex3d: Option<String>,
     pub output_geo: Option<String>,
     pub loop_role: Option<String>,
+    #[serde(default)]
+    pub starter: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub param_aliases: Option<BTreeMap<String, String>>,
 }

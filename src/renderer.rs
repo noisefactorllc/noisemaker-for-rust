@@ -451,6 +451,7 @@ impl CpuRenderer {
                         params,
                         surface_params,
                         explicit_params,
+                        inline_starter,
                         ..
                     } => {
                         let mut params = params.clone();
@@ -486,6 +487,18 @@ impl CpuRenderer {
                                     })?,
                             };
                             inputs.insert(parameter.clone(), input);
+                        }
+                        if *inline_starter {
+                            let catalog = effect_catalog()?;
+                            if let Some(definition) = catalog.effects.get(effect_id) {
+                                bind_inline_starter_surface_input(
+                                    definition,
+                                    &bundle,
+                                    surface_params,
+                                    explicit_params,
+                                    &mut inputs,
+                                );
+                            }
                         }
                         bundle = execute_effect_bundle_with_cache(
                             effect_id,
@@ -1304,6 +1317,7 @@ fn execute_iteration_group(
                 params,
                 surface_params,
                 explicit_params,
+                inline_starter,
                 ..
             } = step
             else {
@@ -1358,6 +1372,15 @@ fn execute_iteration_group(
                     }
                 };
                 inputs.insert(parameter.clone(), input);
+            }
+            if *inline_starter {
+                bind_inline_starter_surface_input(
+                    definition,
+                    &step_input,
+                    surface_params,
+                    explicit_params,
+                    &mut inputs,
+                );
             }
             let iteration_options = RenderOptions {
                 time: frame.time,
@@ -1636,6 +1659,38 @@ fn allocate_declared_surface(
     Ok(Surface::new(width, height)?)
 }
 
+fn bind_inline_starter_surface_input(
+    effect: &crate::catalog::EffectDefinition,
+    incoming: &ChainBundle,
+    surface_params: &BTreeMap<String, SurfaceBinding>,
+    explicit_params: &[String],
+    inputs: &mut BTreeMap<String, Surface>,
+) {
+    let Some(image) = &incoming.image else {
+        return;
+    };
+    for name in &effect.param_names {
+        let Some(spec) = effect.params.get(name) else {
+            continue;
+        };
+        if spec.parameter_type != "surface" {
+            continue;
+        }
+        if surface_params.contains_key(name) || explicit_params.iter().any(|p| p == name) {
+            continue;
+        }
+        inputs.insert(name.clone(), image.clone());
+        if let Some(texture_name) = spec
+            .metadata
+            .get("texture")
+            .and_then(serde_json::Value::as_str)
+        {
+            inputs.insert(texture_name.to_string(), image.clone());
+        }
+        return;
+    }
+}
+
 fn seed_typed_resources(
     effect_id: &str,
     effect: &crate::catalog::EffectDefinition,
@@ -1649,6 +1704,9 @@ fn seed_typed_resources(
         if !matches!(parameter_type, "volume" | "geometry") {
             continue;
         }
+        if resources.contains_key(name) {
+            continue;
+        }
         let incoming = if parameter_type == "volume" {
             input.volume.as_ref()
         } else {
@@ -1656,9 +1714,6 @@ fn seed_typed_resources(
         };
         if let Some(incoming) = incoming {
             resources.insert(name.clone(), incoming.clone());
-            continue;
-        }
-        if resources.contains_key(name) {
             continue;
         }
         let output_name = if parameter_type == "volume" {
@@ -1790,6 +1845,7 @@ mod cache_tests {
             func: "test".into(),
             kind: "filter".into(),
             domain: "image".into(),
+            starter: None,
             params: Default::default(),
             param_names: Vec::new(),
             textures: serde_json::from_value(serde_json::json!({

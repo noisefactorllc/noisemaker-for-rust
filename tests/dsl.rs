@@ -434,7 +434,7 @@ fn compiler_enforces_image_chain_and_render_target_rules() {
     for source in [
         "search synth; solid()",
         "search filter; invert().write(o0)",
-        "search synth; read(o0).solid().write(o1)",
+        "shaders 1; search synth; read(o0).solid().write(o1)",
         "search synth; write(o0)",
         "search synth; solid(); render(o0)",
     ] {
@@ -861,7 +861,7 @@ fn a_subchain_that_the_authority_rejects_still_fails() {
             "Expected effect or IO function name",
         ),
         (
-            "search synth, filter\nnoise(seed: 1).subchain() { .noise() }.write(o0)\nrender(o0)\n",
+            "shaders 1\nsearch synth, filter\nnoise(seed: 1).subchain() { .noise() }.write(o0)\nrender(o0)\n",
             "Generator synth/noise must begin a chain",
         ),
         (
@@ -1118,6 +1118,7 @@ fn a_chain_argument_compiles_to_a_hidden_inline_chain_on_the_consuming_step() {
     assert_eq!(inline_chains[0].surface, "inline:0");
     assert_eq!(
         step_ids(&noisemaker_cpu::RenderPlan {
+            shaders: None,
             search: Vec::new(),
             chains: vec![inline_chains[0].chain.clone()],
             render_surface: "inline:0".into(),
