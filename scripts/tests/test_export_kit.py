@@ -13,6 +13,7 @@ class ExportKitTest(unittest.TestCase):
             config = json.load(f)
 
         self.assertEqual(config.get("id"), "rust")
+        self.assertEqual(config.get("series"), "2.0")
         self.assertEqual(config.get("compat", {}).get("mode"), "list")
 
         metadata_rel = config.get("compat", {}).get("fromBundleMetadata")
