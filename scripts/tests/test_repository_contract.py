@@ -4,12 +4,19 @@ The workflow checks read the YAML text directly, because the CI quality job
 runs this suite on a bare Python without PyYAML.
 """
 
+import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 REPO_URL = "https://github.com/noisefactorllc/noisemaker-for-rust"
+ORACLE_CHECKOUT_REF = r"repository: noisefactorllc/noisemaker-for-cpu\n\s+ref: \$\{\{ steps\.oracle\.outputs\.revision \}\}\n"
+ORACLE_HARDCODED_REF = r"repository: noisefactorllc/noisemaker-for-cpu\n\s+ref: [0-9a-f]{40}\n"
 
 
 def top_level_block(text, key):
@@ -68,6 +75,8 @@ class ExportKitWorkflowTest(unittest.TestCase):
         self.assertTrue(any(re.fullmatch(r"\s*branches:\s*\[main\]\s*", line) for line in push))
         paths = [m.group(1) for line in push if (m := re.fullmatch(r"\s*-\s*[\"']?([^\"']+)[\"']?\s*", line))]
         self.assertIn("src/**", paths, "a src/** push must trigger the rendered parity")
+        self.assertIn("scripts/oracle-lock.json", paths, "an oracle-lock.json push must trigger rendered parity")
+        self.assertIn("scripts/read_oracle_lock.py", paths, "a read_oracle_lock.py push must trigger rendered parity")
 
     def test_rendered_parity_compares_every_case_against_the_pinned_oracle(self):
         jobs = top_level_block(self.text, "jobs")
@@ -77,7 +86,8 @@ class ExportKitWorkflowTest(unittest.TestCase):
             "rendered-parity must not be skipped on any trigger",
         )
         body = "\n".join(parity)
-        self.assertRegex(body, r"repository: noisefactorllc/noisemaker-for-cpu\n\s+ref: [0-9a-f]{40}\n")
+        self.assertRegex(body, ORACLE_CHECKOUT_REF)
+        self.assertIn("scripts/read_oracle_lock.py --github-output", body)
         self.assertIn("scripts/parity.py", body)
         self.assertNotIn("--only", body, "the gate compares the whole catalog")
 
@@ -120,10 +130,12 @@ class WeeklySweepWorkflowTest(unittest.TestCase):
         self.assertNotRegex(self.gate[0], r"\|\|\s*true", "the sweep command must not ignore its exit status")
 
     def test_the_sweep_compares_against_the_same_pinned_oracle_as_the_parity_gate(self):
-        pin = r"repository: noisefactorllc/noisemaker-for-cpu\n\s+ref: ([0-9a-f]{40})\n"
         export_kit = (ROOT / ".github" / "workflows" / "export-kit.yml").read_text(encoding="utf-8")
         gate = "\n".join(nested_block(top_level_block(export_kit, "jobs"), "rendered-parity", 2))
-        self.assertEqual(re.search(pin, self.sweep).group(1), re.search(pin, gate).group(1))
+        self.assertRegex(self.sweep, ORACLE_CHECKOUT_REF)
+        self.assertRegex(gate, ORACLE_CHECKOUT_REF)
+        self.assertIn("scripts/read_oracle_lock.py --github-output", self.sweep)
+        self.assertIn("scripts/read_oracle_lock.py --github-output", gate)
 
     def test_the_sweep_runs_every_case_with_the_sequence_example(self):
         self.assertIn("--example parity_sequence", self.sweep)
@@ -133,16 +145,90 @@ class WeeklySweepWorkflowTest(unittest.TestCase):
 
 
 class OraclePinTest(unittest.TestCase):
-    """Every rendered-parity job checks out the same pinned CPU oracle."""
+    """Every rendered-parity job reads the single tracked CPU oracle lock file."""
 
-    PIN = r"repository: noisefactorllc/noisemaker-for-cpu\n\s+ref: ([0-9a-f]{40})\n"
-
-    def test_all_four_oracle_checkouts_pin_one_revision(self):
+    def test_all_four_oracle_checkouts_read_the_tracked_lock_file(self):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         export_kit = (ROOT / ".github" / "workflows" / "export-kit.yml").read_text(encoding="utf-8")
-        refs = re.findall(self.PIN, ci) + re.findall(self.PIN, export_kit)
-        self.assertEqual(len(refs), 4, "every parity job must check out the pinned oracle")
-        self.assertEqual(len(set(refs)), 1, "every parity job must pin the same oracle revision")
+        combined = ci + "\n" + export_kit
+        self.assertEqual(
+            re.findall(ORACLE_HARDCODED_REF, combined),
+            [],
+            "workflows must not hardcode a CPU oracle commit SHA; read scripts/oracle-lock.json",
+        )
+        lock_checkouts = re.findall(ORACLE_CHECKOUT_REF, ci) + re.findall(ORACLE_CHECKOUT_REF, export_kit)
+        self.assertEqual(len(lock_checkouts), 4, "every parity job must check out the locked oracle")
+
+        for workflow_name, text, job_names in (
+            ("export-kit.yml", export_kit, ("rendered-parity",)),
+            ("ci.yml", ci, ("parity-windows", "catalog-smoke", "sweep")),
+        ):
+            jobs = top_level_block(text, "jobs")
+            for job_name in job_names:
+                job_steps = steps(nested_block(jobs, job_name, 2))
+                read_idx = next(
+                    (
+                        i
+                        for i, step in enumerate(job_steps)
+                        if "id: oracle" in step and "scripts/read_oracle_lock.py --github-output" in step
+                    ),
+                    None,
+                )
+                checkout_idx = next(
+                    (i for i, step in enumerate(job_steps) if re.search(ORACLE_CHECKOUT_REF, step)),
+                    None,
+                )
+                self.assertIsNotNone(read_idx, f"{workflow_name}:{job_name} must read scripts/oracle-lock.json")
+                self.assertIsNotNone(checkout_idx, f"{workflow_name}:{job_name} must check out oracle from steps.oracle")
+                self.assertLess(read_idx, checkout_idx, f"{workflow_name}:{job_name} must read lock before checkout")
+
+    def test_oracle_lock_file_is_valid_and_matches_param_contract(self):
+        lock_path = ROOT / "scripts" / "oracle-lock.json"
+        contract_path = ROOT / "scripts" / "upstream-param-contract.json"
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        self.assertEqual(lock.get("repository"), "noisefactorllc/noisemaker-for-cpu")
+        self.assertRegex(lock.get("revision", ""), r"^[0-9a-f]{40}$")
+        self.assertEqual(lock.get("upstream_revision"), contract.get("revision"))
+
+        with tempfile.TemporaryDirectory() as td:
+            gh_out = Path(td) / "github_output"
+            res = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "read_oracle_lock.py"), "--github-output"],
+                env={**os.environ, "GITHUB_OUTPUT": str(gh_out), "PYTHONDONTWRITEBYTECODE": "1"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(gh_out.read_text(encoding="utf-8"), f"revision={lock['revision']}\n")
+
+    def test_read_oracle_lock_rejects_malformed_or_mismatched_locks(self):
+        script = str(ROOT / "scripts" / "read_oracle_lock.py")
+        contract = json.loads((ROOT / "scripts" / "upstream-param-contract.json").read_text(encoding="utf-8"))
+        valid = {
+            "repository": "noisefactorllc/noisemaker-for-cpu",
+            "revision": "5a7ea2c022e58d960005086fad8b7a7e0a7ad658",
+            "upstream_revision": contract["revision"],
+        }
+        bad_cases = [
+            {**valid, "revision": "5a7ea2c0"},
+            {**valid, "revision": "5A7EA2C022E58D960005086FAD8B7A7E0A7AD658"},
+            {**valid, "repository": "noisefactorllc/other"},
+            {**valid, "upstream_revision": "0" * 40},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            for idx, payload in enumerate(bad_cases):
+                bad_lock = Path(td) / f"bad-{idx}.json"
+                bad_lock.write_text(json.dumps(payload), encoding="utf-8")
+                res = subprocess.run(
+                    [sys.executable, script, "--lock", str(bad_lock)],
+                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(res.returncode, 0, f"expected rejection for {payload}")
 
 
 if __name__ == "__main__":
