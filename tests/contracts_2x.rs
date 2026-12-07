@@ -463,3 +463,65 @@ fn inline_starter_renders_replacement_and_fills_first_unset_surface_input() {
         "explicitly bound surface param on an inline starter must not be overwritten"
     );
 }
+
+#[test]
+fn dsl_2x_rounds_and_clamps_finite_int_literals_on_real_noise_and_preserves_1x_and_precision_refusal()
+ {
+    let compile_octaves = |src: &str| {
+        let plan = compile_dsl(src, "<test>").expect("expected 2.x DSL compile to succeed");
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected effect step");
+        };
+        params.get("octaves").cloned()
+    };
+
+    // Real synth/noise octaves bounds are [1, 8].
+    assert_eq!(
+        compile_octaves("search synth\nnoise(octaves: 9).write(o0)\nrender(o0)\n"),
+        Some(ParamValue::Int(8))
+    );
+    assert_eq!(
+        compile_octaves("search synth\nnoise(octaves: 100.4).write(o0)\nrender(o0)\n"),
+        Some(ParamValue::Int(8))
+    );
+    assert_eq!(
+        compile_octaves("search synth\nnoise(octaves: 0).write(o0)\nrender(o0)\n"),
+        Some(ParamValue::Int(1))
+    );
+    assert_eq!(
+        compile_octaves("search synth\nnoise(octaves: -5.2).write(o0)\nrender(o0)\n"),
+        Some(ParamValue::Int(1))
+    );
+    assert_eq!(
+        compile_octaves("search synth\nnoise(octaves: 2.5).write(o0)\nrender(o0)\n"),
+        Some(ParamValue::Int(3))
+    );
+    assert_eq!(
+        compile_octaves("search synth\nnoise(octaves: 2.4).write(o0)\nrender(o0)\n"),
+        Some(ParamValue::Int(2))
+    );
+
+    // Magnitudes reaching 2^24 remain errors even though bounds are finite.
+    for bad in [
+        "search synth\nnoise(octaves: 16777216).write(o0)\nrender(o0)\n",
+        "search synth\nnoise(octaves: -16777216).write(o0)\nrender(o0)\n",
+        "search synth\nnoise(octaves: 16777215.6).write(o0)\nrender(o0)\n",
+    ] {
+        assert!(
+            compile_dsl(bad, "<test>").is_err(),
+            "expected 2^24 refusal for {bad}"
+        );
+    }
+
+    // Legacy 1.x edition preserves out-of-range and non-integer refusal.
+    for legacy_bad in [
+        "search synth\nshaders 1\nnoise(octaves: 9).write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1\nnoise(octaves: 0).write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1\nnoise(octaves: 2.5).write(o0)\nrender(o0)\n",
+    ] {
+        assert!(
+            compile_dsl(legacy_bad, "<test>").is_err(),
+            "expected shaders 1 refusal for {legacy_bad}"
+        );
+    }
+}

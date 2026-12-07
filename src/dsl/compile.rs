@@ -629,6 +629,7 @@ fn compile_chain(
             &scope.bindings,
             &mut scope.seen_ids,
             &mut scope.diagnostics,
+            scope.legacy_1x,
             &call_loc,
         )?;
         if inline_starter {
@@ -1020,6 +1021,7 @@ fn member_enum_root(spec: &ParameterSpec) -> Option<&str> {
         .filter(|root| !root.is_empty())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn normalize_arguments(
     effect_id: &str,
     definition: &EffectDefinition,
@@ -1027,6 +1029,7 @@ fn normalize_arguments(
     bindings: &BTreeMap<String, Binding>,
     seen_ids: &mut BTreeSet<String>,
     diagnostics: &mut Vec<DslDiagnostic>,
+    legacy_1x: bool,
     loc: &Location,
 ) -> Result<NormalizedArguments, DslError> {
     let mut params = BTreeMap::new();
@@ -1040,12 +1043,21 @@ fn normalize_arguments(
                 Evaluated::Number(0.0),
                 &mut params,
                 &mut surface_params,
+                legacy_1x,
                 loc,
             )?;
             continue;
         }
         if let Some(value) = json_default(&spec.default) {
-            apply_parameter(name, spec, value, &mut params, &mut surface_params, loc)?;
+            apply_parameter(
+                name,
+                spec,
+                value,
+                &mut params,
+                &mut surface_params,
+                legacy_1x,
+                loc,
+            )?;
         }
     }
     let mut explicit_params = Vec::new();
@@ -1160,6 +1172,7 @@ fn normalize_arguments(
             value,
             &mut params,
             &mut surface_params,
+            legacy_1x,
             &argument.loc,
         )?;
         if explicit_seen.insert(name.clone()) {
@@ -1241,6 +1254,7 @@ fn apply_parameter(
     value: Evaluated,
     params: &mut BTreeMap<String, ParamValue>,
     surfaces: &mut BTreeMap<String, SurfaceBinding>,
+    legacy_1x: bool,
     loc: &Location,
 ) -> Result<(), DslError> {
     let fail = |message: String| DslError::new(format!("Parameter {name:?} {message}"), loc);
@@ -1285,7 +1299,7 @@ fn apply_parameter(
             params.insert(name.into(), ParamValue::Float(value));
         }
         "int" | "enum" | "member" | "palette" => {
-            let integer = enum_or_integer(name, spec, value, loc)?;
+            let integer = enum_or_integer(name, spec, value, legacy_1x, loc)?;
             validate_parameter_number(name, spec, f64::from(integer), true)
                 .map_err(|message| DslError::new(message, loc))?;
             params.insert(name.into(), ParamValue::Int(integer));
@@ -1399,6 +1413,7 @@ fn enum_or_integer(
     name: &str,
     spec: &ParameterSpec,
     value: Evaluated,
+    legacy_1x: bool,
     loc: &Location,
 ) -> Result<i32, DslError> {
     if matches!(value, Evaluated::String(_)) {
@@ -1430,10 +1445,10 @@ fn enum_or_integer(
             loc,
         ));
     };
-    if spec.parameter_type == "int" {
+    if spec.parameter_type == "int" && !legacy_1x {
         let min = spec.metadata.get("min").and_then(JsonValue::as_f64);
         let max = spec.metadata.get("max").and_then(JsonValue::as_f64);
-        return coerce_discrete_int(name, value, min, max, false)
+        return coerce_discrete_int(name, value, min, max, true)
             .map_err(|message| DslError::new(message, loc));
     }
     if !value.is_finite()
@@ -1684,6 +1699,7 @@ mod tests {
             &bindings,
             &mut seen_ids,
             &mut diagnostics,
+            false,
             &loc(),
         )
         .unwrap();
@@ -1704,6 +1720,7 @@ mod tests {
             &bindings,
             &mut seen_ids,
             &mut diagnostics,
+            false,
             &loc(),
         )
         .unwrap();
@@ -1727,6 +1744,7 @@ mod tests {
             &bindings,
             &mut seen_ids,
             &mut diagnostics,
+            false,
             &loc(),
         )
         .unwrap();
