@@ -491,7 +491,7 @@ fn compile_chain(
         match definition.domain.as_str() {
             "volume-generator" => {
                 if index != 0 && !(definition.iterated && has_volume) {
-                    if scope.legacy_1x || definition.starter != Some(true) {
+                    if scope.legacy_1x || definition.starter == Some(false) {
                         return Err(DslError::new(
                             format!("Generator {effect_id} must begin a chain"),
                             &call_loc,
@@ -553,7 +553,7 @@ fn compile_chain(
             }
             _ if definition.kind == "generator" || definition.starter == Some(true) => {
                 if index != 0 {
-                    if scope.legacy_1x {
+                    if scope.legacy_1x || definition.starter == Some(false) {
                         return Err(DslError::new(
                             format!("Generator {effect_id} must begin a chain"),
                             &call_loc,
