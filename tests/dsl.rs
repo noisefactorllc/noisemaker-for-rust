@@ -2312,3 +2312,84 @@ fn a_bound_non_oscillator_osc_call_falls_back_at_the_consumer() {
         vec![out_of_range_diagnostic("scaleX", "noise")]
     );
 }
+
+#[test]
+fn string_parameters_with_choices_resolve_valid_values_and_reject_unknowns() {
+    let compile_text = |args: &str| {
+        let source = format!(
+            "search synth, filter\nsolid(color: #000).text({args}).write(o0)\nrender(o0)\n"
+        );
+        compile_dsl(&source, "text_choices.dsl")
+    };
+
+    // A quoted value follows the CPU authority's normalizeValue: a choice key,
+    // a dotted key or a choice value. A bare value must be a choice key.
+    for (args, param, expected) in [
+        ("font: sansSerif", "font", "sans-serif"),
+        ("font: \"sansSerif\"", "font", "sans-serif"),
+        ("font: \"textFont.sansSerif\"", "font", "sans-serif"),
+        ("font: \"sans-serif\"", "font", "sans-serif"),
+        ("font: nunito", "font", "Nunito"),
+        ("font: \"Nunito\"", "font", "Nunito"),
+        ("justify: left", "justify", "left"),
+        ("justify: \"textJustify.right\"", "justify", "right"),
+        ("justify: \"center\"", "justify", "center"),
+        (
+            "text: \"arbitrary text\", style: \"bold\"",
+            "text",
+            "arbitrary text",
+        ),
+    ] {
+        let plan = compile_text(args).unwrap_or_else(|err| panic!("{args}: {err}"));
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+            panic!("expected filter/text step");
+        };
+        assert_eq!(
+            params[param],
+            ParamValue::String(expected.into()),
+            "{args} -> {param}"
+        );
+    }
+
+    for (args, expected_param, expected_reason) in [
+        (
+            "font: textFont.sansSerif",
+            "font",
+            "requires a quoted string literal",
+        ),
+        (
+            "justify: textJustify.right",
+            "justify",
+            "requires a quoted string literal",
+        ),
+        ("font: Nunito", "font", "invalid choice"),
+        (
+            "justify: textJustify.bogus",
+            "justify",
+            "requires a quoted string literal",
+        ),
+        (
+            "font: textFont.bogus",
+            "font",
+            "requires a quoted string literal",
+        ),
+        ("justify: bogus", "justify", "invalid choice"),
+        ("font: bogus", "font", "invalid choice"),
+        ("justify: \"bogus\"", "justify", "must be one of"),
+        (
+            "justify: \"textJustify.bogus\"",
+            "justify",
+            "must be one of",
+        ),
+        ("font: \"invalid_font\"", "font", "must be one of"),
+        ("font: \"textFont.Nunito\"", "font", "must be one of"),
+        ("font: \"\"", "font", "must be one of"),
+    ] {
+        let err = compile_text(args).expect_err(&format!("expected failure for {args}"));
+        assert!(
+            err.message.contains(expected_param) && err.message.contains(expected_reason),
+            "{args}: unexpected error: {}",
+            err.message
+        );
+    }
+}

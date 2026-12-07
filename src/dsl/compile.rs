@@ -9,7 +9,10 @@ use super::{
 use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
 use crate::catalog::{EffectCatalog, EffectDefinition, ParameterSpec, effect_catalog};
-use crate::param::{uses_authored_precision, validate_parameter_number, validate_parameter_vector};
+use crate::param::{
+    resolve_string_choice, uses_authored_precision, validate_parameter_number,
+    validate_parameter_vector,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceBinding {
@@ -119,6 +122,9 @@ struct ResolvedArgument {
     name: Option<String>,
     value: Evaluated,
     loc: Location,
+    // True when the value came from a string literal or a let bound to one.
+    // A bare name on a string parameter with choices admits only a choice key.
+    from_string: bool,
 }
 
 // One unbound identifier that survives declaration-time substitution, with
@@ -1379,7 +1385,8 @@ fn resolve_args(
                 }
             }
         }
-        let mut value = evaluate_value(&argument.value, scope, 0, &[], None)?;
+        let mut from_string = false;
+        let mut value = evaluate_value(&argument.value, scope, 0, &[], Some(&mut from_string))?;
         value = resolve_argument_value(&argument.value, scope, value);
         if let Evaluated::EffectCall = value {
             if let (Some(definition), Some(name)) = (definition, &name) {
@@ -1454,6 +1461,7 @@ fn resolve_args(
             name: argument.name.clone(),
             value,
             loc: argument.loc.clone(),
+            from_string,
         });
     }
     diagnostic_groups.sort_by_key(|(index, _)| *index);
@@ -1810,6 +1818,7 @@ fn normalize_arguments(
                 &mut surface_params,
                 loc,
                 uses_authored_precision(definition),
+                true,
             )?;
         }
     }
@@ -1888,6 +1897,7 @@ fn normalize_arguments(
             &mut surface_params,
             &argument.loc,
             uses_authored_precision(definition),
+            argument.from_string,
         )?;
     }
     for name in &definition.param_names {
@@ -1952,6 +1962,7 @@ fn float_choice_value(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_parameter(
     name: &str,
     spec: &ParameterSpec,
@@ -1960,6 +1971,7 @@ fn apply_parameter(
     surfaces: &mut BTreeMap<String, SurfaceBinding>,
     loc: &Location,
     keep_precision: bool,
+    from_string: bool,
 ) -> Result<(), DslError> {
     let fail = |message: String| DslError::new(format!("Parameter {name:?} {message}"), loc);
     // An `osc(...)` automation value (numeric params only, matching upstream's
@@ -2072,7 +2084,24 @@ fn apply_parameter(
             let Evaluated::String(value) = value else {
                 return Err(fail("must be a string".into()));
             };
-            params.insert(name.into(), ParamValue::String(value));
+            if from_string {
+                let normalized = resolve_string_choice(name, spec, &value)
+                    .map_err(|message| DslError::new(message, loc))?;
+                params.insert(name.into(), ParamValue::String(normalized));
+                return Ok(());
+            }
+            // A bare name is a member expression or a non-key identifier,
+            // which the pinned validator refuses on a string parameter.
+            let Some(choices) = spec.metadata.get("choices").and_then(JsonValue::as_object) else {
+                return Err(fail("requires a quoted string literal".into()));
+            };
+            if value.contains('.') {
+                return Err(fail("requires a quoted string literal".into()));
+            }
+            let Some(mapped) = choices.get(value.as_str()).and_then(JsonValue::as_str) else {
+                return Err(fail(format!("has invalid choice {value:?}")));
+            };
+            params.insert(name.into(), ParamValue::String(mapped.to_owned()));
         }
         "volume" | "geometry" => {
             let Evaluated::String(value) = value else {
@@ -2502,6 +2531,7 @@ mod tests {
             name: Some(name.to_string()),
             value,
             loc: loc(),
+            from_string: false,
         }
     }
 
