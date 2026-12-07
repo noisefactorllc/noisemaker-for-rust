@@ -101,6 +101,13 @@ pub fn compute_iteration_groups(
     steps: &[IterationStep],
 ) -> Result<Vec<IterationGroup>, IterationError> {
     let catalog = effect_catalog()?;
+    compute_iteration_groups_with_catalog(steps, catalog)
+}
+
+pub fn compute_iteration_groups_with_catalog(
+    steps: &[IterationStep],
+    catalog: &EffectCatalog,
+) -> Result<Vec<IterationGroup>, IterationError> {
     let mut groups = Vec::new();
     let mut particle: Option<IterationGroup> = None;
     let mut loop_steps: Option<Vec<IterationStep>> = None;

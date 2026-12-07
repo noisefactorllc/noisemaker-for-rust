@@ -9,7 +9,10 @@ use super::{
 use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
 use crate::catalog::{EffectCatalog, EffectDefinition, ParameterSpec, effect_catalog};
-use crate::param::{resolve_string_choice, validate_parameter_number, validate_parameter_vector};
+use crate::param::{
+    coerce_discrete_int, resolve_string_choice, validate_parameter_number,
+    validate_parameter_vector,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceBinding {
@@ -68,21 +71,46 @@ pub struct CompiledChain {
     pub loc: Location,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DslDiagnostic {
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    pub loc: Location,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderPlan {
     pub search: Vec<String>,
     pub shaders: Option<ShadersPragma>,
+    pub edition: Option<String>,
+    pub diagnostics: Vec<DslDiagnostic>,
     pub chains: Vec<CompiledChain>,
     pub render_surface: String,
     pub ast: DslProgram,
 }
 
 #[must_use]
-pub fn state_key_for_step(step_index: usize, element_id: Option<&str>) -> String {
+pub fn state_key_for_step(
+    step_index: usize,
+    element_id: Option<&str>,
+    effect_id: Option<&str>,
+) -> String {
     match element_id {
-        Some(id) if !id.is_empty() => format!("id_{id}"),
+        Some(id) if !id.is_empty() => match effect_id {
+            Some(eid) if !eid.is_empty() => format!("id_{id}@{}", eid.replace('/', ".")),
+            _ => format!("id_{id}"),
+        },
         _ => format!("node_{step_index}"),
     }
+}
+
+fn is_valid_element_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic() && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[derive(Clone, Debug)]
@@ -140,6 +168,8 @@ struct CompileScope {
     search: Vec<String>,
     legacy_1x: bool,
     bindings: BTreeMap<String, Binding>,
+    seen_ids: BTreeSet<String>,
+    diagnostics: Vec<DslDiagnostic>,
     // Chain arguments of the call whose arguments are resolving. `None` outside
     // chain compilation, where a chain is not a usable value.
     pending: Option<Vec<InlineChain>>,
@@ -169,20 +199,26 @@ impl CompileScope {
 
 pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslError> {
     let ast = parse_dsl(source, source_name)?;
-    let catalog = effect_catalog().map_err(|error| DslError::new(error.to_string(), &ast.loc))?;
     if ast.search.is_empty() {
         return Err(DslError::new("Missing required search directive", &ast.loc));
     }
 
-    let legacy_1x = ast
-        .shaders
-        .as_ref()
-        .is_some_and(|p| p.version.split('.').next() == Some("1"));
+    let (catalog, legacy_1x, edition) = if let Some(pragma) = &ast.shaders {
+        let ed = crate::legacy_1x::edition(&pragma.version)
+            .map_err(|error| DslError::new(error, &pragma.loc))?;
+        (&ed.catalog, true, Some(ed.version.clone()))
+    } else {
+        let catalog =
+            effect_catalog().map_err(|error| DslError::new(error.to_string(), &ast.loc))?;
+        (catalog, false, None)
+    };
     let mut scope = CompileScope {
         catalog,
         search: ast.search.clone(),
         legacy_1x,
         bindings: BTreeMap::new(),
+        seen_ids: BTreeSet::new(),
+        diagnostics: Vec::new(),
         pending: None,
         inline_count: 0,
         pending_names: None,
@@ -229,6 +265,8 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
     Ok(RenderPlan {
         search: ast.search.clone(),
         shaders: ast.shaders.clone(),
+        edition,
+        diagnostics: scope.diagnostics,
         chains,
         render_surface,
         ast,
@@ -584,8 +622,15 @@ fn compile_chain(
             }
             _ => {}
         }
-        let mut normalized =
-            normalize_arguments(&effect_id, definition, &args, &scope.bindings, &call_loc)?;
+        let mut normalized = normalize_arguments(
+            &effect_id,
+            definition,
+            &args,
+            &scope.bindings,
+            &mut scope.seen_ids,
+            &mut scope.diagnostics,
+            &call_loc,
+        )?;
         if inline_starter {
             if received_image {
                 if let Some(target_input) = definition.param_names.iter().find(|pname| {
@@ -980,6 +1025,8 @@ fn normalize_arguments(
     definition: &EffectDefinition,
     args: &[ResolvedArgument],
     bindings: &BTreeMap<String, Binding>,
+    seen_ids: &mut BTreeSet<String>,
+    diagnostics: &mut Vec<DslDiagnostic>,
     loc: &Location,
 ) -> Result<NormalizedArguments, DslError> {
     let mut params = BTreeMap::new();
@@ -1024,13 +1071,25 @@ fn normalize_arguments(
             .or_else(|| definition.param_names.get(index).cloned());
         if argument.name.as_deref() == Some("_id") {
             match &argument.value {
-                Evaluated::String(id) if !id.is_empty() => {
-                    element_id = Some(id.clone());
+                Evaluated::String(id) if is_valid_element_id(id) => {
+                    if !seen_ids.insert(id.clone()) {
+                        diagnostics.push(DslDiagnostic {
+                            code: "S010".into(),
+                            severity: "warning".into(),
+                            message: format!(
+                                "Duplicate _id {id:?}; falling back to positional state key"
+                            ),
+                            loc: argument.loc.clone(),
+                        });
+                        element_id = None;
+                    } else {
+                        element_id = Some(id.clone());
+                    }
                     continue;
                 }
                 _ => {
                     return Err(DslError::new(
-                        "Parameter \"_id\" must be a non-empty string",
+                        "S001: Parameter \"_id\" must be a string matching ^[A-Za-z][A-Za-z0-9_]*$",
                         &argument.loc,
                     ));
                 }
@@ -1371,6 +1430,12 @@ fn enum_or_integer(
             loc,
         ));
     };
+    if spec.parameter_type == "int" {
+        let min = spec.metadata.get("min").and_then(JsonValue::as_f64);
+        let max = spec.metadata.get("max").and_then(JsonValue::as_f64);
+        return coerce_discrete_int(name, value, min, max, false)
+            .map_err(|message| DslError::new(message, loc));
+    }
     if !value.is_finite()
         || value.fract() != 0.0
         || value < i32::MIN as f64
@@ -1609,9 +1674,19 @@ mod tests {
     fn alias_resolves_and_canonical_wins() {
         let definition = definition_with_alias();
         let bindings = BTreeMap::new();
+        let mut seen_ids = BTreeSet::new();
+        let mut diagnostics = Vec::new();
         let args = vec![named("alias", Evaluated::Number(10.0))];
-        let normalized =
-            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
+        let normalized = normalize_arguments(
+            "points/test",
+            &definition,
+            &args,
+            &bindings,
+            &mut seen_ids,
+            &mut diagnostics,
+            &loc(),
+        )
+        .unwrap();
         assert_eq!(
             normalized.params.get("canonical"),
             Some(&ParamValue::Int(10))
@@ -1622,8 +1697,16 @@ mod tests {
             named("canonical", Evaluated::Number(20.0)),
             named("alias", Evaluated::Number(10.0)),
         ];
-        let normalized =
-            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
+        let normalized = normalize_arguments(
+            "points/test",
+            &definition,
+            &args,
+            &bindings,
+            &mut seen_ids,
+            &mut diagnostics,
+            &loc(),
+        )
+        .unwrap();
         assert_eq!(
             normalized.params.get("canonical"),
             Some(&ParamValue::Int(20))
@@ -1634,9 +1717,19 @@ mod tests {
     fn undefined_alias_skipped() {
         let definition = definition_with_alias();
         let bindings = BTreeMap::new();
+        let mut seen_ids = BTreeSet::new();
+        let mut diagnostics = Vec::new();
         let args = vec![named("alias", Evaluated::Undefined)];
-        let normalized =
-            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
+        let normalized = normalize_arguments(
+            "points/test",
+            &definition,
+            &args,
+            &bindings,
+            &mut seen_ids,
+            &mut diagnostics,
+            &loc(),
+        )
+        .unwrap();
         // An undefined alias value is skipped so the canonical parameter keeps
         // its declared default, as upstream's parameter loop does.
         assert_eq!(

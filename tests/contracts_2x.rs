@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+
 use noisemaker_cpu::automation::{
     AutomationField, AutomationSpec, AutomationValue, math_round, resolve_automation_uniform,
 };
 use noisemaker_cpu::dsl::{RenderStep, ShadersPragma, compile_dsl, parse_dsl, state_key_for_step};
-use noisemaker_cpu::param::{DISCRETE_INT_LIMIT, coerce_discrete_int};
+use noisemaker_cpu::legacy_1x;
+use noisemaker_cpu::param::{
+    DISCRETE_INT_LIMIT, ParamValue, coerce_discrete_int, resolve_effect_automation_for_edition,
+};
 use noisemaker_cpu::portable::{
     SUPPORTED_PORTABLE_FORMAT, SUPPORTED_PORTABLE_VERSIONS, assert_supported_portable_definition,
 };
@@ -90,14 +95,56 @@ fn coerce_discrete_int_enforces_2_24_bound_and_math_round_before_clamp() {
             "expected error for {bad}"
         );
     }
+
+    // Real DSL compilation path rounds fractional int params via coerce_discrete_int
+    // and refuses |raw| >= 2^24 or |round(raw)| >= 2^24.
+    let plan = compile_dsl(
+        "search synth\nnoise(octaves: 2.5, seed: 1.5).write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect("compile fractional discrete ints");
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected effect step");
+    };
+    assert_eq!(params["octaves"], ParamValue::Int(3));
+    assert_eq!(params["seed"], ParamValue::Int(2));
+
+    for bad_dsl in [
+        "search synth\nnoise(seed: 16777216).write(o0)\nrender(o0)\n",
+        "search synth\nnoise(seed: 16777215.5).write(o0)\nrender(o0)\n",
+        "search synth\nnoise(seed: -16777216).write(o0)\nrender(o0)\n",
+    ] {
+        assert!(
+            compile_dsl(bad_dsl, "<test>").is_err(),
+            "expected 2^24 refusal for {bad_dsl}"
+        );
+    }
+
+    // Edition-aware automation: 2.x rounds non-choice ints via math_round; 1.x truncates.
+    let noise_def = &noisemaker_cpu::catalog::effect_catalog().unwrap().effects["synth/noise"];
+    let osc_mid = AutomationValue::Oscillator {
+        osc_type: 0,
+        min: AutomationField::Number(0.0),
+        max: AutomationField::Number(1.0),
+        speed: AutomationField::Number(1.0),
+        offset: AutomationField::Number(0.0),
+        seed: AutomationField::Number(1.0),
+    };
+    // octaves has range [1, 8]; at t=0.25 sine=0.5 -> 1 + 0.5*7 = 4.5.
+    // 2.x rounds 4.5 -> 5; 1.x truncates 4.5 -> 4.
+    let auto_params = BTreeMap::from([("octaves".to_string(), ParamValue::Automation(osc_mid))]);
+    let resolved_2x = resolve_effect_automation_for_edition(noise_def, &auto_params, 0.25, false);
+    let resolved_1x = resolve_effect_automation_for_edition(noise_def, &auto_params, 0.25, true);
+    assert_eq!(resolved_2x["octaves"], ParamValue::Int(5));
+    assert_eq!(resolved_1x["octaves"], ParamValue::Int(4));
 }
 
 #[test]
 fn shaders_pragma_parses_all_three_1x_precisions_and_rejects_invalid() {
-    for (pragma, expected_version, expected_precision) in [
-        ("shaders 1", "1", "major"),
-        ("shaders 1.0", "1.0", "minor"),
-        ("shaders 1.0.353", "1.0.353", "patch"),
+    for (pragma, expected_version, expected_precision, expected_edition) in [
+        ("shaders 1", "1", "major", "1.5.48"),
+        ("shaders 1.0", "1.0", "minor", "1.0.359"),
+        ("shaders 1.0.353", "1.0.353", "patch", "1.0.353"),
     ] {
         let src = format!("search synth\n{pragma}\nsolid().write(o0)\nrender(o0)\n");
         let ast = parse_dsl(&src, "<test>").expect("parse shaders pragma");
@@ -113,6 +160,18 @@ fn shaders_pragma_parses_all_three_1x_precisions_and_rejects_invalid() {
         assert_eq!(
             plan.shaders.as_ref().map(|p| p.version.as_str()),
             Some(expected_version)
+        );
+        assert_eq!(plan.edition.as_deref(), Some(expected_edition));
+    }
+
+    // Unbundled 1.x editions fail closed at compile time instead of falling back to rolling 2.x.
+    for unbundled in ["shaders 1.0.999", "shaders 1.9"] {
+        let src = format!("search synth\n{unbundled}\nsolid().write(o0)\nrender(o0)\n");
+        let err = compile_dsl(&src, "<test>").expect_err("unbundled 1.x edition must fail closed");
+        assert!(
+            err.message.contains("not bundled"),
+            "unexpected error for {unbundled}: {}",
+            err.message
         );
     }
 
@@ -132,21 +191,121 @@ fn shaders_pragma_parses_all_three_1x_precisions_and_rejects_invalid() {
 }
 
 #[test]
-fn element_id_argument_compiles_and_keys_step_state() {
+fn legacy_1x_editions_are_distinct_and_render_distinct_non_square_landscape_pixels() {
+    let ed_1 = legacy_1x::edition("1").expect("edition 1");
+    let ed_10 = legacy_1x::edition("1.0").expect("edition 1.0");
+    let ed_10353 = legacy_1x::edition("1.0.353").expect("edition 1.0.353");
+
+    assert_eq!(ed_1.version, "1.5.48");
+    assert_eq!(ed_10.version, "1.0.359");
+    assert_eq!(ed_10353.version, "1.0.353");
+
+    assert_ne!(ed_1.revision, ed_10.revision);
+    assert_ne!(ed_10.revision, ed_10353.revision);
+    assert_ne!(ed_1.content_digest, ed_10.content_digest);
+    assert_ne!(ed_10.content_digest, ed_10353.content_digest);
+
+    // Real catalog difference: render/render3d params/passes differ across 1.x releases.
+    assert_ne!(
+        ed_10.shaders.programs["render/renderLandscape3d:landscape"].source_sha256,
+        ed_10353.shaders.programs["render/renderLandscape3d:landscape"].source_sha256
+    );
+    assert!(legacy_1x::edition("1.0.999").is_err());
+
+    // Non-square 16x8 heightmap3d + renderLandscape3d renders distinct RGBA output
+    // between shaders 1.0 (v1.0.359) and shaders 1.0.353 (v1.0.353).
+    let mut renderer = CpuRenderer::new().expect("renderer");
+    let options = RenderOptions {
+        width: 16,
+        height: 8,
+        seed: 7,
+        time: 0.0,
+        ..RenderOptions::default()
+    };
+    let prog_10 = "search synth, synth3d, render\nshaders 1.0\nnoise(seed: 7).write(o1)\nheightmap3d(heightTex: read(o1), volumeSize: 8).renderLandscape3d().write(o0)\nrender(o0)\n";
+    let prog_10353 = "search synth, synth3d, render\nshaders 1.0.353\nnoise(seed: 7).write(o1)\nheightmap3d(heightTex: read(o1), volumeSize: 8).renderLandscape3d().write(o0)\nrender(o0)\n";
+    let img_10 = renderer
+        .render(prog_10, &options)
+        .expect("render shaders 1.0 landscape")
+        .surface
+        .to_rgba8();
+    let img_10353 = renderer
+        .render(prog_10353, &options)
+        .expect("render shaders 1.0.353 landscape")
+        .surface
+        .to_rgba8();
+    assert_ne!(
+        img_10, img_10353,
+        "shaders 1.0 and shaders 1.0.353 must execute distinct immutable 1.x kernels"
+    );
+}
+
+#[test]
+fn element_id_grammar_duplicate_s010_warning_and_dot_form_keying() {
     let plan = compile_dsl(
         "search synth\nnoise(_id: \"main_noise\").write(o0)\nrender(o0)\n",
         "<test>",
     )
-    .expect("compile with _id");
-    let RenderStep::Effect { element_id, .. } = &plan.chains[0].steps[0] else {
+    .expect("compile with valid _id");
+    assert!(plan.diagnostics.is_empty());
+    let RenderStep::Effect {
+        effect_id,
+        element_id,
+        ..
+    } = &plan.chains[0].steps[0]
+    else {
         panic!("expected effect step");
     };
     assert_eq!(element_id.as_deref(), Some("main_noise"));
     assert_eq!(
-        state_key_for_step(0, element_id.as_deref()),
-        "id_main_noise"
+        state_key_for_step(0, element_id.as_deref(), Some(effect_id.as_str())),
+        "id_main_noise@synth.noise"
     );
-    assert_eq!(state_key_for_step(3, None), "node_3");
+    assert_eq!(state_key_for_step(3, None, Some("synth/noise")), "node_3");
+
+    // Invalid _id grammar fails closed with S001.
+    for bad_id in [
+        "\"\"",
+        "\"1bad\"",
+        "\"a-b\"",
+        "\"a b\"",
+        "\"_leading\"",
+        "42",
+    ] {
+        let src = format!("search synth\nnoise(_id: {bad_id}).write(o0)\nrender(o0)\n");
+        let err = compile_dsl(&src, "<test>").expect_err("invalid _id must fail");
+        assert!(
+            err.message.contains("S001"),
+            "bad _id {bad_id}: {}",
+            err.message
+        );
+    }
+
+    // Duplicate _id emits S010 warning, falls back to positional state key, and still compiles.
+    let dup_plan = compile_dsl(
+        "search synth, filter\nnoise(_id: \"dup1\").invert(_id: \"dup1\").write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect("duplicate _id must warn and compile");
+    assert_eq!(dup_plan.diagnostics.len(), 1);
+    assert_eq!(dup_plan.diagnostics[0].code, "S010");
+    assert_eq!(dup_plan.diagnostics[0].severity, "warning");
+    let RenderStep::Effect {
+        element_id: first_id,
+        ..
+    } = &dup_plan.chains[0].steps[0]
+    else {
+        panic!("expected first effect step");
+    };
+    let RenderStep::Effect {
+        element_id: second_id,
+        ..
+    } = &dup_plan.chains[0].steps[1]
+    else {
+        panic!("expected second effect step");
+    };
+    assert_eq!(first_id.as_deref(), Some("dup1"));
+    assert_eq!(second_id.as_deref(), None);
 }
 
 #[test]
@@ -181,15 +340,44 @@ fn inline_starter_compiles_on_2x_and_rejects_under_shaders_1x() {
 }
 
 #[test]
-fn portable_v2_admission_accepts_v1_v2_and_refuses_unsupported_versions() {
+fn inline_3d_volume_generator_isolates_volume_size_on_2x() {
+    let mut renderer = CpuRenderer::new().expect("renderer");
+    let options = RenderOptions {
+        width: 8,
+        height: 8,
+        seed: 3,
+        time: 0.0,
+        ..RenderOptions::default()
+    };
+    let inline = renderer
+        .render(
+            "search synth3d, render\nnoise3d(seed: 1, volumeSize: 8).cell3d(seed: 3, volumeSize: 4).render3d().write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render inline 3D generator");
+    let standalone = renderer
+        .render(
+            "search synth3d, render\ncell3d(seed: 3, volumeSize: 4).render3d().write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render standalone 3D generator");
+    assert_eq!(
+        inline.surface.to_rgba8(),
+        standalone.surface.to_rgba8(),
+        "inline 2.x volume-generator must not inherit upstream volumeSize"
+    );
+}
+
+#[test]
+fn portable_v2_admission_accepts_v2_and_legacy_and_refuses_v1_and_future() {
     assert_eq!(SUPPORTED_PORTABLE_FORMAT, "noisemaker-portable-effect");
-    assert_eq!(SUPPORTED_PORTABLE_VERSIONS, [1, 2]);
+    assert_eq!(SUPPORTED_PORTABLE_VERSIONS, [2]);
     assert!(
         assert_supported_portable_definition(
             &json!({ "format": "noisemaker-portable-effect", "version": 1 }),
             "synth/a"
         )
-        .is_ok()
+        .is_err()
     );
     assert!(
         assert_supported_portable_definition(
@@ -199,6 +387,13 @@ fn portable_v2_admission_accepts_v1_v2_and_refuses_unsupported_versions() {
         .is_ok()
     );
     assert!(assert_supported_portable_definition(&json!({ "name": "Legacy" }), "synth/c").is_ok());
+    assert!(
+        assert_supported_portable_definition(
+            &json!({ "name": "LegacyWithVersion", "version": 1 }),
+            "synth/d"
+        )
+        .is_ok()
+    );
     assert!(
         assert_supported_portable_definition(
             &json!({ "format": "noisemaker-portable-effect", "version": 3 }),

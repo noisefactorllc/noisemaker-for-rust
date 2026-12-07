@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::catalog::{Expression, RenderPass, shader_bundle};
+use crate::catalog::{Expression, RenderPass, ShaderBundle, shader_bundle};
 use crate::{RenderError, Surface, Value};
 
 pub const FRAGMENT_ADAPTER_KEYS: [&str; 6] = [
@@ -33,14 +33,15 @@ pub const fn historic_palette_dimensions() -> (usize, usize) {
     (21, 15)
 }
 
-pub(crate) fn apply_classic_palette_uniforms(
+pub(crate) fn apply_classic_palette_uniforms_with_shaders(
     palette_index: i32,
     uniforms: &mut BTreeMap<String, Value>,
+    shaders: Option<&ShaderBundle>,
 ) -> Result<(), RenderError> {
     let Ok(index) = usize::try_from(palette_index - 1) else {
         return Ok(());
     };
-    let table = adapter_table("filter/palette:palette", "PALETTES")?;
+    let table = adapter_table("filter/palette:palette", "PALETTES", shaders)?;
     let Some(entry) = table.get(index) else {
         return Ok(());
     };
@@ -55,6 +56,7 @@ pub(crate) fn apply_classic_palette_uniforms(
     Ok(())
 }
 
+#[allow(dead_code)]
 pub(crate) fn execute_fragment_adapter(
     key: &str,
     pass: &RenderPass,
@@ -62,6 +64,18 @@ pub(crate) fn execute_fragment_adapter(
     resources: &BTreeMap<String, Surface>,
     width: u32,
     height: u32,
+) -> Result<Option<(String, Surface)>, RenderError> {
+    execute_fragment_adapter_with_shaders(key, pass, uniforms, resources, width, height, None)
+}
+
+pub(crate) fn execute_fragment_adapter_with_shaders(
+    key: &str,
+    pass: &RenderPass,
+    uniforms: &BTreeMap<String, Value>,
+    resources: &BTreeMap<String, Surface>,
+    width: u32,
+    height: u32,
+    shaders: Option<&ShaderBundle>,
 ) -> Result<Option<(String, Surface)>, RenderError> {
     if !FRAGMENT_ADAPTER_KEYS.contains(&key) {
         return Ok(None);
@@ -76,10 +90,12 @@ pub(crate) fn execute_fragment_adapter(
             })?;
     let mut output = Surface::new(width, height)?;
     match key {
-        "classicNoisedeck/fractal:fractal" => render_fractal(uniforms, &mut output)?,
-        "filter/palette:palette" => render_palette(uniforms, resources, &mut output, false)?,
+        "classicNoisedeck/fractal:fractal" => render_fractal(uniforms, &mut output, shaders)?,
+        "filter/palette:palette" => {
+            render_palette(uniforms, resources, &mut output, false, shaders)?
+        }
         "filter/historicPalette:historicPalette" => {
-            render_palette(uniforms, resources, &mut output, true)?
+            render_palette(uniforms, resources, &mut output, true, shaders)?
         }
         "synth/julia:julia" => render_julia(uniforms, &mut output)?,
         "filter/crt:crt" => render_crt(
@@ -641,6 +657,7 @@ fn fractal_hsv(h: f64, s: f64, v: f64) -> [f32; 3] {
 fn render_fractal(
     uniforms: &BTreeMap<String, Value>,
     output: &mut Surface,
+    shaders: Option<&ShaderBundle>,
 ) -> Result<(), RenderError> {
     const TAU: f64 = 6.28318530718;
     let full = vector(uniforms, "fullResolution")?;
@@ -657,7 +674,7 @@ fn render_fractal(
     let center_x = f64::from(scalar(uniforms, "centerX")?);
     let center_y = f64::from(scalar(uniforms, "centerY")?);
     let mode = integer(uniforms, "mode")?;
-    let classic_palettes = adapter_table("filter/palette:palette", "PALETTES")?;
+    let classic_palettes = adapter_table("filter/palette:palette", "PALETTES", shaders)?;
     let palette_index = integer(uniforms, "palette")?;
     let palette_entry = usize::try_from(palette_index - 1)
         .ok()
@@ -910,8 +927,15 @@ fn fractal_oklab_to_rgb(color: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn adapter_table(key: &str, global: &str) -> Result<Vec<Vec<f32>>, RenderError> {
-    let shaders = shader_bundle()?;
+fn adapter_table(
+    key: &str,
+    global: &str,
+    shaders: Option<&ShaderBundle>,
+) -> Result<Vec<Vec<f32>>, RenderError> {
+    let shaders = match shaders {
+        Some(bundle) => bundle,
+        None => shader_bundle()?,
+    };
     let program = &shaders.programs[key];
     let initializer = program
         .ir
@@ -954,6 +978,7 @@ fn render_palette(
     resources: &BTreeMap<String, Surface>,
     output: &mut Surface,
     historic: bool,
+    shaders: Option<&ShaderBundle>,
 ) -> Result<(), RenderError> {
     let input = resources
         .get("inputTex")
@@ -967,6 +992,7 @@ fn render_palette(
             "filter/palette:palette"
         },
         "PALETTES",
+        shaders,
     )?;
     let index = integer(uniforms, "paletteIndex")?;
     for storage_y in 0..output.height() {

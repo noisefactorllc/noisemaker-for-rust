@@ -380,7 +380,7 @@ fn compiler_strictly_coerces_enums_bools_colors_vectors_ranges_and_finiteness() 
         && params["ridges"] == ParamValue::Bool(true)));
     for source in [
         "search synth; noise(scaleX:0).write(o0)",
-        "search synth; noise(octaves:1.5).write(o0)",
+        "search synth; noise(octaves:16777216).write(o0)",
         "search synth; solid(color:vec2(1,0)).write(o0)",
         "search synth; noise(scaleX:1/0).write(o0)",
         "search synth; solid(alpha:2).write(o0)",
@@ -434,7 +434,7 @@ fn compiler_enforces_image_chain_and_render_target_rules() {
     for source in [
         "search synth; solid()",
         "search filter; invert().write(o0)",
-        "shaders 1; search synth; read(o0).solid().write(o1)",
+        "search synth; shaders 1; read(o0).solid().write(o1)",
         "search synth; write(o0)",
         "search synth; solid(); render(o0)",
     ] {
@@ -1119,6 +1119,8 @@ fn a_chain_argument_compiles_to_a_hidden_inline_chain_on_the_consuming_step() {
     assert_eq!(
         step_ids(&noisemaker_cpu::RenderPlan {
             shaders: None,
+            edition: None,
+            diagnostics: Vec::new(),
             search: Vec::new(),
             chains: vec![inline_chains[0].chain.clone()],
             render_surface: "inline:0".into(),

@@ -3,16 +3,20 @@ use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
-use crate::catalog::{CatalogError, EffectDefinition, Expression, effect_catalog, shader_bundle};
+use crate::catalog::{
+    CatalogError, EffectCatalog, EffectDefinition, Expression, ShaderBundle, effect_catalog,
+    shader_bundle,
+};
 use crate::dsl::{DslError, RenderPlan, RenderStep, SurfaceBinding, compile_dsl};
 use crate::external_input::{ExternalInputs, MeshData, empty_mesh_data, flip_rgba_rows};
 use crate::iteration::{
-    IterationStep, compute_iteration_groups, is_particle_state_name, iteration_schedule,
+    IterationStep, compute_iteration_groups_with_catalog, is_particle_state_name,
+    iteration_schedule,
 };
 use crate::pass_runner::{
-    RESERVED_FEEDBACK_RESOURCE, apply_pass_uniform_aliases, canonical_uniforms, execute_pass,
-    normalize_parameters, pass_enabled, repeat_count, resolve_effect_automation,
-    texture_dimensions,
+    RESERVED_FEEDBACK_RESOURCE, apply_pass_uniform_aliases, canonical_uniforms,
+    execute_pass_with_shaders, normalize_parameters_with_shaders, pass_enabled, repeat_count,
+    resolve_effect_automation_for_edition, texture_dimensions,
 };
 use crate::{FilterMode, ParamValue, Surface, SurfaceError, TextureFormat, Value, VmError};
 
@@ -306,12 +310,17 @@ impl CpuRenderer {
         started: Instant,
         mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>),
     ) -> Result<RenderResult, RenderError> {
+        let edition = plan
+            .edition
+            .as_deref()
+            .or_else(|| plan.shaders.as_ref().map(|p| p.version.as_str()));
         let mut surfaces = BTreeMap::<String, Surface>::new();
         for chain in &plan.chains {
             self.execute_steps(
                 &chain.steps,
                 &mut surfaces,
                 options,
+                edition,
                 &mut observe_particle_group,
             )?;
         }
@@ -339,8 +348,10 @@ impl CpuRenderer {
         steps: &[RenderStep],
         surfaces: &mut BTreeMap<String, Surface>,
         options: &RenderOptions,
+        edition: Option<&str>,
         observe_particle_group: &mut dyn FnMut(&BTreeMap<String, Surface>),
     ) -> Result<ChainBundle, RenderError> {
+        let (catalog, shaders, legacy_1x) = resolve_runtime_bundle(edition)?;
         // Current image/volume/geometry state is deliberately local to a
         // chain. Only an explicit write/read crosses a chain boundary.
         let mut bundle = ChainBundle::default();
@@ -367,11 +378,12 @@ impl CpuRenderer {
                 },
             })
             .collect::<Vec<_>>();
-        let groups = compute_iteration_groups(&grouping_steps).map_err(|error| {
-            RenderError::InvalidGraph {
-                message: error.to_string(),
-            }
-        })?;
+        let groups =
+            compute_iteration_groups_with_catalog(&grouping_steps, catalog).map_err(|error| {
+                RenderError::InvalidGraph {
+                    message: error.to_string(),
+                }
+            })?;
         let mut step_offset = 0;
         for group in groups {
             let step_count = group.steps.len();
@@ -401,6 +413,7 @@ impl CpuRenderer {
                             &inline.chain.steps,
                             surfaces,
                             options,
+                            edition,
                             observe_particle_group,
                         )?;
                         let image = value.image.ok_or_else(|| RenderError::InvalidGraph {
@@ -421,6 +434,9 @@ impl CpuRenderer {
                     options,
                     &mut self.cpu_texture_cache,
                     chain_accum.take(),
+                    catalog,
+                    shaders,
+                    legacy_1x,
                 )?;
                 if execution
                     .shared
@@ -489,7 +505,6 @@ impl CpuRenderer {
                             inputs.insert(parameter.clone(), input);
                         }
                         if *inline_starter {
-                            let catalog = effect_catalog()?;
                             if let Some(definition) = catalog.effects.get(effect_id) {
                                 bind_inline_starter_surface_input(
                                     definition,
@@ -500,19 +515,36 @@ impl CpuRenderer {
                                 );
                             }
                         }
-                        bundle = execute_effect_bundle_with_cache(
+                        bundle = execute_effect_bundle_with_state(
                             effect_id,
                             &params,
                             &inputs,
                             &bundle,
                             options,
+                            &mut BTreeMap::new(),
                             &mut self.cpu_texture_cache,
+                            catalog,
+                            shaders,
+                            legacy_1x,
+                            *inline_starter,
                         )?;
                     }
                 }
             }
         }
         Ok(bundle)
+    }
+}
+
+fn resolve_runtime_bundle(
+    edition: Option<&str>,
+) -> Result<(&'static EffectCatalog, &'static ShaderBundle, bool), RenderError> {
+    if let Some(version) = edition {
+        let ed = crate::legacy_1x::edition(version)
+            .map_err(|message| RenderError::InvalidGraph { message })?;
+        Ok((&ed.catalog, &ed.shaders, true))
+    } else {
+        Ok((effect_catalog()?, shader_bundle()?, false))
     }
 }
 
@@ -628,6 +660,8 @@ fn execute_effect_bundle_with_cache(
     options: &RenderOptions,
     cache: &mut CpuTextureCache,
 ) -> Result<ChainBundle, RenderError> {
+    let catalog = effect_catalog()?;
+    let shaders = shader_bundle()?;
     execute_effect_bundle_with_state(
         effect_id,
         params,
@@ -636,9 +670,14 @@ fn execute_effect_bundle_with_cache(
         options,
         &mut BTreeMap::new(),
         cache,
+        catalog,
+        shaders,
+        false,
+        false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_effect_bundle_with_state(
     effect_id: &str,
     params: &BTreeMap<String, ParamValue>,
@@ -647,16 +686,20 @@ fn execute_effect_bundle_with_state(
     options: &RenderOptions,
     persistent: &mut BTreeMap<String, Surface>,
     cache: &mut CpuTextureCache,
+    catalog: &EffectCatalog,
+    shaders: &ShaderBundle,
+    legacy_1x: bool,
+    inline_starter: bool,
 ) -> Result<ChainBundle, RenderError> {
-    let catalog = effect_catalog()?;
     let effect = catalog
         .effects
         .get(effect_id)
         .ok_or_else(|| RenderError::UnknownEffect {
             effect_id: effect_id.into(),
         })?;
-    let params = resolve_effect_automation(effect, params, options.time);
-    let mut normalized = normalize_parameters(effect, &params, options.seed)?;
+    let params = resolve_effect_automation_for_edition(effect, params, options.time, legacy_1x);
+    let mut normalized =
+        normalize_parameters_with_shaders(effect, &params, options.seed, Some(shaders))?;
     // Upstream binds a surface parameter's declared `colorModeUniform` to 1
     // when the parameter carries a surface and 0 when it resolves to none
     // (buildBindings). Surface parameters carry no numeric uniform of their
@@ -671,7 +714,26 @@ fn execute_effect_bundle_with_state(
             );
         }
     }
-    inherit_volume_size(effect_id, effect, &mut normalized, input_bundle)?;
+    let isolated_inline_volume =
+        !legacy_1x && inline_starter && effect.domain == "volume-generator";
+    let effective_input_bundle = if isolated_inline_volume {
+        ChainBundle {
+            image: input_bundle.image.clone(),
+            volume: None,
+            geometry: None,
+            volume_size: None,
+        }
+    } else {
+        input_bundle.clone()
+    };
+    inherit_volume_size(
+        effect_id,
+        effect,
+        &mut normalized,
+        &effective_input_bundle,
+        legacy_1x,
+        inline_starter,
+    )?;
     if effect_id == "synth/remap" {
         normalized.uniforms.insert(
             "data".into(),
@@ -717,13 +779,13 @@ fn execute_effect_bundle_with_state(
     }
     resources.extend(options.external_textures.clone());
     bind_external_input_resources(effect_id, effect, &options.external_inputs, &mut resources)?;
-    if let Some(image) = &input_bundle.image {
+    if let Some(image) = &effective_input_bundle.image {
         resources.insert("inputTex".into(), image.clone());
     }
-    if let Some(volume) = &input_bundle.volume {
+    if let Some(volume) = &effective_input_bundle.volume {
         resources.insert("inputTex3d".into(), volume.clone());
     }
-    if let Some(geometry) = &input_bundle.geometry {
+    if let Some(geometry) = &effective_input_bundle.geometry {
         resources.insert("inputGeo".into(), geometry.clone());
     }
     let reserved_feedback_names = effect
@@ -756,7 +818,7 @@ fn execute_effect_bundle_with_state(
         effect_id,
         effect,
         &normalized.values,
-        input_bundle,
+        &effective_input_bundle,
         &mut resources,
         options,
     )?;
@@ -826,7 +888,6 @@ fn execute_effect_bundle_with_state(
             formats.entry(name.into()).or_insert(format);
         }
     }
-    let shaders = shader_bundle()?;
     let mut last_output = None;
     for render_pass in &effect.passes {
         let mut alias_sources = uniforms.clone();
@@ -894,7 +955,7 @@ fn execute_effect_bundle_with_state(
             })?;
         let derivatives = uses_derivatives(&program.ir);
         for _ in 0..repeats {
-            execute_pass(
+            execute_pass_with_shaders(
                 &program.ir,
                 render_pass,
                 &pass_uniforms,
@@ -904,6 +965,7 @@ fn execute_effect_bundle_with_state(
                 &formats,
                 effect.external_texture.as_deref(),
                 derivatives,
+                Some(shaders),
             )?;
         }
         if let Some(name) = render_pass.outputs.values().next() {
@@ -1211,6 +1273,7 @@ fn apply_particle_surface_forwarding(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_iteration_group(
     steps: &[RenderStep],
     group_input: &ChainBundle,
@@ -1218,8 +1281,10 @@ fn execute_iteration_group(
     options: &RenderOptions,
     cache: &mut CpuTextureCache,
     mut chain_accum: Option<Surface>,
+    catalog: &EffectCatalog,
+    shaders: &ShaderBundle,
+    legacy_1x: bool,
 ) -> Result<IterationExecution, RenderError> {
-    let catalog = effect_catalog()?;
     let Some(RenderStep::Effect {
         effect_id: first_id,
         params: first_params,
@@ -1278,6 +1343,8 @@ fn execute_iteration_group(
                 first_params,
                 group_input,
                 options,
+                shaders,
+                legacy_1x,
             )?,
             shared: BTreeMap::new(),
             // A zero-iteration group never touches the loop accumulator, so it
@@ -1373,8 +1440,14 @@ fn execute_iteration_group(
             // to emulate the upstream frames the persistent-texture feedback
             // accumulated, so an automation param must read the same
             // per-iteration time the kernels receive.
-            let params = resolve_effect_automation(definition, &params, frame.time);
-            let normalized = normalize_parameters(definition, &params, options.seed)?;
+            let params =
+                resolve_effect_automation_for_edition(definition, &params, frame.time, legacy_1x);
+            let normalized = normalize_parameters_with_shaders(
+                definition,
+                &params,
+                options.seed,
+                Some(shaders),
+            )?;
             ensure_group_particle_resources(
                 definition,
                 &normalized.values,
@@ -1439,6 +1512,10 @@ fn execute_iteration_group(
                 &iteration_options,
                 &mut states[index],
                 cache,
+                catalog,
+                shaders,
+                legacy_1x,
+                *inline_starter,
             )?;
             for (name, surface) in &states[index] {
                 if is_particle_state_name(name) || name == "global_accum" {
@@ -1611,15 +1688,18 @@ fn inherit_volume_size(
     effect: &crate::catalog::EffectDefinition,
     normalized: &mut crate::pass_runner::NormalizedParameters,
     input: &ChainBundle,
+    legacy_1x: bool,
+    inline_starter: bool,
 ) -> Result<(), RenderError> {
     let Some(volume) = &input.volume else {
         return Ok(());
     };
-    if !matches!(
-        effect.domain.as_str(),
-        "volume-generator" | "volume-filter" | "volume-renderer"
-    ) || !normalized.values.contains_key("volumeSize")
-    {
+    let may_inherit = match effect.domain.as_str() {
+        "volume-filter" | "volume-renderer" => true,
+        "volume-generator" => legacy_1x || (!inline_starter && effect.iterated),
+        _ => false,
+    };
+    if !may_inherit || !normalized.values.contains_key("volumeSize") {
         return Ok(());
     }
     let size = volume.width();
@@ -1783,13 +1863,16 @@ fn zero_iteration_bundle(
     params: &BTreeMap<String, ParamValue>,
     input: &ChainBundle,
     options: &RenderOptions,
+    shaders: &ShaderBundle,
+    legacy_1x: bool,
 ) -> Result<ChainBundle, RenderError> {
     if input.image.is_some() || input.volume.is_some() || input.geometry.is_some() {
         return Ok(input.clone());
     }
     if effect.domain == "volume-generator" {
-        let params = resolve_effect_automation(effect, params, options.time);
-        let normalized = normalize_parameters(effect, &params, options.seed)?;
+        let params = resolve_effect_automation_for_edition(effect, params, options.time, legacy_1x);
+        let normalized =
+            normalize_parameters_with_shaders(effect, &params, options.seed, Some(shaders))?;
         let resources = BTreeMap::new();
         let output = effect
             .output_tex3d
@@ -1872,7 +1955,7 @@ mod cache_tests {
         inherit_group_state_size, particle_texture_format, remap_uniform_data, run_group_frames,
         trace_particle_group,
     };
-    use crate::catalog::{EffectDefinition, effect_catalog};
+    use crate::catalog::{EffectDefinition, effect_catalog, shader_bundle};
     use crate::draw_ops::execute_draw_pass;
     use crate::dsl::compile_dsl;
     use crate::pass_runner::{RESERVED_FEEDBACK_RESOURCE, execute_pass, resource_surface};
@@ -2198,6 +2281,8 @@ mod cache_tests {
         )
         .unwrap();
         let mut cache = CpuTextureCache::new(0);
+        let catalog = effect_catalog().unwrap();
+        let shaders = shader_bundle().unwrap();
         let execution = execute_iteration_group(
             &plan.chains[0].steps[1..2],
             &group_input,
@@ -2205,6 +2290,9 @@ mod cache_tests {
             &options(1),
             &mut cache,
             None,
+            catalog,
+            shaders,
+            false,
         )
         .unwrap();
         for name in ["global_xyz", "global_vel", "global_rgba"] {
@@ -2231,6 +2319,9 @@ mod cache_tests {
             &options(1),
             &mut cache,
             None,
+            catalog,
+            shaders,
+            false,
         )
         .unwrap();
         let first_xyz = first.shared["global_xyz"].clone();
@@ -2242,6 +2333,9 @@ mod cache_tests {
             &options(9),
             &mut cache,
             None,
+            catalog,
+            shaders,
+            false,
         )
         .unwrap();
         let repeated = execute_iteration_group(
@@ -2251,6 +2345,9 @@ mod cache_tests {
             &options(1),
             &mut cache,
             None,
+            catalog,
+            shaders,
+            false,
         )
         .unwrap();
         assert_ne!(first_xyz, changed.shared["global_xyz"]);

@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as JsonValue;
 
-use crate::adapters::apply_classic_palette_uniforms;
+use crate::adapters::apply_classic_palette_uniforms_with_shaders;
 use crate::automation::{AutomationValue, automation_param_spec, resolve_automation_uniform};
-use crate::catalog::{EffectDefinition, ParameterSpec};
+use crate::catalog::{EffectDefinition, ParameterSpec, ShaderBundle};
 use crate::{RenderError, Value};
 
 /// User-facing effect parameter value.
@@ -68,6 +68,16 @@ pub fn resolve_effect_automation(
     params: &BTreeMap<String, ParamValue>,
     normalized_time: f32,
 ) -> BTreeMap<String, ParamValue> {
+    resolve_effect_automation_for_edition(effect, params, normalized_time, false)
+}
+
+#[must_use]
+pub fn resolve_effect_automation_for_edition(
+    effect: &EffectDefinition,
+    params: &BTreeMap<String, ParamValue>,
+    normalized_time: f32,
+    legacy_1x: bool,
+) -> BTreeMap<String, ParamValue> {
     let has_automation = params
         .values()
         .any(|value| matches!(value, ParamValue::Automation(_)));
@@ -85,12 +95,26 @@ pub fn resolve_effect_automation(
         let automation_spec = automation_param_spec(spec);
         let number =
             resolve_automation_uniform(descriptor, f64::from(normalized_time), automation_spec);
+        let min = spec.metadata.get("min").and_then(JsonValue::as_f64);
+        let max = spec.metadata.get("max").and_then(JsonValue::as_f64);
         *value = match automation_spec {
-            Some(spec) if spec.round => {
-                ParamValue::Int(crate::automation::math_round(number) as i32)
+            Some(auto) if auto.round => {
+                if legacy_1x {
+                    ParamValue::Int(crate::automation::math_round(number) as i32)
+                } else {
+                    let coerced = coerce_discrete_int(name, number, min, max, true)
+                        .unwrap_or_else(|_| crate::automation::math_round(number) as i32);
+                    ParamValue::Int(coerced)
+                }
             }
             Some(_) if spec.parameter_type == "int" => {
-                ParamValue::Int(crate::automation::math_round(number) as i32)
+                if legacy_1x {
+                    ParamValue::Int(number as i32)
+                } else {
+                    let coerced = coerce_discrete_int(name, number, min, max, true)
+                        .unwrap_or_else(|_| crate::automation::math_round(number) as i32);
+                    ParamValue::Int(coerced)
+                }
             }
             _ => ParamValue::Float(number as f32),
         };
@@ -102,6 +126,15 @@ pub fn normalize_parameters(
     effect: &EffectDefinition,
     supplied: &BTreeMap<String, ParamValue>,
     render_seed: i32,
+) -> Result<NormalizedParameters, RenderError> {
+    normalize_parameters_with_shaders(effect, supplied, render_seed, None)
+}
+
+pub(crate) fn normalize_parameters_with_shaders(
+    effect: &EffectDefinition,
+    supplied: &BTreeMap<String, ParamValue>,
+    render_seed: i32,
+    shaders: Option<&ShaderBundle>,
 ) -> Result<NormalizedParameters, RenderError> {
     // A joined group step inherits the owner's stateSize even when it declares
     // no stateSize param of its own: upstream's initializeGroupStepState
@@ -184,7 +217,7 @@ pub fn normalize_parameters(
             .find(|(_, spec)| spec.parameter_type == "palette")
             .and_then(|(name, _)| normalized.values.get(name))
         {
-            apply_classic_palette_uniforms(*index, &mut normalized.uniforms)?;
+            apply_classic_palette_uniforms_with_shaders(*index, &mut normalized.uniforms, shaders)?;
         }
     }
     Ok(normalized)
@@ -248,6 +281,11 @@ pub(crate) fn validate_parameter_number(
         return Err(format!(
             "Parameter {name:?} must be a finite {}",
             if integer { "integer" } else { "number" }
+        ));
+    }
+    if integer && spec.parameter_type == "int" && value.abs() >= DISCRETE_INT_LIMIT {
+        return Err(format!(
+            "Parameter {name:?} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})"
         ));
     }
     if let Some(minimum) = spec.metadata.get("min").and_then(JsonValue::as_f64) {

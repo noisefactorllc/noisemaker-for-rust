@@ -104,7 +104,17 @@ class TypedIrEmitter:
         "gl_PointSize": "float",
     }
 
-    def __init__(self, program: dict, outputs: list[str], varyings: list[str], *, original_source="", runtime_defines=None, effect_id=None):
+    def __init__(
+        self,
+        program: dict,
+        outputs: list[str],
+        varyings: list[str],
+        *,
+        original_source="",
+        runtime_defines=None,
+        effect_id=None,
+        adapt_canonical: bool = True,
+    ):
         self.program = program
         self.outputs = list(outputs)
         self.varyings = list(varyings)
@@ -118,6 +128,7 @@ class TypedIrEmitter:
         self.runtime_defines = set(runtime_defines or {})
         self.original_source = original_source
         self.effect_id = effect_id
+        self.adapt_canonical = adapt_canonical
         self.integer_names = set()
         for pattern in (r"\buniform\s+int\s+([A-Za-z_$]\w*)", r"\bint\s+([A-Za-z_$]\w*)\s*(?:=|;)",
                         r"\bivec[234]\s+([A-Za-z_$]\w*)", r"\bint\s+([A-Za-z_$]\w*)\s*(?:,|\))"):
@@ -786,10 +797,11 @@ class TypedIrEmitter:
             # threshold. The vector divisions lower through integer division
             # and need no mark.
             needle = "(uint(d - radius + aa) << 12u) / uint(2 * aa)"
-            if needle not in self.original_source:
+            if needle in self.original_source:
+                if needle in self._cpu_text(source, scope):
+                    self._mark_uint_divisions_truncating(value)
+            elif self.adapt_canonical:
                 raise ValueError("stipple edge fixed-point division source changed")
-            if needle in self._cpu_text(source, scope):
-                self._mark_uint_divisions_truncating(value)
 
     def _mark_uint_divisions_truncating(self, node):
         if isinstance(node, dict):
@@ -813,12 +825,25 @@ def emit_typed_ir(
     varyings: list[str] | None = None,
     runtime_defines: dict[str, str] | None = None,
     effect_id: str | None = None,
+    adapt_canonical: bool = True,
 ) -> dict:
     """Normalize, parse, and fully resolve one GLSL program."""
-    normalized = normalize(source, runtime_defines or {}, effect_id=effect_id)
+    normalized = normalize(
+        source,
+        runtime_defines or {},
+        effect_id=effect_id,
+        adapt_canonical=adapt_canonical,
+    )
     actual_outputs = list(outputs) if outputs is not None else normalized["outputs"]
     actual_varyings = list(varyings) if varyings is not None else normalized["varyings"]
     program = parse(normalized["source"])
     program["varyingTypes"] = normalized.get("varyingTypes", {})
-    return TypedIrEmitter(copy.deepcopy(program), actual_outputs, actual_varyings,
-                          original_source=source, runtime_defines=runtime_defines, effect_id=effect_id).emit()
+    return TypedIrEmitter(
+        copy.deepcopy(program),
+        actual_outputs,
+        actual_varyings,
+        original_source=source,
+        runtime_defines=runtime_defines,
+        effect_id=effect_id,
+        adapt_canonical=adapt_canonical,
+    ).emit()

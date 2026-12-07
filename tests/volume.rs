@@ -94,7 +94,7 @@ fn zero_iteration_clones_every_incoming_typed_channel() {
 fn huge_volume_atlases_fail_before_allocation_or_integer_wrap() {
     // Break caught: unchecked N*N or N*N*N can wrap and allocate a deceptively
     // small surface instead of enforcing the shared pixel cap.
-    for size in [4096_i32, i32::MAX] {
+    for size in [4096_i32, 16_000_000_i32, i32::MAX] {
         let source =
             format!("search synth3d,render; noise3d(volumeSize:{size}).render3d().write(o0)");
         let error = CpuRenderer::new()
@@ -110,7 +110,9 @@ fn huge_volume_atlases_fail_before_allocation_or_integer_wrap() {
             .unwrap_err();
         let text = error.to_string();
         assert!(
-            text.contains("maximum is 16777216") || text.contains("invalid texture dimension"),
+            text.contains("maximum is 16777216")
+                || text.contains("invalid texture dimension")
+                || text.contains("magnitude below 2^24"),
             "{size}: {text}"
         );
     }

@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as JsonValue;
 
-use crate::adapters::{execute_fragment_adapter, execute_semantic_fragment_adapter};
-use crate::catalog::{ProgramIr, RenderPass};
+use crate::adapters::{execute_fragment_adapter_with_shaders, execute_semantic_fragment_adapter};
+use crate::catalog::{ProgramIr, RenderPass, ShaderBundle};
 use crate::{
     DerivativeMode, FilterMode, PixelContext, RenderError, Runtime, ShaderOutputs, ShaderVm,
     Surface, TextureFormat, Value, quantize_texture,
@@ -28,7 +28,11 @@ pub(crate) fn resource_surface<'a>(
     resources.get(canonical_resource_name(name))
 }
 
-pub use crate::param::{NormalizedParameters, normalize_parameters, resolve_effect_automation};
+pub(crate) use crate::param::normalize_parameters_with_shaders;
+pub use crate::param::{
+    NormalizedParameters, normalize_parameters, resolve_effect_automation,
+    resolve_effect_automation_for_edition,
+};
 
 #[must_use]
 pub fn canonical_uniforms(
@@ -193,6 +197,33 @@ pub fn execute_pass(
     external_sampler: Option<&str>,
     derivatives: bool,
 ) -> Result<(), RenderError> {
+    execute_pass_with_shaders(
+        program,
+        render_pass,
+        uniforms,
+        resources,
+        width,
+        height,
+        formats,
+        external_sampler,
+        derivatives,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_pass_with_shaders(
+    program: &ProgramIr,
+    render_pass: &RenderPass,
+    uniforms: &BTreeMap<String, Value>,
+    resources: &mut BTreeMap<String, Surface>,
+    width: u32,
+    height: u32,
+    formats: &BTreeMap<String, TextureFormat>,
+    external_sampler: Option<&str>,
+    derivatives: bool,
+    shaders: Option<&ShaderBundle>,
+) -> Result<(), RenderError> {
     if program.outputs.len() != render_pass.outputs.len() {
         return Err(RenderError::InvalidGraph {
             message: format!(
@@ -274,13 +305,14 @@ pub fn execute_pass(
             pass_width,
             pass_height,
         )?
-        .or(execute_fragment_adapter(
+        .or(execute_fragment_adapter_with_shaders(
             key,
             render_pass,
             uniforms,
             resources,
             pass_width,
             pass_height,
+            shaders,
         )?);
         if let Some((attachment, mut surface)) = adapted {
             quantize_texture(

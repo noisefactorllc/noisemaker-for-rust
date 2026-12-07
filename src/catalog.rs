@@ -26,7 +26,7 @@ pub enum CatalogError {
     Invalid(String),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectCatalog {
     pub provenance: Provenance,
@@ -45,7 +45,7 @@ impl EffectCatalog {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Provenance {
     pub source: String,
@@ -55,7 +55,7 @@ pub struct Provenance {
     pub lock_version: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectDefinition {
     pub namespace: String,
@@ -80,7 +80,7 @@ pub struct EffectDefinition {
     pub param_aliases: Option<BTreeMap<String, String>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct ParameterSpec {
     #[serde(rename = "type")]
     pub parameter_type: String,
@@ -92,7 +92,7 @@ pub struct ParameterSpec {
     pub metadata: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderPass {
     pub name: String,
@@ -106,13 +106,13 @@ pub struct RenderPass {
     pub execution: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct ShaderBundle {
     pub provenance: Provenance,
     pub programs: BTreeMap<String, ShaderProgram>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShaderProgram {
     pub effect_id: String,

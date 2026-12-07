@@ -21,7 +21,27 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.transpiler.preprocess import compute_shader_digest
 from scripts.transpiler.typed_ir import emit_typed_ir
+
+
+SUPPORTED_PORTABLE_FORMAT = "noisemaker-portable-effect"
+SUPPORTED_PORTABLE_VERSIONS = (2,)
+
+
+def assert_supported_portable_definition(definition: dict, effect_id: str) -> None:
+    if not isinstance(definition, dict):
+        raise RuntimeError(f"{effect_id}: effect definition must be an object")
+    if "format" not in definition:
+        return
+    fmt = definition.get("format")
+    if fmt != SUPPORTED_PORTABLE_FORMAT:
+        raise RuntimeError(f"{effect_id}: unsupported portable format {fmt!r}")
+    version = definition.get("version")
+    if isinstance(version, bool) or version not in SUPPORTED_PORTABLE_VERSIONS:
+        raise RuntimeError(
+            f"{effect_id}: unsupported portable format version {version!r} (supported: 2)"
+        )
 
 
 EXPECTED_EXCLUSIONS = []
@@ -155,6 +175,7 @@ def _load_effects(source: Path) -> dict:
             continue
         effect = _read_json(path)
         effect_id = effect.get("id") or path.relative_to(effects_root).with_suffix("").as_posix()
+        assert_supported_portable_definition(effect, effect_id)
         effects[effect_id] = effect
     return effects
 
@@ -261,7 +282,7 @@ def _build(source: Path) -> tuple[dict, dict, dict]:
         passes = {render_pass.get("key"): render_pass for render_pass in definition.get("passes", [])}
         for program_name, shader_source in sorted(source_effect.get("programs", {}).items()):
             key = f"{effect_id}:{program_name}"
-            digest = hashlib.sha256(shader_source.strip().encode("utf-8")).hexdigest()
+            digest = compute_shader_digest(shader_source, stage_path=f"glsl/{program_name}.glsl")
             if digest != hashes[key]:
                 raise RuntimeError(
                     f"shader drift for {key}: expected {hashes[key]}, received {digest}"
