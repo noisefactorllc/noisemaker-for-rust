@@ -2549,13 +2549,23 @@ mod cache_tests {
 
         // Explicit override replaces heightTex without leaking to subsequent siblings.
         let mut beh1 = BTreeMap::from([("heightTex".into(), s3.clone())]);
-        super::apply_particle_surface_forwarding(behavior, &["heightTex".into()], &mut beh1, &mut forwarded);
+        super::apply_particle_surface_forwarding(
+            behavior,
+            &["heightTex".into()],
+            &mut beh1,
+            &mut forwarded,
+        );
         assert_eq!(beh1["heightTex"].data(), s3.data());
         assert_eq!(beh1["diffuseTex"].data(), s2.data());
 
         // Explicit none suppresses inheritance for heightTex while keeping diffuseTex.
         let mut beh2 = BTreeMap::new();
-        super::apply_particle_surface_forwarding(behavior, &["heightTex".into()], &mut beh2, &mut forwarded);
+        super::apply_particle_surface_forwarding(
+            behavior,
+            &["heightTex".into()],
+            &mut beh2,
+            &mut forwarded,
+        );
         assert!(!beh2.contains_key("heightTex"));
         assert_eq!(beh2["diffuseTex"].data(), s2.data());
 

@@ -178,7 +178,10 @@ impl Parser {
                 && (*p == "0" || !p.starts_with('0'))
         })
     }
-    fn parse_shaders_pragma(&mut self, program: &DslProgram) -> Result<Option<ShadersPragma>, DslError> {
+    fn parse_shaders_pragma(
+        &mut self,
+        program: &DslProgram,
+    ) -> Result<Option<ShadersPragma>, DslError> {
         if !self.is_shaders_directive_start() {
             return Ok(None);
         }
@@ -227,13 +230,18 @@ impl Parser {
             && !(trailing.kind == TokenKind::Punctuation && trailing.lexeme == ";")
         {
             return Err(DslError::new(
-                format!("Unexpected token '{}' in shaders directive", trailing.lexeme),
+                format!(
+                    "Unexpected token '{}' in shaders directive",
+                    trailing.lexeme
+                ),
                 &trailing.location(),
             ));
         }
         if !Self::is_valid_shaders_1x_version(&version) {
             return Err(DslError::new(
-                format!("The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353)"),
+                format!(
+                    "The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353)"
+                ),
                 &first.location(),
             ));
         }
