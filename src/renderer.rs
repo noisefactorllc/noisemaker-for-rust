@@ -3475,7 +3475,7 @@ mod handed_on_textures {
     #[test]
     fn shader_output_count_and_draw_buffers_choose_the_active_mrt_slots() {
         for iterated in [false, true] {
-            for (mrt, expected) in [(false, [128, 128, 128, 255]), (true, [0, 255, 0, 255])] {
+            for (mrt, expected) in [(false, [128, 128, 128, 255]), (true, [54, 201, 54, 255])] {
                 let mut pass = json!({"name":"split","program":"mrt","key":"synth3d/heightmap3d:precompute",
                     "inputs":{"tex":"source","heightTex":"source"},
                     "outputs":{"extra":"unused","fragColor":"color","geoOut":"geometry"},"outputOrder":["fragColor","geoOut","extra"],
@@ -3600,15 +3600,15 @@ mod handed_on_textures {
 
     #[test]
     fn fallback_uses_last_mrt_shader_output_and_named_outputs_take_precedence() {
-        // CPU 170d7ba, 2x2 heightmap3d:precompute probe: color encodes
-        // [128,128,128,255], while the geometry normal encodes [0,255,0,255].
+        // CPU 5a7ea2c, 2x2 heightmap3d:precompute probe: color encodes
+        // [128,128,128,255], while the geometry normal encodes [54,201,54,255].
         let mrt = json!({"name":"split","program":"mrt","key":"synth3d/heightmap3d:precompute",
             "drawBuffers":2,"inputs":{"tex":"source","heightTex":"source"},
             "outputs":{"fragColor":"color","geoOut":"geometry"},
             "uniforms":{"volumeSize":2,"baseHeight":0.5,"heightScale":1.0}});
         for iterated in [false, true] {
             for (output, expected) in [
-                (None, [0, 255, 0, 255]),
+                (None, [54, 201, 54, 255]),
                 (Some("color"), [128, 128, 128, 255]),
             ] {
                 let mut spec =

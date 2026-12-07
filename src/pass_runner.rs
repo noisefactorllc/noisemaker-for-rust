@@ -615,9 +615,6 @@ pub(crate) fn execute_pass_with_bindings(
         )?;
     } else {
         let mut vm = ShaderVm::new(program, runtime)?;
-        vm.set_temporal_aberration_factory_compatibility(
-            render_pass.key.as_deref() == Some("filter/temporalAberration:temporalAberration"),
-        );
         vm.set_javascript_simplex_corner_compatibility(matches!(
             render_pass.key.as_deref(),
             Some(

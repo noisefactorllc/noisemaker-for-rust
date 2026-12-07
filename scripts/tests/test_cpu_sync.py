@@ -241,5 +241,31 @@ fragColor=vec4(float(topHit));
             self.assertEqual(json.loads((output / "bundle-lock.json").read_text())["hashes"], lock["hashes"])
 
 
+class CpuConditionalVectorAssignmentTests(unittest.TestCase):
+    def test_conditional_vector_assignment_writes_both_arms(self):
+        # The oracle's compiler parenthesizes a ternary right-hand side before
+        # the vector-copy reduce (noisemaker-for-cpu 5a7ea2c), so both arms
+        # write the target; the typed IR keeps the assignment with a
+        # conditional value instead of the lossy if/else lowering.
+        ir = emit_typed_ir(
+            "uniform bool flag;uniform vec3 a;uniform vec3 b;out vec4 fragColor;"
+            "void main(){vec3 outV=vec3(9.0);outV=flag?a:b;fragColor=vec4(outV);}"
+        )
+        assignments = [
+            node for node in walk(ir)
+            if isinstance(node, dict) and node.get("kind") == "assignment"
+            and node.get("operator") == "="
+            and isinstance(node.get("lvalue"), dict) and node["lvalue"].get("name") == "outV"
+        ]
+        self.assertEqual(len(assignments), 1)
+        self.assertEqual(assignments[0]["value"]["kind"], "conditional")
+        self.assertEqual(
+            [node for node in walk(ir) if isinstance(node, dict) and node.get("kind") == "if"
+             and node.get("then", {}).get("kind") == "expression"
+             and node.get("else", {}).get("kind") == "expression"],
+            [],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

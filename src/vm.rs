@@ -73,7 +73,6 @@ pub struct ShaderVm {
     runtime: Runtime,
     structs: BTreeMap<String, Vec<(String, String)>>,
     function_indices: BTreeMap<String, usize>,
-    temporal_aberration_factory_compatibility: bool,
     javascript_simplex_corner_compatibility: bool,
     javascript_lcg_hash_compatibility: bool,
     javascript_pattern_smoothstep_compatibility: bool,
@@ -135,7 +134,6 @@ impl ShaderVm {
             runtime,
             structs,
             function_indices,
-            temporal_aberration_factory_compatibility: false,
             javascript_simplex_corner_compatibility: false,
             javascript_lcg_hash_compatibility,
             javascript_pattern_smoothstep_compatibility: false,
@@ -154,10 +152,6 @@ impl ShaderVm {
     }
     pub fn runtime_mut(&mut self) -> &mut Runtime {
         &mut self.runtime
-    }
-
-    pub(crate) fn set_temporal_aberration_factory_compatibility(&mut self, enabled: bool) {
-        self.temporal_aberration_factory_compatibility = enabled;
     }
 
     pub(crate) fn set_javascript_simplex_corner_compatibility(&mut self, enabled: bool) {
@@ -748,31 +742,6 @@ impl ShaderVm {
                 value,
                 ..
             } => {
-                if self.temporal_aberration_factory_compatibility && operator == "=" {
-                    if let Expression::Conditional {
-                        value_type,
-                        condition,
-                        when_true,
-                        when_false,
-                    } = value.as_ref()
-                    {
-                        let condition = self.eval(condition)?.as_condition()?;
-                        let selected = if condition {
-                            self.eval(when_true)?
-                        } else {
-                            self.eval(when_false)?
-                        };
-                        let selected = self.runtime.convert(&value_type.0, &selected)?;
-                        if condition {
-                            // Match the current JavaScript CPU factory: its generated ternary
-                            // evaluates the true branch but omits the surrounding assignment.
-                            return Ok(selected);
-                        }
-                        let target = self.lvalue(lvalue)?;
-                        self.write_lvalue(&target, selected.clone())?;
-                        return Ok(selected);
-                    }
-                }
                 let target = self.lvalue(lvalue)?;
                 let right = self.eval(value)?;
                 let result = if operator == "=" {

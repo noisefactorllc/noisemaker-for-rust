@@ -312,7 +312,11 @@ fn snow_f32_semantic_adapter_matches_javascript_cpu_oracle_pixels() {
 }
 
 #[test]
-fn temporal_aberration_matches_javascript_factory_true_branch_assignment_bug() {
+fn temporal_aberration_ramp_in_falls_back_to_the_live_frame() {
+    // temporalAberration reads pre-shift history with default delays (0, 4, 8)
+    // and falls back to the live rgba16f frame for unwritten slots
+    // (`slots[k] = (s.a < 0.5) ? cur : s`); on iterationCount 4 the _h4 and _h8
+    // history stages are still empty, so the flat input renders unchanged.
     let temporal = render_effect(
         "filter/temporalAberration",
         &BTreeMap::from([("iterationCount".into(), ParamValue::Int(4))]),
@@ -328,7 +332,7 @@ fn temporal_aberration_matches_javascript_factory_true_branch_assignment_bug() {
         &options(),
     )
     .unwrap();
-    assert_eq!(&temporal.to_rgba8()[..4], &[85, 0, 0, 255]);
+    assert_eq!(&temporal.to_rgba8()[..4], &[85, 136, 204, 255]);
 }
 
 #[test]

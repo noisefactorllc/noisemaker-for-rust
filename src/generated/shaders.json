@@ -48654,41 +48654,43 @@
                                               "then": {
                                                 "body": [
                                                   {
-                                                    "condition": {
-                                                      "kind": "binary",
-                                                      "left": {
+                                                    "expression": {
+                                                      "kind": "assignment",
+                                                      "lvalue": {
                                                         "kind": "identifier",
-                                                        "name": "color1",
-                                                        "storage": "parameter",
+                                                        "name": "middle",
+                                                        "storage": "local",
                                                         "type": "vec4"
                                                       },
-                                                      "operator": "==",
-                                                      "right": {
-                                                        "arguments": [
-                                                          {
-                                                            "kind": "literal",
-                                                            "source": "1.0",
-                                                            "type": "float",
-                                                            "value": 1.0
-                                                          }
-                                                        ],
-                                                        "kind": "construct",
-                                                        "type": "vec4"
-                                                      },
-                                                      "type": "bool"
-                                                    },
-                                                    "else": {
-                                                      "expression": {
-                                                        "kind": "assignment",
-                                                        "lvalue": {
-                                                          "kind": "identifier",
-                                                          "name": "middle",
-                                                          "storage": "local",
-                                                          "type": "vec4"
+                                                      "operator": "=",
+                                                      "type": "vec4",
+                                                      "value": {
+                                                        "condition": {
+                                                          "kind": "binary",
+                                                          "left": {
+                                                            "kind": "identifier",
+                                                            "name": "color1",
+                                                            "storage": "parameter",
+                                                            "type": "vec4"
+                                                          },
+                                                          "operator": "==",
+                                                          "right": {
+                                                            "arguments": [
+                                                              {
+                                                                "kind": "literal",
+                                                                "source": "1.0",
+                                                                "type": "float",
+                                                                "value": 1.0
+                                                              }
+                                                            ],
+                                                            "kind": "construct",
+                                                            "type": "vec4"
+                                                          },
+                                                          "type": "bool"
                                                         },
-                                                        "operator": "=",
+                                                        "kind": "conditional",
                                                         "type": "vec4",
-                                                        "value": {
+                                                        "whenFalse": {
                                                           "arguments": [
                                                             {
                                                               "kind": "binary",
@@ -48746,21 +48748,16 @@
                                                           "name": "min",
                                                           "target": "builtin:min",
                                                           "type": "vec4"
+                                                        },
+                                                        "whenTrue": {
+                                                          "kind": "identifier",
+                                                          "name": "color1",
+                                                          "storage": "parameter",
+                                                          "type": "vec4"
                                                         }
-                                                      },
-                                                      "kind": "expression"
+                                                      }
                                                     },
-                                                    "hoistedDeclarations": [],
-                                                    "kind": "if",
-                                                    "then": {
-                                                      "expression": {
-                                                        "kind": "identifier",
-                                                        "name": "color1",
-                                                        "storage": "parameter",
-                                                        "type": "vec4"
-                                                      },
-                                                      "kind": "expression"
-                                                    }
+                                                    "kind": "expression"
                                                   }
                                                 ],
                                                 "kind": "block"
@@ -49373,41 +49370,43 @@
                               "then": {
                                 "body": [
                                   {
-                                    "condition": {
-                                      "kind": "binary",
-                                      "left": {
+                                    "expression": {
+                                      "kind": "assignment",
+                                      "lvalue": {
                                         "kind": "identifier",
-                                        "name": "color2",
-                                        "storage": "parameter",
+                                        "name": "middle",
+                                        "storage": "local",
                                         "type": "vec4"
                                       },
-                                      "operator": "==",
-                                      "right": {
-                                        "arguments": [
-                                          {
-                                            "kind": "literal",
-                                            "source": "1.0",
-                                            "type": "float",
-                                            "value": 1.0
-                                          }
-                                        ],
-                                        "kind": "construct",
-                                        "type": "vec4"
-                                      },
-                                      "type": "bool"
-                                    },
-                                    "else": {
-                                      "expression": {
-                                        "kind": "assignment",
-                                        "lvalue": {
-                                          "kind": "identifier",
-                                          "name": "middle",
-                                          "storage": "local",
-                                          "type": "vec4"
+                                      "operator": "=",
+                                      "type": "vec4",
+                                      "value": {
+                                        "condition": {
+                                          "kind": "binary",
+                                          "left": {
+                                            "kind": "identifier",
+                                            "name": "color2",
+                                            "storage": "parameter",
+                                            "type": "vec4"
+                                          },
+                                          "operator": "==",
+                                          "right": {
+                                            "arguments": [
+                                              {
+                                                "kind": "literal",
+                                                "source": "1.0",
+                                                "type": "float",
+                                                "value": 1.0
+                                              }
+                                            ],
+                                            "kind": "construct",
+                                            "type": "vec4"
+                                          },
+                                          "type": "bool"
                                         },
-                                        "operator": "=",
+                                        "kind": "conditional",
                                         "type": "vec4",
-                                        "value": {
+                                        "whenFalse": {
                                           "arguments": [
                                             {
                                               "kind": "binary",
@@ -49465,21 +49464,16 @@
                                           "name": "min",
                                           "target": "builtin:min",
                                           "type": "vec4"
+                                        },
+                                        "whenTrue": {
+                                          "kind": "identifier",
+                                          "name": "color2",
+                                          "storage": "parameter",
+                                          "type": "vec4"
                                         }
-                                      },
-                                      "kind": "expression"
+                                      }
                                     },
-                                    "hoistedDeclarations": [],
-                                    "kind": "if",
-                                    "then": {
-                                      "expression": {
-                                        "kind": "identifier",
-                                        "name": "color2",
-                                        "storage": "parameter",
-                                        "type": "vec4"
-                                      },
-                                      "kind": "expression"
-                                    }
+                                    "kind": "expression"
                                   }
                                 ],
                                 "kind": "block"
@@ -49651,41 +49645,43 @@
                       "then": {
                         "body": [
                           {
-                            "condition": {
-                              "kind": "binary",
-                              "left": {
+                            "expression": {
+                              "kind": "assignment",
+                              "lvalue": {
                                 "kind": "identifier",
-                                "name": "color2",
-                                "storage": "parameter",
+                                "name": "middle",
+                                "storage": "local",
                                 "type": "vec4"
                               },
-                              "operator": "==",
-                              "right": {
-                                "arguments": [
-                                  {
-                                    "kind": "literal",
-                                    "source": "1.0",
-                                    "type": "float",
-                                    "value": 1.0
-                                  }
-                                ],
-                                "kind": "construct",
-                                "type": "vec4"
-                              },
-                              "type": "bool"
-                            },
-                            "else": {
-                              "expression": {
-                                "kind": "assignment",
-                                "lvalue": {
-                                  "kind": "identifier",
-                                  "name": "middle",
-                                  "storage": "local",
-                                  "type": "vec4"
+                              "operator": "=",
+                              "type": "vec4",
+                              "value": {
+                                "condition": {
+                                  "kind": "binary",
+                                  "left": {
+                                    "kind": "identifier",
+                                    "name": "color2",
+                                    "storage": "parameter",
+                                    "type": "vec4"
+                                  },
+                                  "operator": "==",
+                                  "right": {
+                                    "arguments": [
+                                      {
+                                        "kind": "literal",
+                                        "source": "1.0",
+                                        "type": "float",
+                                        "value": 1.0
+                                      }
+                                    ],
+                                    "kind": "construct",
+                                    "type": "vec4"
+                                  },
+                                  "type": "bool"
                                 },
-                                "operator": "=",
+                                "kind": "conditional",
                                 "type": "vec4",
-                                "value": {
+                                "whenFalse": {
                                   "arguments": [
                                     {
                                       "kind": "binary",
@@ -49732,21 +49728,16 @@
                                   "name": "min",
                                   "target": "builtin:min",
                                   "type": "vec4"
+                                },
+                                "whenTrue": {
+                                  "kind": "identifier",
+                                  "name": "color2",
+                                  "storage": "parameter",
+                                  "type": "vec4"
                                 }
-                              },
-                              "kind": "expression"
+                              }
                             },
-                            "hoistedDeclarations": [],
-                            "kind": "if",
-                            "then": {
-                              "expression": {
-                                "kind": "identifier",
-                                "name": "color2",
-                                "storage": "parameter",
-                                "type": "vec4"
-                              },
-                              "kind": "expression"
-                            }
+                            "kind": "expression"
                           }
                         ],
                         "kind": "block"
@@ -49757,41 +49748,43 @@
                     "then": {
                       "body": [
                         {
-                          "condition": {
-                            "kind": "binary",
-                            "left": {
+                          "expression": {
+                            "kind": "assignment",
+                            "lvalue": {
                               "kind": "identifier",
-                              "name": "color2",
-                              "storage": "parameter",
+                              "name": "middle",
+                              "storage": "local",
                               "type": "vec4"
                             },
-                            "operator": "==",
-                            "right": {
-                              "arguments": [
-                                {
-                                  "kind": "literal",
-                                  "source": "0.0",
-                                  "type": "float",
-                                  "value": 0.0
-                                }
-                              ],
-                              "kind": "construct",
-                              "type": "vec4"
-                            },
-                            "type": "bool"
-                          },
-                          "else": {
-                            "expression": {
-                              "kind": "assignment",
-                              "lvalue": {
-                                "kind": "identifier",
-                                "name": "middle",
-                                "storage": "local",
-                                "type": "vec4"
+                            "operator": "=",
+                            "type": "vec4",
+                            "value": {
+                              "condition": {
+                                "kind": "binary",
+                                "left": {
+                                  "kind": "identifier",
+                                  "name": "color2",
+                                  "storage": "parameter",
+                                  "type": "vec4"
+                                },
+                                "operator": "==",
+                                "right": {
+                                  "arguments": [
+                                    {
+                                      "kind": "literal",
+                                      "source": "0.0",
+                                      "type": "float",
+                                      "value": 0.0
+                                    }
+                                  ],
+                                  "kind": "construct",
+                                  "type": "vec4"
+                                },
+                                "type": "bool"
                               },
-                              "operator": "=",
+                              "kind": "conditional",
                               "type": "vec4",
-                              "value": {
+                              "whenFalse": {
                                 "arguments": [
                                   {
                                     "kind": "binary",
@@ -49849,21 +49842,16 @@
                                 "name": "max",
                                 "target": "builtin:max",
                                 "type": "vec4"
+                              },
+                              "whenTrue": {
+                                "kind": "identifier",
+                                "name": "color2",
+                                "storage": "parameter",
+                                "type": "vec4"
                               }
-                            },
-                            "kind": "expression"
+                            }
                           },
-                          "hoistedDeclarations": [],
-                          "kind": "if",
-                          "then": {
-                            "expression": {
-                              "kind": "identifier",
-                              "name": "color2",
-                              "storage": "parameter",
-                              "type": "vec4"
-                            },
-                            "kind": "expression"
-                          }
+                          "kind": "expression"
                         }
                       ],
                       "kind": "block"
@@ -154042,67 +154030,9 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "x",
-                    "kind": "member",
-                    "object": {
-                      "kind": "identifier",
-                      "name": "d11",
-                      "storage": "local",
-                      "type": "vec3"
-                    },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "field": "y",
-                    "kind": "member",
-                    "object": {
-                      "kind": "identifier",
-                      "name": "d11",
-                      "storage": "local",
-                      "type": "vec3"
-                    },
-                    "type": "float"
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "field": "xy",
-                      "kind": "member",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "d11",
-                        "storage": "local",
-                        "type": "vec3"
-                      },
-                      "type": "vec2"
-                    },
-                    "operator": "=",
-                    "type": "vec2",
-                    "value": {
-                      "field": "yx",
-                      "kind": "member",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "d11",
-                        "storage": "local",
-                        "type": "vec3"
-                      },
-                      "type": "vec2"
-                    }
-                  },
-                  "kind": "expression"
-                },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "field": "xy",
                     "kind": "member",
                     "object": {
@@ -154113,42 +154043,40 @@
                     },
                     "type": "vec2"
                   },
-                  "kind": "expression"
-                }
-              },
-              {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "x",
-                    "kind": "member",
-                    "object": {
-                      "kind": "identifier",
-                      "name": "d11",
-                      "storage": "local",
-                      "type": "vec3"
+                  "operator": "=",
+                  "type": "vec2",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "x",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "d11",
+                          "storage": "local",
+                          "type": "vec3"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "field": "y",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "d11",
+                          "storage": "local",
+                          "type": "vec3"
+                        },
+                        "type": "float"
+                      },
+                      "type": "bool"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "field": "z",
-                    "kind": "member",
-                    "object": {
-                      "kind": "identifier",
-                      "name": "d11",
-                      "storage": "local",
-                      "type": "vec3"
-                    },
-                    "type": "float"
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "field": "xz",
+                    "kind": "conditional",
+                    "type": "vec2",
+                    "whenFalse": {
+                      "field": "yx",
                       "kind": "member",
                       "object": {
                         "kind": "identifier",
@@ -154158,10 +154086,8 @@
                       },
                       "type": "vec2"
                     },
-                    "operator": "=",
-                    "type": "vec2",
-                    "value": {
-                      "field": "zx",
+                    "whenTrue": {
+                      "field": "xy",
                       "kind": "member",
                       "object": {
                         "kind": "identifier",
@@ -154171,13 +154097,14 @@
                       },
                       "type": "vec2"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
+                "kind": "expression"
+              },
+              {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "field": "xz",
                     "kind": "member",
                     "object": {
@@ -154188,8 +154115,63 @@
                     },
                     "type": "vec2"
                   },
-                  "kind": "expression"
-                }
+                  "operator": "=",
+                  "type": "vec2",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "x",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "d11",
+                          "storage": "local",
+                          "type": "vec3"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "field": "z",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "d11",
+                          "storage": "local",
+                          "type": "vec3"
+                        },
+                        "type": "float"
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec2",
+                    "whenFalse": {
+                      "field": "zx",
+                      "kind": "member",
+                      "object": {
+                        "kind": "identifier",
+                        "name": "d11",
+                        "storage": "local",
+                        "type": "vec3"
+                      },
+                      "type": "vec2"
+                    },
+                    "whenTrue": {
+                      "field": "xz",
+                      "kind": "member",
+                      "object": {
+                        "kind": "identifier",
+                        "name": "d11",
+                        "storage": "local",
+                        "type": "vec3"
+                      },
+                      "type": "vec2"
+                    }
+                  }
+                },
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -188803,41 +188785,43 @@
                                             "then": {
                                               "body": [
                                                 {
-                                                  "condition": {
-                                                    "kind": "binary",
-                                                    "left": {
+                                                  "expression": {
+                                                    "kind": "assignment",
+                                                    "lvalue": {
                                                       "kind": "identifier",
-                                                      "name": "color1",
-                                                      "storage": "parameter",
+                                                      "name": "middle",
+                                                      "storage": "local",
                                                       "type": "vec4"
                                                     },
-                                                    "operator": "==",
-                                                    "right": {
-                                                      "arguments": [
-                                                        {
-                                                          "kind": "literal",
-                                                          "source": "1.0",
-                                                          "type": "float",
-                                                          "value": 1.0
-                                                        }
-                                                      ],
-                                                      "kind": "construct",
-                                                      "type": "vec4"
-                                                    },
-                                                    "type": "bool"
-                                                  },
-                                                  "else": {
-                                                    "expression": {
-                                                      "kind": "assignment",
-                                                      "lvalue": {
-                                                        "kind": "identifier",
-                                                        "name": "middle",
-                                                        "storage": "local",
-                                                        "type": "vec4"
+                                                    "operator": "=",
+                                                    "type": "vec4",
+                                                    "value": {
+                                                      "condition": {
+                                                        "kind": "binary",
+                                                        "left": {
+                                                          "kind": "identifier",
+                                                          "name": "color1",
+                                                          "storage": "parameter",
+                                                          "type": "vec4"
+                                                        },
+                                                        "operator": "==",
+                                                        "right": {
+                                                          "arguments": [
+                                                            {
+                                                              "kind": "literal",
+                                                              "source": "1.0",
+                                                              "type": "float",
+                                                              "value": 1.0
+                                                            }
+                                                          ],
+                                                          "kind": "construct",
+                                                          "type": "vec4"
+                                                        },
+                                                        "type": "bool"
                                                       },
-                                                      "operator": "=",
+                                                      "kind": "conditional",
                                                       "type": "vec4",
-                                                      "value": {
+                                                      "whenFalse": {
                                                         "arguments": [
                                                           {
                                                             "kind": "binary",
@@ -188895,21 +188879,16 @@
                                                         "name": "min",
                                                         "target": "builtin:min",
                                                         "type": "vec4"
+                                                      },
+                                                      "whenTrue": {
+                                                        "kind": "identifier",
+                                                        "name": "color1",
+                                                        "storage": "parameter",
+                                                        "type": "vec4"
                                                       }
-                                                    },
-                                                    "kind": "expression"
+                                                    }
                                                   },
-                                                  "hoistedDeclarations": [],
-                                                  "kind": "if",
-                                                  "then": {
-                                                    "expression": {
-                                                      "kind": "identifier",
-                                                      "name": "color1",
-                                                      "storage": "parameter",
-                                                      "type": "vec4"
-                                                    },
-                                                    "kind": "expression"
-                                                  }
+                                                  "kind": "expression"
                                                 }
                                               ],
                                               "kind": "block"
@@ -189522,41 +189501,43 @@
                             "then": {
                               "body": [
                                 {
-                                  "condition": {
-                                    "kind": "binary",
-                                    "left": {
+                                  "expression": {
+                                    "kind": "assignment",
+                                    "lvalue": {
                                       "kind": "identifier",
-                                      "name": "color2",
-                                      "storage": "parameter",
+                                      "name": "middle",
+                                      "storage": "local",
                                       "type": "vec4"
                                     },
-                                    "operator": "==",
-                                    "right": {
-                                      "arguments": [
-                                        {
-                                          "kind": "literal",
-                                          "source": "1.0",
-                                          "type": "float",
-                                          "value": 1.0
-                                        }
-                                      ],
-                                      "kind": "construct",
-                                      "type": "vec4"
-                                    },
-                                    "type": "bool"
-                                  },
-                                  "else": {
-                                    "expression": {
-                                      "kind": "assignment",
-                                      "lvalue": {
-                                        "kind": "identifier",
-                                        "name": "middle",
-                                        "storage": "local",
-                                        "type": "vec4"
+                                    "operator": "=",
+                                    "type": "vec4",
+                                    "value": {
+                                      "condition": {
+                                        "kind": "binary",
+                                        "left": {
+                                          "kind": "identifier",
+                                          "name": "color2",
+                                          "storage": "parameter",
+                                          "type": "vec4"
+                                        },
+                                        "operator": "==",
+                                        "right": {
+                                          "arguments": [
+                                            {
+                                              "kind": "literal",
+                                              "source": "1.0",
+                                              "type": "float",
+                                              "value": 1.0
+                                            }
+                                          ],
+                                          "kind": "construct",
+                                          "type": "vec4"
+                                        },
+                                        "type": "bool"
                                       },
-                                      "operator": "=",
+                                      "kind": "conditional",
                                       "type": "vec4",
-                                      "value": {
+                                      "whenFalse": {
                                         "arguments": [
                                           {
                                             "kind": "binary",
@@ -189614,21 +189595,16 @@
                                         "name": "min",
                                         "target": "builtin:min",
                                         "type": "vec4"
+                                      },
+                                      "whenTrue": {
+                                        "kind": "identifier",
+                                        "name": "color2",
+                                        "storage": "parameter",
+                                        "type": "vec4"
                                       }
-                                    },
-                                    "kind": "expression"
+                                    }
                                   },
-                                  "hoistedDeclarations": [],
-                                  "kind": "if",
-                                  "then": {
-                                    "expression": {
-                                      "kind": "identifier",
-                                      "name": "color2",
-                                      "storage": "parameter",
-                                      "type": "vec4"
-                                    },
-                                    "kind": "expression"
-                                  }
+                                  "kind": "expression"
                                 }
                               ],
                               "kind": "block"
@@ -189800,41 +189776,43 @@
                     "then": {
                       "body": [
                         {
-                          "condition": {
-                            "kind": "binary",
-                            "left": {
+                          "expression": {
+                            "kind": "assignment",
+                            "lvalue": {
                               "kind": "identifier",
-                              "name": "color2",
-                              "storage": "parameter",
+                              "name": "middle",
+                              "storage": "local",
                               "type": "vec4"
                             },
-                            "operator": "==",
-                            "right": {
-                              "arguments": [
-                                {
-                                  "kind": "literal",
-                                  "source": "1.0",
-                                  "type": "float",
-                                  "value": 1.0
-                                }
-                              ],
-                              "kind": "construct",
-                              "type": "vec4"
-                            },
-                            "type": "bool"
-                          },
-                          "else": {
-                            "expression": {
-                              "kind": "assignment",
-                              "lvalue": {
-                                "kind": "identifier",
-                                "name": "middle",
-                                "storage": "local",
-                                "type": "vec4"
+                            "operator": "=",
+                            "type": "vec4",
+                            "value": {
+                              "condition": {
+                                "kind": "binary",
+                                "left": {
+                                  "kind": "identifier",
+                                  "name": "color2",
+                                  "storage": "parameter",
+                                  "type": "vec4"
+                                },
+                                "operator": "==",
+                                "right": {
+                                  "arguments": [
+                                    {
+                                      "kind": "literal",
+                                      "source": "1.0",
+                                      "type": "float",
+                                      "value": 1.0
+                                    }
+                                  ],
+                                  "kind": "construct",
+                                  "type": "vec4"
+                                },
+                                "type": "bool"
                               },
-                              "operator": "=",
+                              "kind": "conditional",
                               "type": "vec4",
-                              "value": {
+                              "whenFalse": {
                                 "arguments": [
                                   {
                                     "kind": "binary",
@@ -189881,21 +189859,16 @@
                                 "name": "min",
                                 "target": "builtin:min",
                                 "type": "vec4"
+                              },
+                              "whenTrue": {
+                                "kind": "identifier",
+                                "name": "color2",
+                                "storage": "parameter",
+                                "type": "vec4"
                               }
-                            },
-                            "kind": "expression"
+                            }
                           },
-                          "hoistedDeclarations": [],
-                          "kind": "if",
-                          "then": {
-                            "expression": {
-                              "kind": "identifier",
-                              "name": "color2",
-                              "storage": "parameter",
-                              "type": "vec4"
-                            },
-                            "kind": "expression"
-                          }
+                          "kind": "expression"
                         }
                       ],
                       "kind": "block"
@@ -189906,41 +189879,43 @@
                   "then": {
                     "body": [
                       {
-                        "condition": {
-                          "kind": "binary",
-                          "left": {
+                        "expression": {
+                          "kind": "assignment",
+                          "lvalue": {
                             "kind": "identifier",
-                            "name": "color2",
-                            "storage": "parameter",
+                            "name": "middle",
+                            "storage": "local",
                             "type": "vec4"
                           },
-                          "operator": "==",
-                          "right": {
-                            "arguments": [
-                              {
-                                "kind": "literal",
-                                "source": "0.0",
-                                "type": "float",
-                                "value": 0.0
-                              }
-                            ],
-                            "kind": "construct",
-                            "type": "vec4"
-                          },
-                          "type": "bool"
-                        },
-                        "else": {
-                          "expression": {
-                            "kind": "assignment",
-                            "lvalue": {
-                              "kind": "identifier",
-                              "name": "middle",
-                              "storage": "local",
-                              "type": "vec4"
+                          "operator": "=",
+                          "type": "vec4",
+                          "value": {
+                            "condition": {
+                              "kind": "binary",
+                              "left": {
+                                "kind": "identifier",
+                                "name": "color2",
+                                "storage": "parameter",
+                                "type": "vec4"
+                              },
+                              "operator": "==",
+                              "right": {
+                                "arguments": [
+                                  {
+                                    "kind": "literal",
+                                    "source": "0.0",
+                                    "type": "float",
+                                    "value": 0.0
+                                  }
+                                ],
+                                "kind": "construct",
+                                "type": "vec4"
+                              },
+                              "type": "bool"
                             },
-                            "operator": "=",
+                            "kind": "conditional",
                             "type": "vec4",
-                            "value": {
+                            "whenFalse": {
                               "arguments": [
                                 {
                                   "kind": "binary",
@@ -189998,21 +189973,16 @@
                               "name": "max",
                               "target": "builtin:max",
                               "type": "vec4"
+                            },
+                            "whenTrue": {
+                              "kind": "identifier",
+                              "name": "color2",
+                              "storage": "parameter",
+                              "type": "vec4"
                             }
-                          },
-                          "kind": "expression"
+                          }
                         },
-                        "hoistedDeclarations": [],
-                        "kind": "if",
-                        "then": {
-                          "expression": {
-                            "kind": "identifier",
-                            "name": "color2",
-                            "storage": "parameter",
-                            "type": "vec4"
-                          },
-                          "kind": "expression"
-                        }
+                        "kind": "expression"
                       }
                     ],
                     "kind": "block"
@@ -240138,10 +240108,10 @@
                 "kind": "declaration"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "field": "rgb",
                     "kind": "member",
                     "object": {
                       "kind": "identifier",
@@ -240149,34 +240119,36 @@
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
+                    "type": "vec3"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.0",
-                    "type": "float",
-                    "value": 0.0
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "field": "rgb",
-                      "kind": "member",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "color",
-                        "storage": "local",
-                        "type": "vec4"
+                  "operator": "=",
+                  "type": "vec3",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "color",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
                       },
-                      "type": "vec3"
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.0",
+                        "type": "float",
+                        "value": 0.0
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec3",
-                    "value": {
+                    "whenFalse": {
                       "arguments": [
                         {
                           "kind": "literal",
@@ -240187,42 +240159,37 @@
                       ],
                       "kind": "construct",
                       "type": "vec3"
-                    }
-                  },
-                  "kind": "expression"
-                },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "binary",
-                    "left": {
-                      "field": "rgb",
-                      "kind": "member",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "color",
-                        "storage": "local",
-                        "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "rgb",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "color",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "vec3"
+                      },
+                      "operator": "metal/",
+                      "right": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "color",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
                       },
                       "type": "vec3"
-                    },
-                    "operator": "metal/",
-                    "right": {
-                      "field": "a",
-                      "kind": "member",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "color",
-                        "storage": "local",
-                        "type": "vec4"
-                      },
-                      "type": "float"
-                    },
-                    "type": "vec3"
-                  },
-                  "kind": "expression"
-                }
+                    }
+                  }
+                },
+                "kind": "expression"
               },
               {
                 "condition": {
@@ -321097,41 +321064,43 @@
                                             "then": {
                                               "body": [
                                                 {
-                                                  "condition": {
-                                                    "kind": "binary",
-                                                    "left": {
+                                                  "expression": {
+                                                    "kind": "assignment",
+                                                    "lvalue": {
                                                       "kind": "identifier",
-                                                      "name": "color1",
-                                                      "storage": "parameter",
+                                                      "name": "middle",
+                                                      "storage": "local",
                                                       "type": "vec4"
                                                     },
-                                                    "operator": "==",
-                                                    "right": {
-                                                      "arguments": [
-                                                        {
-                                                          "kind": "literal",
-                                                          "source": "1.0",
-                                                          "type": "float",
-                                                          "value": 1.0
-                                                        }
-                                                      ],
-                                                      "kind": "construct",
-                                                      "type": "vec4"
-                                                    },
-                                                    "type": "bool"
-                                                  },
-                                                  "else": {
-                                                    "expression": {
-                                                      "kind": "assignment",
-                                                      "lvalue": {
-                                                        "kind": "identifier",
-                                                        "name": "middle",
-                                                        "storage": "local",
-                                                        "type": "vec4"
+                                                    "operator": "=",
+                                                    "type": "vec4",
+                                                    "value": {
+                                                      "condition": {
+                                                        "kind": "binary",
+                                                        "left": {
+                                                          "kind": "identifier",
+                                                          "name": "color1",
+                                                          "storage": "parameter",
+                                                          "type": "vec4"
+                                                        },
+                                                        "operator": "==",
+                                                        "right": {
+                                                          "arguments": [
+                                                            {
+                                                              "kind": "literal",
+                                                              "source": "1.0",
+                                                              "type": "float",
+                                                              "value": 1.0
+                                                            }
+                                                          ],
+                                                          "kind": "construct",
+                                                          "type": "vec4"
+                                                        },
+                                                        "type": "bool"
                                                       },
-                                                      "operator": "=",
+                                                      "kind": "conditional",
                                                       "type": "vec4",
-                                                      "value": {
+                                                      "whenFalse": {
                                                         "arguments": [
                                                           {
                                                             "kind": "binary",
@@ -321189,21 +321158,16 @@
                                                         "name": "min",
                                                         "target": "builtin:min",
                                                         "type": "vec4"
+                                                      },
+                                                      "whenTrue": {
+                                                        "kind": "identifier",
+                                                        "name": "color1",
+                                                        "storage": "parameter",
+                                                        "type": "vec4"
                                                       }
-                                                    },
-                                                    "kind": "expression"
+                                                    }
                                                   },
-                                                  "hoistedDeclarations": [],
-                                                  "kind": "if",
-                                                  "then": {
-                                                    "expression": {
-                                                      "kind": "identifier",
-                                                      "name": "color1",
-                                                      "storage": "parameter",
-                                                      "type": "vec4"
-                                                    },
-                                                    "kind": "expression"
-                                                  }
+                                                  "kind": "expression"
                                                 }
                                               ],
                                               "kind": "block"
@@ -321865,41 +321829,43 @@
                             "then": {
                               "body": [
                                 {
-                                  "condition": {
-                                    "kind": "binary",
-                                    "left": {
+                                  "expression": {
+                                    "kind": "assignment",
+                                    "lvalue": {
                                       "kind": "identifier",
-                                      "name": "color2",
-                                      "storage": "parameter",
+                                      "name": "middle",
+                                      "storage": "local",
                                       "type": "vec4"
                                     },
-                                    "operator": "==",
-                                    "right": {
-                                      "arguments": [
-                                        {
-                                          "kind": "literal",
-                                          "source": "1.0",
-                                          "type": "float",
-                                          "value": 1.0
-                                        }
-                                      ],
-                                      "kind": "construct",
-                                      "type": "vec4"
-                                    },
-                                    "type": "bool"
-                                  },
-                                  "else": {
-                                    "expression": {
-                                      "kind": "assignment",
-                                      "lvalue": {
-                                        "kind": "identifier",
-                                        "name": "middle",
-                                        "storage": "local",
-                                        "type": "vec4"
+                                    "operator": "=",
+                                    "type": "vec4",
+                                    "value": {
+                                      "condition": {
+                                        "kind": "binary",
+                                        "left": {
+                                          "kind": "identifier",
+                                          "name": "color2",
+                                          "storage": "parameter",
+                                          "type": "vec4"
+                                        },
+                                        "operator": "==",
+                                        "right": {
+                                          "arguments": [
+                                            {
+                                              "kind": "literal",
+                                              "source": "1.0",
+                                              "type": "float",
+                                              "value": 1.0
+                                            }
+                                          ],
+                                          "kind": "construct",
+                                          "type": "vec4"
+                                        },
+                                        "type": "bool"
                                       },
-                                      "operator": "=",
+                                      "kind": "conditional",
                                       "type": "vec4",
-                                      "value": {
+                                      "whenFalse": {
                                         "arguments": [
                                           {
                                             "kind": "binary",
@@ -321957,21 +321923,16 @@
                                         "name": "min",
                                         "target": "builtin:min",
                                         "type": "vec4"
+                                      },
+                                      "whenTrue": {
+                                        "kind": "identifier",
+                                        "name": "color2",
+                                        "storage": "parameter",
+                                        "type": "vec4"
                                       }
-                                    },
-                                    "kind": "expression"
+                                    }
                                   },
-                                  "hoistedDeclarations": [],
-                                  "kind": "if",
-                                  "then": {
-                                    "expression": {
-                                      "kind": "identifier",
-                                      "name": "color2",
-                                      "storage": "parameter",
-                                      "type": "vec4"
-                                    },
-                                    "kind": "expression"
-                                  }
+                                  "kind": "expression"
                                 }
                               ],
                               "kind": "block"
@@ -322241,41 +322202,43 @@
                     "then": {
                       "body": [
                         {
-                          "condition": {
-                            "kind": "binary",
-                            "left": {
+                          "expression": {
+                            "kind": "assignment",
+                            "lvalue": {
                               "kind": "identifier",
-                              "name": "color2",
-                              "storage": "parameter",
+                              "name": "middle",
+                              "storage": "local",
                               "type": "vec4"
                             },
-                            "operator": "==",
-                            "right": {
-                              "arguments": [
-                                {
-                                  "kind": "literal",
-                                  "source": "1.0",
-                                  "type": "float",
-                                  "value": 1.0
-                                }
-                              ],
-                              "kind": "construct",
-                              "type": "vec4"
-                            },
-                            "type": "bool"
-                          },
-                          "else": {
-                            "expression": {
-                              "kind": "assignment",
-                              "lvalue": {
-                                "kind": "identifier",
-                                "name": "middle",
-                                "storage": "local",
-                                "type": "vec4"
+                            "operator": "=",
+                            "type": "vec4",
+                            "value": {
+                              "condition": {
+                                "kind": "binary",
+                                "left": {
+                                  "kind": "identifier",
+                                  "name": "color2",
+                                  "storage": "parameter",
+                                  "type": "vec4"
+                                },
+                                "operator": "==",
+                                "right": {
+                                  "arguments": [
+                                    {
+                                      "kind": "literal",
+                                      "source": "1.0",
+                                      "type": "float",
+                                      "value": 1.0
+                                    }
+                                  ],
+                                  "kind": "construct",
+                                  "type": "vec4"
+                                },
+                                "type": "bool"
                               },
-                              "operator": "=",
+                              "kind": "conditional",
                               "type": "vec4",
-                              "value": {
+                              "whenFalse": {
                                 "arguments": [
                                   {
                                     "kind": "binary",
@@ -322322,21 +322285,16 @@
                                 "name": "min",
                                 "target": "builtin:min",
                                 "type": "vec4"
+                              },
+                              "whenTrue": {
+                                "kind": "identifier",
+                                "name": "color2",
+                                "storage": "parameter",
+                                "type": "vec4"
                               }
-                            },
-                            "kind": "expression"
+                            }
                           },
-                          "hoistedDeclarations": [],
-                          "kind": "if",
-                          "then": {
-                            "expression": {
-                              "kind": "identifier",
-                              "name": "color2",
-                              "storage": "parameter",
-                              "type": "vec4"
-                            },
-                            "kind": "expression"
-                          }
+                          "kind": "expression"
                         }
                       ],
                       "kind": "block"
@@ -322347,41 +322305,43 @@
                   "then": {
                     "body": [
                       {
-                        "condition": {
-                          "kind": "binary",
-                          "left": {
+                        "expression": {
+                          "kind": "assignment",
+                          "lvalue": {
                             "kind": "identifier",
-                            "name": "color2",
-                            "storage": "parameter",
+                            "name": "middle",
+                            "storage": "local",
                             "type": "vec4"
                           },
-                          "operator": "==",
-                          "right": {
-                            "arguments": [
-                              {
-                                "kind": "literal",
-                                "source": "0.0",
-                                "type": "float",
-                                "value": 0.0
-                              }
-                            ],
-                            "kind": "construct",
-                            "type": "vec4"
-                          },
-                          "type": "bool"
-                        },
-                        "else": {
-                          "expression": {
-                            "kind": "assignment",
-                            "lvalue": {
-                              "kind": "identifier",
-                              "name": "middle",
-                              "storage": "local",
-                              "type": "vec4"
+                          "operator": "=",
+                          "type": "vec4",
+                          "value": {
+                            "condition": {
+                              "kind": "binary",
+                              "left": {
+                                "kind": "identifier",
+                                "name": "color2",
+                                "storage": "parameter",
+                                "type": "vec4"
+                              },
+                              "operator": "==",
+                              "right": {
+                                "arguments": [
+                                  {
+                                    "kind": "literal",
+                                    "source": "0.0",
+                                    "type": "float",
+                                    "value": 0.0
+                                  }
+                                ],
+                                "kind": "construct",
+                                "type": "vec4"
+                              },
+                              "type": "bool"
                             },
-                            "operator": "=",
+                            "kind": "conditional",
                             "type": "vec4",
-                            "value": {
+                            "whenFalse": {
                               "arguments": [
                                 {
                                   "kind": "binary",
@@ -322439,21 +322399,16 @@
                               "name": "max",
                               "target": "builtin:max",
                               "type": "vec4"
+                            },
+                            "whenTrue": {
+                              "kind": "identifier",
+                              "name": "color2",
+                              "storage": "parameter",
+                              "type": "vec4"
                             }
-                          },
-                          "kind": "expression"
+                          }
                         },
-                        "hoistedDeclarations": [],
-                        "kind": "if",
-                        "then": {
-                          "expression": {
-                            "kind": "identifier",
-                            "name": "color2",
-                            "storage": "parameter",
-                            "type": "vec4"
-                          },
-                          "kind": "expression"
-                        }
+                        "kind": "expression"
                       }
                     ],
                     "kind": "block"
@@ -527058,55 +527013,57 @@
                         "kind": "declaration"
                       },
                       {
-                        "condition": {
-                          "kind": "binary",
-                          "left": {
-                            "arguments": [
-                              {
-                                "kind": "identifier",
-                                "name": "clumpNoise",
-                                "storage": "local",
-                                "type": "uint"
-                              },
-                              {
-                                "kind": "identifier",
-                                "name": "l",
-                                "storage": "local",
-                                "type": "uint"
-                              },
-                              {
-                                "kind": "identifier",
-                                "name": "d256",
-                                "storage": "local",
-                                "type": "int"
-                              }
-                            ],
-                            "kind": "call",
-                            "name": "inkStep",
-                            "target": "inkStep__uint_uint_int",
-                            "type": "float"
+                        "expression": {
+                          "kind": "assignment",
+                          "lvalue": {
+                            "kind": "identifier",
+                            "name": "result",
+                            "storage": "local",
+                            "type": "vec3"
                           },
-                          "operator": ">",
-                          "right": {
-                            "kind": "literal",
-                            "source": "0.5",
-                            "type": "float",
-                            "value": 0.5
-                          },
-                          "type": "bool"
-                        },
-                        "else": {
-                          "expression": {
-                            "kind": "assignment",
-                            "lvalue": {
-                              "kind": "identifier",
-                              "name": "result",
-                              "storage": "local",
-                              "type": "vec3"
+                          "operator": "=",
+                          "type": "vec3",
+                          "value": {
+                            "condition": {
+                              "kind": "binary",
+                              "left": {
+                                "arguments": [
+                                  {
+                                    "kind": "identifier",
+                                    "name": "clumpNoise",
+                                    "storage": "local",
+                                    "type": "uint"
+                                  },
+                                  {
+                                    "kind": "identifier",
+                                    "name": "l",
+                                    "storage": "local",
+                                    "type": "uint"
+                                  },
+                                  {
+                                    "kind": "identifier",
+                                    "name": "d256",
+                                    "storage": "local",
+                                    "type": "int"
+                                  }
+                                ],
+                                "kind": "call",
+                                "name": "inkStep",
+                                "target": "inkStep__uint_uint_int",
+                                "type": "float"
+                              },
+                              "operator": ">",
+                              "right": {
+                                "kind": "literal",
+                                "source": "0.5",
+                                "type": "float",
+                                "value": 0.5
+                              },
+                              "type": "bool"
                             },
-                            "operator": "=",
+                            "kind": "conditional",
                             "type": "vec3",
-                            "value": {
+                            "whenFalse": {
                               "arguments": [
                                 {
                                   "kind": "literal",
@@ -527117,27 +527074,22 @@
                               ],
                               "kind": "construct",
                               "type": "vec3"
+                            },
+                            "whenTrue": {
+                              "arguments": [
+                                {
+                                  "kind": "literal",
+                                  "source": "0.97",
+                                  "type": "float",
+                                  "value": 0.9700000286102295
+                                }
+                              ],
+                              "kind": "construct",
+                              "type": "vec3"
                             }
-                          },
-                          "kind": "expression"
+                          }
                         },
-                        "hoistedDeclarations": [],
-                        "kind": "if",
-                        "then": {
-                          "expression": {
-                            "arguments": [
-                              {
-                                "kind": "literal",
-                                "source": "0.97",
-                                "type": "float",
-                                "value": 0.9700000286102295
-                              }
-                            ],
-                            "kind": "construct",
-                            "type": "vec3"
-                          },
-                          "kind": "expression"
-                        }
+                        "kind": "expression"
                       }
                     ],
                     "kind": "block"
@@ -538608,69 +538560,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "1",
+                      "type": "int",
+                      "value": 1
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "1",
-                        "type": "int",
-                        "value": 1
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -538707,69 +538656,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "2",
+                      "type": "int",
+                      "value": 2
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "2",
-                        "type": "int",
-                        "value": 2
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -538806,69 +538752,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "3",
+                      "type": "int",
+                      "value": 3
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "3",
-                        "type": "int",
-                        "value": 3
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -538905,69 +538848,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "4",
+                      "type": "int",
+                      "value": 4
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "4",
-                        "type": "int",
-                        "value": 4
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -539004,69 +538944,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "5",
+                      "type": "int",
+                      "value": 5
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "5",
-                        "type": "int",
-                        "value": 5
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -539103,69 +539040,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "6",
+                      "type": "int",
+                      "value": 6
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "6",
-                        "type": "int",
-                        "value": 6
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -539202,69 +539136,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "7",
+                      "type": "int",
+                      "value": 7
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "7",
-                        "type": "int",
-                        "value": 7
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -539301,69 +539232,66 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "field": "a",
-                    "kind": "member",
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "index": {
+                      "kind": "literal",
+                      "source": "8",
+                      "type": "int",
+                      "value": 8
+                    },
+                    "kind": "index",
                     "object": {
+                      "kind": "identifier",
+                      "name": "slots",
+                      "storage": "local",
+                      "type": "vec4[]"
+                    },
+                    "type": "vec4"
+                  },
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "field": "a",
+                        "kind": "member",
+                        "object": {
+                          "kind": "identifier",
+                          "name": "s",
+                          "storage": "local",
+                          "type": "vec4"
+                        },
+                        "type": "float"
+                      },
+                      "operator": "<",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
+                    },
+                    "kind": "conditional",
+                    "type": "vec4",
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "s",
                       "storage": "local",
                       "type": "vec4"
                     },
-                    "type": "float"
-                  },
-                  "operator": "<",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "index": {
-                        "kind": "literal",
-                        "source": "8",
-                        "type": "int",
-                        "value": 8
-                      },
-                      "kind": "index",
-                      "object": {
-                        "kind": "identifier",
-                        "name": "slots",
-                        "storage": "local",
-                        "type": "vec4[]"
-                      },
-                      "type": "vec4"
-                    },
-                    "operator": "=",
-                    "type": "vec4",
-                    "value": {
+                    "whenTrue": {
                       "kind": "identifier",
-                      "name": "s",
+                      "name": "cur",
                       "storage": "local",
                       "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "kind": "identifier",
-                    "name": "cur",
-                    "storage": "local",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "declarations": [
@@ -637437,75 +637365,72 @@
                       "kind": "expression"
                     },
                     {
-                      "condition": {
-                        "kind": "binary",
-                        "left": {
+                      "expression": {
+                        "kind": "assignment",
+                        "lvalue": {
                           "kind": "identifier",
-                          "name": "diffuseActive",
-                          "storage": "uniform",
-                          "type": "float"
+                          "name": "outRGBA",
+                          "storage": "global",
+                          "type": "vec4"
                         },
-                        "operator": ">",
-                        "right": {
-                          "kind": "literal",
-                          "source": "0.5",
-                          "type": "float",
-                          "value": 0.5
-                        },
-                        "type": "bool"
-                      },
-                      "else": {
-                        "expression": {
-                          "kind": "assignment",
-                          "lvalue": {
-                            "kind": "identifier",
-                            "name": "outRGBA",
-                            "storage": "global",
-                            "type": "vec4"
+                        "operator": "=",
+                        "type": "vec4",
+                        "value": {
+                          "condition": {
+                            "kind": "binary",
+                            "left": {
+                              "kind": "identifier",
+                              "name": "diffuseActive",
+                              "storage": "uniform",
+                              "type": "float"
+                            },
+                            "operator": ">",
+                            "right": {
+                              "kind": "literal",
+                              "source": "0.5",
+                              "type": "float",
+                              "value": 0.5
+                            },
+                            "type": "bool"
                           },
-                          "operator": "=",
+                          "kind": "conditional",
                           "type": "vec4",
-                          "value": {
+                          "whenFalse": {
                             "kind": "identifier",
                             "name": "col",
                             "storage": "local",
                             "type": "vec4"
+                          },
+                          "whenTrue": {
+                            "arguments": [
+                              {
+                                "arguments": [
+                                  {
+                                    "field": "xy",
+                                    "kind": "member",
+                                    "object": {
+                                      "kind": "identifier",
+                                      "name": "outXYZ",
+                                      "storage": "global",
+                                      "type": "vec4"
+                                    },
+                                    "type": "vec2"
+                                  }
+                                ],
+                                "kind": "call",
+                                "name": "fract",
+                                "target": "builtin:fract",
+                                "type": "vec2"
+                              }
+                            ],
+                            "kind": "call",
+                            "name": "selectedDiffuse",
+                            "target": "selectedDiffuse__vec2",
+                            "type": "vec4"
                           }
-                        },
-                        "kind": "expression"
+                        }
                       },
-                      "hoistedDeclarations": [],
-                      "kind": "if",
-                      "then": {
-                        "expression": {
-                          "arguments": [
-                            {
-                              "arguments": [
-                                {
-                                  "field": "xy",
-                                  "kind": "member",
-                                  "object": {
-                                    "kind": "identifier",
-                                    "name": "outXYZ",
-                                    "storage": "global",
-                                    "type": "vec4"
-                                  },
-                                  "type": "vec2"
-                                }
-                              ],
-                              "kind": "call",
-                              "name": "fract",
-                              "target": "builtin:fract",
-                              "type": "vec2"
-                            }
-                          ],
-                          "kind": "call",
-                          "name": "selectedDiffuse",
-                          "target": "selectedDiffuse__vec2",
-                          "type": "vec4"
-                        },
-                        "kind": "expression"
-                      }
+                      "kind": "expression"
                     },
                     {
                       "expression": {
@@ -638125,75 +638050,72 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "kind": "identifier",
-                    "name": "diffuseActive",
-                    "storage": "uniform",
-                    "type": "float"
+                    "name": "outRGBA",
+                    "storage": "global",
+                    "type": "vec4"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "outRGBA",
-                      "storage": "global",
-                      "type": "vec4"
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "identifier",
+                        "name": "diffuseActive",
+                        "storage": "uniform",
+                        "type": "float"
+                      },
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec4",
-                    "value": {
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "base",
                       "storage": "local",
                       "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "arguments": [
+                            {
+                              "field": "xy",
+                              "kind": "member",
+                              "object": {
+                                "kind": "identifier",
+                                "name": "outXYZ",
+                                "storage": "global",
+                                "type": "vec4"
+                              },
+                              "type": "vec2"
+                            }
+                          ],
+                          "kind": "call",
+                          "name": "fract",
+                          "target": "builtin:fract",
+                          "type": "vec2"
+                        }
+                      ],
+                      "kind": "call",
+                      "name": "selectedDiffuse",
+                      "target": "selectedDiffuse__vec2",
+                      "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "arguments": [
-                          {
-                            "field": "xy",
-                            "kind": "member",
-                            "object": {
-                              "kind": "identifier",
-                              "name": "outXYZ",
-                              "storage": "global",
-                              "type": "vec4"
-                            },
-                            "type": "vec2"
-                          }
-                        ],
-                        "kind": "call",
-                        "name": "fract",
-                        "target": "builtin:fract",
-                        "type": "vec2"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "selectedDiffuse",
-                    "target": "selectedDiffuse__vec2",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -641112,35 +641034,37 @@
                       "kind": "expression"
                     },
                     {
-                      "condition": {
-                        "kind": "binary",
-                        "left": {
+                      "expression": {
+                        "kind": "assignment",
+                        "lvalue": {
                           "kind": "identifier",
-                          "name": "diffuseActive",
-                          "storage": "uniform",
-                          "type": "float"
+                          "name": "outRGBA",
+                          "storage": "global",
+                          "type": "vec4"
                         },
-                        "operator": ">",
-                        "right": {
-                          "kind": "literal",
-                          "source": "0.5",
-                          "type": "float",
-                          "value": 0.5
-                        },
-                        "type": "bool"
-                      },
-                      "else": {
-                        "expression": {
-                          "kind": "assignment",
-                          "lvalue": {
-                            "kind": "identifier",
-                            "name": "outRGBA",
-                            "storage": "global",
-                            "type": "vec4"
+                        "operator": "=",
+                        "type": "vec4",
+                        "value": {
+                          "condition": {
+                            "kind": "binary",
+                            "left": {
+                              "kind": "identifier",
+                              "name": "diffuseActive",
+                              "storage": "uniform",
+                              "type": "float"
+                            },
+                            "operator": ">",
+                            "right": {
+                              "kind": "literal",
+                              "source": "0.5",
+                              "type": "float",
+                              "value": 0.5
+                            },
+                            "type": "bool"
                           },
-                          "operator": "=",
+                          "kind": "conditional",
                           "type": "vec4",
-                          "value": {
+                          "whenFalse": {
                             "arguments": [
                               {
                                 "kind": "identifier",
@@ -641169,57 +641093,52 @@
                             ],
                             "kind": "construct",
                             "type": "vec4"
-                          }
-                        },
-                        "kind": "expression"
-                      },
-                      "hoistedDeclarations": [],
-                      "kind": "if",
-                      "then": {
-                        "expression": {
-                          "arguments": [
-                            {
-                              "kind": "binary",
-                              "left": {
-                                "field": "rgb",
-                                "kind": "member",
-                                "object": {
-                                  "arguments": [
-                                    {
-                                      "kind": "identifier",
-                                      "name": "screen",
-                                      "storage": "local",
-                                      "type": "vec2"
-                                    }
-                                  ],
-                                  "kind": "call",
-                                  "name": "selectedDiffuse",
-                                  "target": "selectedDiffuse__vec2",
-                                  "type": "vec4"
+                          },
+                          "whenTrue": {
+                            "arguments": [
+                              {
+                                "kind": "binary",
+                                "left": {
+                                  "field": "rgb",
+                                  "kind": "member",
+                                  "object": {
+                                    "arguments": [
+                                      {
+                                        "kind": "identifier",
+                                        "name": "screen",
+                                        "storage": "local",
+                                        "type": "vec2"
+                                      }
+                                    ],
+                                    "kind": "call",
+                                    "name": "selectedDiffuse",
+                                    "target": "selectedDiffuse__vec2",
+                                    "type": "vec4"
+                                  },
+                                  "type": "vec3"
+                                },
+                                "operator": "*",
+                                "right": {
+                                  "kind": "identifier",
+                                  "name": "brightness",
+                                  "storage": "local",
+                                  "type": "float"
                                 },
                                 "type": "vec3"
                               },
-                              "operator": "*",
-                              "right": {
-                                "kind": "identifier",
-                                "name": "brightness",
-                                "storage": "local",
-                                "type": "float"
-                              },
-                              "type": "vec3"
-                            },
-                            {
-                              "kind": "literal",
-                              "source": "1.0",
-                              "type": "float",
-                              "value": 1.0
-                            }
-                          ],
-                          "kind": "construct",
-                          "type": "vec4"
-                        },
-                        "kind": "expression"
-                      }
+                              {
+                                "kind": "literal",
+                                "source": "1.0",
+                                "type": "float",
+                                "value": 1.0
+                              }
+                            ],
+                            "kind": "construct",
+                            "type": "vec4"
+                          }
+                        }
+                      },
+                      "kind": "expression"
                     },
                     {
                       "expression": {
@@ -642225,90 +642144,87 @@
                 "kind": "declaration"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "kind": "identifier",
-                    "name": "diffuseActive",
-                    "storage": "uniform",
-                    "type": "float"
+                    "name": "outRGBA",
+                    "storage": "global",
+                    "type": "vec4"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "outRGBA",
-                      "storage": "global",
-                      "type": "vec4"
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "identifier",
+                        "name": "diffuseActive",
+                        "storage": "uniform",
+                        "type": "float"
+                      },
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec4",
-                    "value": {
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "base",
                       "storage": "local",
                       "type": "vec4"
-                    }
-                  },
-                  "kind": "expression"
-                },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "kind": "binary",
-                        "left": {
-                          "field": "rgb",
-                          "kind": "member",
-                          "object": {
-                            "arguments": [
-                              {
-                                "kind": "identifier",
-                                "name": "screen",
-                                "storage": "local",
-                                "type": "vec2"
-                              }
-                            ],
-                            "kind": "call",
-                            "name": "selectedDiffuse",
-                            "target": "selectedDiffuse__vec2",
-                            "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "kind": "binary",
+                          "left": {
+                            "field": "rgb",
+                            "kind": "member",
+                            "object": {
+                              "arguments": [
+                                {
+                                  "kind": "identifier",
+                                  "name": "screen",
+                                  "storage": "local",
+                                  "type": "vec2"
+                                }
+                              ],
+                              "kind": "call",
+                              "name": "selectedDiffuse",
+                              "target": "selectedDiffuse__vec2",
+                              "type": "vec4"
+                            },
+                            "type": "vec3"
+                          },
+                          "operator": "*",
+                          "right": {
+                            "kind": "literal",
+                            "source": "0.03",
+                            "type": "float",
+                            "value": 0.029999999329447746
                           },
                           "type": "vec3"
                         },
-                        "operator": "*",
-                        "right": {
+                        {
                           "kind": "literal",
-                          "source": "0.03",
+                          "source": "1.0",
                           "type": "float",
-                          "value": 0.029999999329447746
-                        },
-                        "type": "vec3"
-                      },
-                      {
-                        "kind": "literal",
-                        "source": "1.0",
-                        "type": "float",
-                        "value": 1.0
-                      }
-                    ],
-                    "kind": "construct",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                          "value": 1.0
+                        }
+                      ],
+                      "kind": "construct",
+                      "type": "vec4"
+                    }
+                  }
+                },
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -646677,62 +646593,59 @@
                         "kind": "expression"
                       },
                       {
-                        "condition": {
-                          "kind": "binary",
-                          "left": {
+                        "expression": {
+                          "kind": "assignment",
+                          "lvalue": {
                             "kind": "identifier",
-                            "name": "diffuseActive",
-                            "storage": "uniform",
-                            "type": "float"
+                            "name": "outRGBA",
+                            "storage": "global",
+                            "type": "vec4"
                           },
-                          "operator": ">",
-                          "right": {
-                            "kind": "literal",
-                            "source": "0.5",
-                            "type": "float",
-                            "value": 0.5
-                          },
-                          "type": "bool"
-                        },
-                        "else": {
-                          "expression": {
-                            "kind": "assignment",
-                            "lvalue": {
-                              "kind": "identifier",
-                              "name": "outRGBA",
-                              "storage": "global",
-                              "type": "vec4"
+                          "operator": "=",
+                          "type": "vec4",
+                          "value": {
+                            "condition": {
+                              "kind": "binary",
+                              "left": {
+                                "kind": "identifier",
+                                "name": "diffuseActive",
+                                "storage": "uniform",
+                                "type": "float"
+                              },
+                              "operator": ">",
+                              "right": {
+                                "kind": "literal",
+                                "source": "0.5",
+                                "type": "float",
+                                "value": 0.5
+                              },
+                              "type": "bool"
                             },
-                            "operator": "=",
+                            "kind": "conditional",
                             "type": "vec4",
-                            "value": {
+                            "whenFalse": {
                               "kind": "identifier",
                               "name": "base",
                               "storage": "local",
                               "type": "vec4"
+                            },
+                            "whenTrue": {
+                              "arguments": [
+                                {
+                                  "kind": "identifier",
+                                  "name": "candidate",
+                                  "storage": "local",
+                                  "type": "vec2"
+                                }
+                              ],
+                              "kind": "call",
+                              "name": "selectedDiffuse",
+                              "target": "selectedDiffuse__vec2",
+                              "type": "vec4"
                             }
-                          },
-                          "kind": "expression"
+                          }
                         },
-                        "hoistedDeclarations": [],
-                        "kind": "if",
-                        "then": {
-                          "expression": {
-                            "arguments": [
-                              {
-                                "kind": "identifier",
-                                "name": "candidate",
-                                "storage": "local",
-                                "type": "vec2"
-                              }
-                            ],
-                            "kind": "call",
-                            "name": "selectedDiffuse",
-                            "target": "selectedDiffuse__vec2",
-                            "type": "vec4"
-                          },
-                          "kind": "expression"
-                        }
+                        "kind": "expression"
                       },
                       {
                         "expression": {
@@ -646852,62 +646765,59 @@
                         "kind": "expression"
                       },
                       {
-                        "condition": {
-                          "kind": "binary",
-                          "left": {
+                        "expression": {
+                          "kind": "assignment",
+                          "lvalue": {
                             "kind": "identifier",
-                            "name": "diffuseActive",
-                            "storage": "uniform",
-                            "type": "float"
+                            "name": "outRGBA",
+                            "storage": "global",
+                            "type": "vec4"
                           },
-                          "operator": ">",
-                          "right": {
-                            "kind": "literal",
-                            "source": "0.5",
-                            "type": "float",
-                            "value": 0.5
-                          },
-                          "type": "bool"
-                        },
-                        "else": {
-                          "expression": {
-                            "kind": "assignment",
-                            "lvalue": {
-                              "kind": "identifier",
-                              "name": "outRGBA",
-                              "storage": "global",
-                              "type": "vec4"
+                          "operator": "=",
+                          "type": "vec4",
+                          "value": {
+                            "condition": {
+                              "kind": "binary",
+                              "left": {
+                                "kind": "identifier",
+                                "name": "diffuseActive",
+                                "storage": "uniform",
+                                "type": "float"
+                              },
+                              "operator": ">",
+                              "right": {
+                                "kind": "literal",
+                                "source": "0.5",
+                                "type": "float",
+                                "value": 0.5
+                              },
+                              "type": "bool"
                             },
-                            "operator": "=",
+                            "kind": "conditional",
                             "type": "vec4",
-                            "value": {
+                            "whenFalse": {
                               "kind": "identifier",
                               "name": "base",
                               "storage": "local",
                               "type": "vec4"
+                            },
+                            "whenTrue": {
+                              "arguments": [
+                                {
+                                  "kind": "identifier",
+                                  "name": "candidate",
+                                  "storage": "local",
+                                  "type": "vec2"
+                                }
+                              ],
+                              "kind": "call",
+                              "name": "selectedDiffuse",
+                              "target": "selectedDiffuse__vec2",
+                              "type": "vec4"
                             }
-                          },
-                          "kind": "expression"
+                          }
                         },
-                        "hoistedDeclarations": [],
-                        "kind": "if",
-                        "then": {
-                          "expression": {
-                            "arguments": [
-                              {
-                                "kind": "identifier",
-                                "name": "candidate",
-                                "storage": "local",
-                                "type": "vec2"
-                              }
-                            ],
-                            "kind": "call",
-                            "name": "selectedDiffuse",
-                            "target": "selectedDiffuse__vec2",
-                            "type": "vec4"
-                          },
-                          "kind": "expression"
-                        }
+                        "kind": "expression"
                       },
                       {
                         "expression": {
@@ -647028,62 +646938,59 @@
                       "kind": "expression"
                     },
                     {
-                      "condition": {
-                        "kind": "binary",
-                        "left": {
+                      "expression": {
+                        "kind": "assignment",
+                        "lvalue": {
                           "kind": "identifier",
-                          "name": "diffuseActive",
-                          "storage": "uniform",
-                          "type": "float"
+                          "name": "outRGBA",
+                          "storage": "global",
+                          "type": "vec4"
                         },
-                        "operator": ">",
-                        "right": {
-                          "kind": "literal",
-                          "source": "0.5",
-                          "type": "float",
-                          "value": 0.5
-                        },
-                        "type": "bool"
-                      },
-                      "else": {
-                        "expression": {
-                          "kind": "assignment",
-                          "lvalue": {
-                            "kind": "identifier",
-                            "name": "outRGBA",
-                            "storage": "global",
-                            "type": "vec4"
+                        "operator": "=",
+                        "type": "vec4",
+                        "value": {
+                          "condition": {
+                            "kind": "binary",
+                            "left": {
+                              "kind": "identifier",
+                              "name": "diffuseActive",
+                              "storage": "uniform",
+                              "type": "float"
+                            },
+                            "operator": ">",
+                            "right": {
+                              "kind": "literal",
+                              "source": "0.5",
+                              "type": "float",
+                              "value": 0.5
+                            },
+                            "type": "bool"
                           },
-                          "operator": "=",
+                          "kind": "conditional",
                           "type": "vec4",
-                          "value": {
+                          "whenFalse": {
                             "kind": "identifier",
                             "name": "base",
                             "storage": "local",
                             "type": "vec4"
+                          },
+                          "whenTrue": {
+                            "arguments": [
+                              {
+                                "kind": "identifier",
+                                "name": "candidate",
+                                "storage": "local",
+                                "type": "vec2"
+                              }
+                            ],
+                            "kind": "call",
+                            "name": "selectedDiffuse",
+                            "target": "selectedDiffuse__vec2",
+                            "type": "vec4"
                           }
-                        },
-                        "kind": "expression"
+                        }
                       },
-                      "hoistedDeclarations": [],
-                      "kind": "if",
-                      "then": {
-                        "expression": {
-                          "arguments": [
-                            {
-                              "kind": "identifier",
-                              "name": "candidate",
-                              "storage": "local",
-                              "type": "vec2"
-                            }
-                          ],
-                          "kind": "call",
-                          "name": "selectedDiffuse",
-                          "target": "selectedDiffuse__vec2",
-                          "type": "vec4"
-                        },
-                        "kind": "expression"
-                      }
+                      "kind": "expression"
                     },
                     {
                       "expression": {
@@ -654741,67 +654648,64 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "kind": "identifier",
-                    "name": "diffuseActive",
-                    "storage": "uniform",
-                    "type": "float"
+                    "name": "outRGBA",
+                    "storage": "global",
+                    "type": "vec4"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "outRGBA",
-                      "storage": "global",
-                      "type": "vec4"
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "identifier",
+                        "name": "diffuseActive",
+                        "storage": "uniform",
+                        "type": "float"
+                      },
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec4",
-                    "value": {
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "base",
                       "storage": "local",
                       "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "field": "xy",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "outXYZ",
+                            "storage": "global",
+                            "type": "vec4"
+                          },
+                          "type": "vec2"
+                        }
+                      ],
+                      "kind": "call",
+                      "name": "selectedDiffuse",
+                      "target": "selectedDiffuse__vec2",
+                      "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "field": "xy",
-                        "kind": "member",
-                        "object": {
-                          "kind": "identifier",
-                          "name": "outXYZ",
-                          "storage": "global",
-                          "type": "vec4"
-                        },
-                        "type": "vec2"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "selectedDiffuse",
-                    "target": "selectedDiffuse__vec2",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -659014,67 +658918,64 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "kind": "identifier",
-                    "name": "diffuseActive",
-                    "storage": "uniform",
-                    "type": "float"
+                    "name": "outRGBA",
+                    "storage": "global",
+                    "type": "vec4"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "outRGBA",
-                      "storage": "global",
-                      "type": "vec4"
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "identifier",
+                        "name": "diffuseActive",
+                        "storage": "uniform",
+                        "type": "float"
+                      },
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec4",
-                    "value": {
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "base",
                       "storage": "local",
                       "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "field": "xy",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "outXYZ",
+                            "storage": "global",
+                            "type": "vec4"
+                          },
+                          "type": "vec2"
+                        }
+                      ],
+                      "kind": "call",
+                      "name": "selectedDiffuse",
+                      "target": "selectedDiffuse__vec2",
+                      "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "field": "xy",
-                        "kind": "member",
-                        "object": {
-                          "kind": "identifier",
-                          "name": "outXYZ",
-                          "storage": "global",
-                          "type": "vec4"
-                        },
-                        "type": "vec2"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "selectedDiffuse",
-                    "target": "selectedDiffuse__vec2",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -664442,67 +664343,64 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "kind": "identifier",
-                    "name": "diffuseActive",
-                    "storage": "uniform",
-                    "type": "float"
+                    "name": "outRGBA",
+                    "storage": "global",
+                    "type": "vec4"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "outRGBA",
-                      "storage": "global",
-                      "type": "vec4"
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "identifier",
+                        "name": "diffuseActive",
+                        "storage": "uniform",
+                        "type": "float"
+                      },
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec4",
-                    "value": {
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "base",
                       "storage": "local",
                       "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "field": "xy",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "outXYZ",
+                            "storage": "global",
+                            "type": "vec4"
+                          },
+                          "type": "vec2"
+                        }
+                      ],
+                      "kind": "call",
+                      "name": "selectedDiffuse",
+                      "target": "selectedDiffuse__vec2",
+                      "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "field": "xy",
-                        "kind": "member",
-                        "object": {
-                          "kind": "identifier",
-                          "name": "outXYZ",
-                          "storage": "global",
-                          "type": "vec4"
-                        },
-                        "type": "vec2"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "selectedDiffuse",
-                    "target": "selectedDiffuse__vec2",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -667040,67 +666938,64 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "kind": "identifier",
-                    "name": "diffuseActive",
-                    "storage": "uniform",
-                    "type": "float"
+                    "name": "outRGBA",
+                    "storage": "global",
+                    "type": "vec4"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "outRGBA",
-                      "storage": "global",
-                      "type": "vec4"
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "identifier",
+                        "name": "diffuseActive",
+                        "storage": "uniform",
+                        "type": "float"
+                      },
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec4",
-                    "value": {
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "base",
                       "storage": "local",
                       "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "field": "xy",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "outXYZ",
+                            "storage": "global",
+                            "type": "vec4"
+                          },
+                          "type": "vec2"
+                        }
+                      ],
+                      "kind": "call",
+                      "name": "selectedDiffuse",
+                      "target": "selectedDiffuse__vec2",
+                      "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "field": "xy",
-                        "kind": "member",
-                        "object": {
-                          "kind": "identifier",
-                          "name": "outXYZ",
-                          "storage": "global",
-                          "type": "vec4"
-                        },
-                        "type": "vec2"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "selectedDiffuse",
-                    "target": "selectedDiffuse__vec2",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -677699,67 +677594,64 @@
                 "kind": "expression"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
                     "kind": "identifier",
-                    "name": "diffuseActive",
-                    "storage": "uniform",
-                    "type": "float"
+                    "name": "outRGBA",
+                    "storage": "global",
+                    "type": "vec4"
                   },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.5",
-                    "type": "float",
-                    "value": 0.5
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "outRGBA",
-                      "storage": "global",
-                      "type": "vec4"
+                  "operator": "=",
+                  "type": "vec4",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "identifier",
+                        "name": "diffuseActive",
+                        "storage": "uniform",
+                        "type": "float"
+                      },
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.5",
+                        "type": "float",
+                        "value": 0.5
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec4",
-                    "value": {
+                    "whenFalse": {
                       "kind": "identifier",
                       "name": "base",
                       "storage": "local",
                       "type": "vec4"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "field": "xy",
+                          "kind": "member",
+                          "object": {
+                            "kind": "identifier",
+                            "name": "outXYZ",
+                            "storage": "global",
+                            "type": "vec4"
+                          },
+                          "type": "vec2"
+                        }
+                      ],
+                      "kind": "call",
+                      "name": "selectedDiffuse",
+                      "target": "selectedDiffuse__vec2",
+                      "type": "vec4"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "field": "xy",
-                        "kind": "member",
-                        "object": {
-                          "kind": "identifier",
-                          "name": "outXYZ",
-                          "storage": "global",
-                          "type": "vec4"
-                        },
-                        "type": "vec2"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "selectedDiffuse",
-                    "target": "selectedDiffuse__vec2",
-                    "type": "vec4"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
@@ -680986,67 +680878,64 @@
                       "kind": "expression"
                     },
                     {
-                      "condition": {
-                        "kind": "binary",
-                        "left": {
+                      "expression": {
+                        "kind": "assignment",
+                        "lvalue": {
                           "kind": "identifier",
-                          "name": "diffuseActive",
-                          "storage": "uniform",
-                          "type": "float"
+                          "name": "outRGBA",
+                          "storage": "global",
+                          "type": "vec4"
                         },
-                        "operator": ">",
-                        "right": {
-                          "kind": "literal",
-                          "source": "0.5",
-                          "type": "float",
-                          "value": 0.5
-                        },
-                        "type": "bool"
-                      },
-                      "else": {
-                        "expression": {
-                          "kind": "assignment",
-                          "lvalue": {
-                            "kind": "identifier",
-                            "name": "outRGBA",
-                            "storage": "global",
-                            "type": "vec4"
+                        "operator": "=",
+                        "type": "vec4",
+                        "value": {
+                          "condition": {
+                            "kind": "binary",
+                            "left": {
+                              "kind": "identifier",
+                              "name": "diffuseActive",
+                              "storage": "uniform",
+                              "type": "float"
+                            },
+                            "operator": ">",
+                            "right": {
+                              "kind": "literal",
+                              "source": "0.5",
+                              "type": "float",
+                              "value": 0.5
+                            },
+                            "type": "bool"
                           },
-                          "operator": "=",
+                          "kind": "conditional",
                           "type": "vec4",
-                          "value": {
+                          "whenFalse": {
                             "kind": "identifier",
                             "name": "base",
                             "storage": "local",
                             "type": "vec4"
+                          },
+                          "whenTrue": {
+                            "arguments": [
+                              {
+                                "field": "xy",
+                                "kind": "member",
+                                "object": {
+                                  "kind": "identifier",
+                                  "name": "outXYZ",
+                                  "storage": "global",
+                                  "type": "vec4"
+                                },
+                                "type": "vec2"
+                              }
+                            ],
+                            "kind": "call",
+                            "name": "selectedDiffuse",
+                            "target": "selectedDiffuse__vec2",
+                            "type": "vec4"
                           }
-                        },
-                        "kind": "expression"
+                        }
                       },
-                      "hoistedDeclarations": [],
-                      "kind": "if",
-                      "then": {
-                        "expression": {
-                          "arguments": [
-                            {
-                              "field": "xy",
-                              "kind": "member",
-                              "object": {
-                                "kind": "identifier",
-                                "name": "outXYZ",
-                                "storage": "global",
-                                "type": "vec4"
-                              },
-                              "type": "vec2"
-                            }
-                          ],
-                          "kind": "call",
-                          "name": "selectedDiffuse",
-                          "target": "selectedDiffuse__vec2",
-                          "type": "vec4"
-                        },
-                        "kind": "expression"
-                      }
+                      "kind": "expression"
                     },
                     {
                       "expression": {
@@ -917504,49 +917393,51 @@
                 "kind": "declaration"
               },
               {
-                "condition": {
-                  "kind": "binary",
-                  "left": {
-                    "arguments": [
-                      {
-                        "kind": "identifier",
-                        "name": "normal",
-                        "storage": "local",
-                        "type": "vec3"
+                "expression": {
+                  "kind": "assignment",
+                  "lvalue": {
+                    "kind": "identifier",
+                    "name": "normal",
+                    "storage": "local",
+                    "type": "vec3"
+                  },
+                  "operator": "=",
+                  "type": "vec3",
+                  "value": {
+                    "condition": {
+                      "kind": "binary",
+                      "left": {
+                        "arguments": [
+                          {
+                            "kind": "identifier",
+                            "name": "normal",
+                            "storage": "local",
+                            "type": "vec3"
+                          },
+                          {
+                            "kind": "identifier",
+                            "name": "normal",
+                            "storage": "local",
+                            "type": "vec3"
+                          }
+                        ],
+                        "kind": "call",
+                        "name": "dot",
+                        "target": "builtin:dot",
+                        "type": "float"
                       },
-                      {
-                        "kind": "identifier",
-                        "name": "normal",
-                        "storage": "local",
-                        "type": "vec3"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "dot",
-                    "target": "builtin:dot",
-                    "type": "float"
-                  },
-                  "operator": ">",
-                  "right": {
-                    "kind": "literal",
-                    "source": "0.0",
-                    "type": "float",
-                    "value": 0.0
-                  },
-                  "type": "bool"
-                },
-                "else": {
-                  "expression": {
-                    "kind": "assignment",
-                    "lvalue": {
-                      "kind": "identifier",
-                      "name": "normal",
-                      "storage": "local",
-                      "type": "vec3"
+                      "operator": ">",
+                      "right": {
+                        "kind": "literal",
+                        "source": "0.0",
+                        "type": "float",
+                        "value": 0.0
+                      },
+                      "type": "bool"
                     },
-                    "operator": "=",
+                    "kind": "conditional",
                     "type": "vec3",
-                    "value": {
+                    "whenFalse": {
                       "arguments": [
                         {
                           "kind": "literal",
@@ -917569,29 +917460,24 @@
                       ],
                       "kind": "construct",
                       "type": "vec3"
+                    },
+                    "whenTrue": {
+                      "arguments": [
+                        {
+                          "kind": "identifier",
+                          "name": "normal",
+                          "storage": "local",
+                          "type": "vec3"
+                        }
+                      ],
+                      "kind": "call",
+                      "name": "normalize",
+                      "target": "builtin:normalize",
+                      "type": "vec3"
                     }
-                  },
-                  "kind": "expression"
+                  }
                 },
-                "hoistedDeclarations": [],
-                "kind": "if",
-                "then": {
-                  "expression": {
-                    "arguments": [
-                      {
-                        "kind": "identifier",
-                        "name": "normal",
-                        "storage": "local",
-                        "type": "vec3"
-                      }
-                    ],
-                    "kind": "call",
-                    "name": "normalize",
-                    "target": "builtin:normalize",
-                    "type": "vec3"
-                  },
-                  "kind": "expression"
-                }
+                "kind": "expression"
               },
               {
                 "expression": {
