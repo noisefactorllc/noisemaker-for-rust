@@ -1175,6 +1175,42 @@ struct IterationExecution {
     chain_accum: Option<Surface>,
 }
 
+fn apply_particle_surface_forwarding(
+    definition: &EffectDefinition,
+    explicit_params: &[String],
+    inputs: &mut BTreeMap<String, Surface>,
+    particle_surfaces: &mut BTreeMap<String, Surface>,
+) {
+    let is_particle_emitter = definition.textures.contains_key("global_xyz");
+    if is_particle_emitter {
+        particle_surfaces.clear();
+        for name in ["heightTex", "diffuseTex"] {
+            if definition
+                .params
+                .get(name)
+                .is_some_and(|spec| spec.parameter_type == "surface")
+            {
+                if let Some(surface) = inputs.get(name) {
+                    particle_surfaces.insert(name.to_string(), surface.clone());
+                }
+            }
+        }
+    } else {
+        for name in ["heightTex", "diffuseTex"] {
+            if !explicit_params.iter().any(|p| p == name)
+                && definition
+                    .params
+                    .get(name)
+                    .is_some_and(|spec| spec.parameter_type == "surface")
+            {
+                if let Some(surface) = particle_surfaces.get(name) {
+                    inputs.insert(name.to_string(), surface.clone());
+                }
+            }
+        }
+    }
+}
+
 fn execute_iteration_group(
     steps: &[RenderStep],
     group_input: &ChainBundle,
@@ -1311,6 +1347,7 @@ fn execute_iteration_group(
     let mut final_output = group_input.clone();
     run_group_frames(count, options.time, |frame| {
         let mut step_input = group_input.clone();
+        let mut particle_surfaces = BTreeMap::<String, Surface>::new();
         for (index, step) in steps.iter().enumerate() {
             let RenderStep::Effect {
                 effect_id,
@@ -1382,6 +1419,12 @@ fn execute_iteration_group(
                     &mut inputs,
                 );
             }
+            apply_particle_surface_forwarding(
+                definition,
+                explicit_params,
+                &mut inputs,
+                &mut particle_surfaces,
+            );
             let iteration_options = RenderOptions {
                 time: frame.time,
                 frame: frame.frame,
@@ -2458,5 +2501,67 @@ mod cache_tests {
         assert!(
             matches!(error, RenderError::MissingDrawOp { key, .. } if key == "points/missingScatterIter:deposit")
         );
+    }
+
+    #[test]
+    fn particle_surface_forwarding_propagates_overrides_and_resets() {
+        let catalog = effect_catalog().unwrap();
+        let emitter: EffectDefinition = serde_json::from_value(serde_json::json!({
+            "namespace": "render",
+            "func": "pointsEmit",
+            "kind": "filter",
+            "domain": "image",
+            "params": {
+                "heightTex": { "type": "surface", "default": "none" },
+                "diffuseTex": { "type": "surface", "default": "none" }
+            },
+            "paramNames": ["heightTex", "diffuseTex"],
+            "textures": { "global_xyz": { "width": 4, "height": 4 } },
+            "passes": []
+        }))
+        .unwrap();
+        let behavior = &catalog.effects["points/flow"];
+
+        let s1 = Surface::from_f32(1, 1, vec![1.0, 0.0, 0.0, 1.0]).unwrap();
+        let s2 = Surface::from_f32(1, 1, vec![0.0, 1.0, 0.0, 1.0]).unwrap();
+        let s3 = Surface::from_f32(1, 1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let cur = Surface::from_f32(1, 1, vec![0.5, 0.5, 0.5, 1.0]).unwrap();
+
+        let mut forwarded = BTreeMap::new();
+        let mut emit_inputs = BTreeMap::from([
+            ("heightTex".into(), s1.clone()),
+            ("diffuseTex".into(), s2.clone()),
+        ]);
+        super::apply_particle_surface_forwarding(
+            &emitter,
+            &["heightTex".into(), "diffuseTex".into()],
+            &mut emit_inputs,
+            &mut forwarded,
+        );
+        assert_eq!(forwarded["heightTex"].data(), s1.data());
+        assert_eq!(forwarded["diffuseTex"].data(), s2.data());
+
+        // Downstream behavior without explicit args inherits emitter surfaces even over default inputTex.
+        let mut beh0 = BTreeMap::from([("heightTex".into(), cur.clone())]);
+        super::apply_particle_surface_forwarding(behavior, &[], &mut beh0, &mut forwarded);
+        assert_eq!(beh0["heightTex"].data(), s1.data());
+        assert_eq!(beh0["diffuseTex"].data(), s2.data());
+
+        // Explicit override replaces heightTex without leaking to subsequent siblings.
+        let mut beh1 = BTreeMap::from([("heightTex".into(), s3.clone())]);
+        super::apply_particle_surface_forwarding(behavior, &["heightTex".into()], &mut beh1, &mut forwarded);
+        assert_eq!(beh1["heightTex"].data(), s3.data());
+        assert_eq!(beh1["diffuseTex"].data(), s2.data());
+
+        // Explicit none suppresses inheritance for heightTex while keeping diffuseTex.
+        let mut beh2 = BTreeMap::new();
+        super::apply_particle_surface_forwarding(behavior, &["heightTex".into()], &mut beh2, &mut forwarded);
+        assert!(!beh2.contains_key("heightTex"));
+        assert_eq!(beh2["diffuseTex"].data(), s2.data());
+
+        // Second emitter with unset surfaces clears forwarded state.
+        let mut emit2 = BTreeMap::new();
+        super::apply_particle_surface_forwarding(&emitter, &[], &mut emit2, &mut forwarded);
+        assert!(forwarded.is_empty());
     }
 }

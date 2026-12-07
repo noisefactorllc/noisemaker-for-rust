@@ -861,7 +861,7 @@ fn a_subchain_that_the_authority_rejects_still_fails() {
             "Expected effect or IO function name",
         ),
         (
-            "shaders 1\nsearch synth, filter\nnoise(seed: 1).subchain() { .noise() }.write(o0)\nrender(o0)\n",
+            "search synth, filter\nshaders 1\nnoise(seed: 1).subchain() { .noise() }.write(o0)\nrender(o0)\n",
             "Generator synth/noise must begin a chain",
         ),
         (
