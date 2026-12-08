@@ -2771,11 +2771,11 @@ mod cache_tests {
             }),
             serde_json::json!({
                 "namespace": "points", "func": "v2Flow", "kind": "filter", "domain": "image",
-                "tiling": "none", "params": {}, "paramNames": [], "textures": {}, "passes": []
+                "tiling": "none", "tilingReason": "stateful", "params": {}, "paramNames": [], "textures": {}, "passes": []
             }),
             serde_json::json!({
                 "namespace": "render", "func": "v2Render", "kind": "filter", "domain": "image",
-                "loopLevel": "frame", "params": {}, "paramNames": [], "textures": {}, "passes": []
+                "loopLevel": "noise", "params": {}, "paramNames": [], "textures": {}, "passes": []
             }),
         ] {
             let def: EffectDefinition = serde_json::from_value(non_inferred_val).unwrap();
@@ -2795,8 +2795,8 @@ mod cache_tests {
             "cooperatingGroups": [
                 {"group": "particles", "role": "reader-writer", "resources": {"global_xyz": "read-write"}}
             ],
-            "tiling": "seamless",
-            "loopLevel": "frame"
+            "tiling": "exact",
+            "loopLevel": "exact"
         }))
         .unwrap();
         assert!(cooperating_group_for(&with_meta, "global_xyz").is_some());
@@ -2806,8 +2806,8 @@ mod cache_tests {
             "global_flow_base_color",
             false
         ));
-        assert_eq!(with_meta.tiling, Some(serde_json::json!("seamless")));
-        assert_eq!(with_meta.loop_level, Some(serde_json::json!("frame")));
+        assert_eq!(with_meta.tiling, Some(serde_json::json!("exact")));
+        assert_eq!(with_meta.loop_level, Some(serde_json::json!("exact")));
 
         // End-to-end 2.x iteration group with spatially varying noise() input:
         // shared trio stays in execution.shared while private behavior/renderer

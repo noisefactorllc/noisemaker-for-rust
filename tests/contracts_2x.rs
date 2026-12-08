@@ -408,6 +408,62 @@ fn portable_v2_admission_accepts_v2_and_legacy_and_refuses_v1_and_future() {
         )
         .is_err()
     );
+
+    // Authoritative tiling-spec and loopLevel validation.
+    assert!(
+        assert_supported_portable_definition(
+            &json!({
+                "format": "noisemaker-portable-effect",
+                "version": 2,
+                "tiling": "overlap",
+                "samplingRadius": {
+                    "max": [
+                        { "px": 4, "renderScale": true },
+                        { "param": "radius", "scale": 1.5, "add": 1, "min": 0, "max": 16, "abs": true, "renderScale": true }
+                    ]
+                },
+                "loopLevel": "noise",
+                "globals": { "radius": { "type": "float", "default": 2 } }
+            }),
+            "user/ok_overlap"
+        )
+        .is_ok()
+    );
+    assert!(
+        assert_supported_portable_definition(
+            &json!({
+                "format": "noisemaker-portable-effect",
+                "version": 2,
+                "tiling": "none",
+                "tilingReason": "stateful",
+                "loopLevel": "exact"
+            }),
+            "user/ok_none"
+        )
+        .is_ok()
+    );
+    for bad in [
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "seamless" }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap" }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap", "samplingRadius": 1, "tilingReason": "nope" }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap", "samplingRadius": -1 }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap", "samplingRadius": {} }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap", "globals": { "r": { "type": "float" } }, "samplingRadius": { "px": 2, "param": "r" } }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap", "globals": { "r": { "type": "float" } }, "samplingRadius": { "param": "missing" } }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap", "globals": { "r": { "type": "float" } }, "samplingRadius": { "param": "r", "min": 5, "max": 2 } }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "overlap", "samplingRadius": { "max": [] } }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "exact", "samplingRadius": 2 }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "exact", "tilingReason": "nope" }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "none" }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "tiling": "none", "tilingReason": "stateful", "samplingRadius": 1 }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "samplingRadius": 1 }),
+        json!({ "format": "noisemaker-portable-effect", "version": 2, "loopLevel": "frame" }),
+    ] {
+        assert!(
+            assert_supported_portable_definition(&bad, "user/bad_tiling").is_err(),
+            "expected refusal for {bad}"
+        );
+    }
 }
 
 #[test]
