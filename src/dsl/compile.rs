@@ -1818,6 +1818,7 @@ fn normalize_arguments(
                 &mut surface_params,
                 loc,
                 uses_authored_precision(definition),
+                false,
                 true,
             )?;
         }
@@ -1898,6 +1899,7 @@ fn normalize_arguments(
             &argument.loc,
             uses_authored_precision(definition),
             argument.from_string,
+            false,
         )?;
     }
     for name in &definition.param_names {
@@ -1972,6 +1974,7 @@ fn apply_parameter(
     loc: &Location,
     keep_precision: bool,
     from_string: bool,
+    is_default: bool,
 ) -> Result<(), DslError> {
     let fail = |message: String| DslError::new(format!("Parameter {name:?} {message}"), loc);
     // An `osc(...)` automation value (numeric params only, matching upstream's
@@ -1981,6 +1984,42 @@ fn apply_parameter(
         if matches!(spec.parameter_type.as_str(), "float" | "int") {
             params.insert(name.into(), ParamValue::Automation(descriptor.clone()));
             return Ok(());
+        }
+    }
+    // A quoted string literal, directly or through a let binding, is valid only
+    // on a `string` parameter. The pinned validator rejects it on every other
+    // typed parameter; a declared default is never a quoted literal, so it
+    // passes here.
+    if from_string && !is_default {
+        let rejection = match spec.parameter_type.as_str() {
+            "int" | "float" => Some(format!(
+                "String literal not allowed for numeric parameter '{name}' - strings are only valid for type: \"string\" parameters"
+            )),
+            "member" | "enum" => Some(format!(
+                "String literal not allowed for member/enum parameter '{name}'"
+            )),
+            "palette" => Some(format!(
+                "String literal not allowed for palette parameter '{name}'"
+            )),
+            "color" => Some(format!(
+                "String literal not allowed for color parameter '{name}'"
+            )),
+            "surface" => Some(format!(
+                "String literal not allowed for surface parameter '{name}'"
+            )),
+            "volume" => Some(format!(
+                "String literal not allowed for volume parameter '{name}'"
+            )),
+            "geometry" => Some(format!(
+                "String literal not allowed for geometry parameter '{name}'"
+            )),
+            _ => None,
+        };
+        if let Some(message) = rejection {
+            return Err(DslError {
+                code: Some("S001"),
+                ..DslError::new(message, loc)
+            });
         }
     }
     match spec.parameter_type.as_str() {
@@ -2084,15 +2123,29 @@ fn apply_parameter(
             let Evaluated::String(value) = value else {
                 return Err(fail("must be a string".into()));
             };
-            if from_string {
+            if from_string || is_default {
                 let normalized = resolve_string_choice(name, spec, &value)
                     .map_err(|message| DslError::new(message, loc))?;
                 params.insert(name.into(), ParamValue::String(normalized));
                 return Ok(());
             }
             // A bare name is a member expression or a non-key identifier,
-            // which the pinned validator refuses on a string parameter.
+            // which the pinned validator refuses on a string parameter. A
+            // plain identifier without choices takes the reference's own
+            // S001 diagnostic: "String parameter '<name>' requires a quoted
+            // string literal, got Ident".
             let Some(choices) = spec.metadata.get("choices").and_then(JsonValue::as_object) else {
+                if !value.contains('.') {
+                    return Err(DslError {
+                        code: Some("S001"),
+                        ..DslError::new(
+                            format!(
+                                "String parameter '{name}' requires a quoted string literal, got Ident"
+                            ),
+                            loc,
+                        )
+                    });
+                }
                 return Err(fail("requires a quoted string literal".into()));
             };
             if value.contains('.') {

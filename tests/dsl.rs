@@ -2393,3 +2393,103 @@ fn string_parameters_with_choices_resolve_valid_values_and_reject_unknowns() {
         );
     }
 }
+
+// A quoted string literal is valid only on a `string` parameter. The pinned
+// validator rejects it on every other typed parameter, directly or through a
+// let binding.
+#[test]
+fn quoted_string_literals_reject_on_typed_parameters() {
+    let compile = |source: &str| compile_dsl(source, "typing.dsl");
+    let cases = [
+        (
+            "search synth\nnoise(type: \"simplex\").write(o0)\nrender(o0)\n",
+            "String literal not allowed for numeric parameter 'type'",
+        ),
+        (
+            "search synth\nnoise(scaleX: \"1.5\").write(o0)\nrender(o0)\n",
+            "String literal not allowed for numeric parameter 'scaleX'",
+        ),
+        (
+            "search synth\nlet t = \"simplex\"\nnoise(type: t).write(o0)\nrender(o0)\n",
+            "String literal not allowed for numeric parameter 'type'",
+        ),
+        (
+            "search synth\nlet s = \"1.5\"\nnoise(scaleX: s).write(o0)\nrender(o0)\n",
+            "String literal not allowed for numeric parameter 'scaleX'",
+        ),
+        (
+            "search synth, filter\nnoise().channel(channel: \"r\").write(o0)\nrender(o0)\n",
+            "String literal not allowed for member/enum parameter 'channel'",
+        ),
+        (
+            "search synth\nsolid(color: \"#ff0000\").write(o0)\nrender(o0)\n",
+            "String literal not allowed for color parameter 'color'",
+        ),
+        (
+            "search synth, filter\nnoise().lighting(heightMap: \"inputTex\").write(o0)\nrender(o0)\n",
+            "String literal not allowed for surface parameter 'heightMap'",
+        ),
+        (
+            "search synth3d, render\ncellularAutomata3d(source: \"vol1\", geoSource: geo1, volumeSize: x16).render3d().write(o0)\nrender(o0)\n",
+            "String literal not allowed for volume parameter 'source'",
+        ),
+        (
+            "search synth3d, render\ncellularAutomata3d(source: vol1, geoSource: \"geo1\", volumeSize: x16).render3d().write(o0)\nrender(o0)\n",
+            "String literal not allowed for geometry parameter 'geoSource'",
+        ),
+        (
+            "search synth\nnoise(scaleX: osc(type: \"sine\")).write(o0)\nrender(o0)\n",
+            "String literal not allowed for osc() type: 'sine'",
+        ),
+        (
+            "search synth\nlet s = \"sine\"\nnoise(scaleX: osc(type: s)).write(o0)\nrender(o0)\n",
+            "String literal not allowed for osc() type: 'sine'",
+        ),
+    ];
+    for (source, needle) in cases {
+        let error = compile(source).unwrap_err();
+        assert_eq!(error.code, Some("S001"), "{source}: {error}");
+        assert!(error.message.contains(needle), "{source}: {error}");
+    }
+}
+
+// Bare identifiers keep resolving on choice, member, surface, volume, geometry
+// and float-choice parameters, and unquoted colors stay valid.
+#[test]
+fn bare_identifiers_still_resolve_on_choice_and_reference_parameters() {
+    let compile = |source: &str| compile_dsl(source, "typing.dsl");
+    for source in [
+        "search synth\nnoise(type: simplex).write(o0)\nrender(o0)\n",
+        "search synth\nsolid(color: #ff0000).write(o0)\nrender(o0)\n",
+        "search synth, filter\nnoise().channel(channel: r).write(o0)\nrender(o0)\n",
+        "search synth, filter\nnoise().palette(rotation: fwd).write(o0)\nrender(o0)\n",
+        "search synth, filter\nnoise().lighting(heightMap: inputTex).write(o0)\nrender(o0)\n",
+        "search synth, filter\nsolid().text(text: \"hi\", justify: center).write(o0)\nrender(o0)\n",
+        "search synth3d, render\ncellularAutomata3d(source: vol1, geoSource: geo1, volumeSize: x16).render3d().write(o0)\nrender(o0)\n",
+    ] {
+        compile(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+// A bare identifier on a string parameter without choices takes the pinned
+// validator's own diagnostic: S001 with "got Ident". `filter/text.text` and
+// `filter/text.style` declare no choices.
+#[test]
+fn bare_identifiers_on_choice_less_string_parameters_take_the_reference_diagnostic() {
+    let compile = |args: &str| {
+        compile_dsl(
+            &format!("search synth, filter\nsolid().text({args}).write(o0)\nrender(o0)\n"),
+            "text_bare.dsl",
+        )
+    };
+    for (args, name) in [("text: hello", "text"), ("style: italic", "style")] {
+        let error = compile(args).unwrap_err();
+        assert_eq!(error.code, Some("S001"), "{args}: {error}");
+        assert!(
+            error.message.contains(&format!(
+                "String parameter '{name}' requires a quoted string literal, got Ident"
+            )),
+            "{args}: {error}"
+        );
+    }
+}
