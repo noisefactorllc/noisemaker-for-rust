@@ -2829,7 +2829,23 @@ mod cache_tests {
             time: 0.0,
             ..RenderOptions::default()
         };
-        let input_surface = Surface::new(8, 8).unwrap();
+        let input_surface = super::render_effect(
+            "synth/noise",
+            &BTreeMap::from([
+                ("seed".into(), ParamValue::Int(1)),
+                ("speed".into(), ParamValue::Float(0.0)),
+            ]),
+            &BTreeMap::new(),
+            &options,
+        )
+        .unwrap();
+        assert!(
+            input_surface
+                .data()
+                .chunks_exact(4)
+                .any(|px| px[0] != input_surface.data()[0]),
+            "flow() input noise surface must be spatially varying"
+        );
         let input_bundle = ChainBundle {
             image: Some(input_surface),
             ..ChainBundle::default()
