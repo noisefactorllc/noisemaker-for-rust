@@ -78,6 +78,14 @@ pub struct EffectDefinition {
     pub starter: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub param_aliases: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooperating_groups: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiling: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_level: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

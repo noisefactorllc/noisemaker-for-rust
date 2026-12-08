@@ -1,5 +1,6 @@
-use crate::catalog::{EffectCatalog, effect_catalog};
+use crate::catalog::{EffectCatalog, EffectDefinition, effect_catalog};
 use crate::param::ParamValue;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -55,6 +56,84 @@ pub fn is_particle_state_name(name: &str) -> bool {
             .is_some_and(|middle| {
                 !middle.is_empty() && middle.bytes().all(|byte| byte.is_ascii_lowercase())
             }))
+}
+
+#[must_use]
+pub fn cooperating_group_for<'a>(
+    definition: &'a EffectDefinition,
+    tex_name: &str,
+) -> Option<&'a Value> {
+    let groups = definition.cooperating_groups.as_ref()?;
+    groups.iter().find(|entry| {
+        entry
+            .get("resources")
+            .and_then(Value::as_object)
+            .is_some_and(|resources| resources.contains_key(tex_name))
+    })
+}
+
+fn is_legacy_mesh_global_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("global_mesh") else {
+        return false;
+    };
+    let Some((digits, suffix)) = rest.split_once('_') else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && matches!(suffix, "positions" | "normals")
+}
+
+fn allows_legacy_builtin_group_inference(definition: &EffectDefinition) -> bool {
+    if definition.cooperating_groups.is_some()
+        || definition.format.is_some()
+        || definition.tiling.is_some()
+        || definition.loop_level.is_some()
+    {
+        return false;
+    }
+    matches!(definition.namespace.as_str(), "points" | "render")
+}
+
+/// Returns true iff `tex_name` is shared across steps in an iteration group.
+///
+/// In 2.x, only declared `cooperatingGroups` resources — or, strictly for
+/// pre-metadata built-in `points`/`render` definitions lacking 2.x metadata,
+/// the shared particle trio (`global_xyz`/`global_vel`/`global_rgba`), loop
+/// accumulator `global_accum` (on `loopRole` begin/end), and
+/// `global_mesh<N>_{positions,normals}` — are shared. Native 2.x, Portable v2,
+/// `user`, and unrelated definitions never share `global_*` textures by
+/// coincidental name, and private behavior/renderer globals such as
+/// `global_flow_base_color`, `global_life_data`, and `global_points_trail`
+/// remain isolated per step instance. Under `shaders 1*` legacy editions,
+/// legacy particle globals keep their 1.x group-sharing behavior.
+#[must_use]
+pub fn is_shared_global_texture(
+    definition: &EffectDefinition,
+    tex_name: &str,
+    legacy_1x: bool,
+) -> bool {
+    if !tex_name.starts_with("global_") {
+        return false;
+    }
+    if legacy_1x {
+        return tex_name == "global_accum"
+            || is_particle_state_name(tex_name)
+            || is_legacy_mesh_global_name(tex_name);
+    }
+    if definition.cooperating_groups.is_some() {
+        return cooperating_group_for(definition, tex_name).is_some();
+    }
+    if !allows_legacy_builtin_group_inference(definition) {
+        return false;
+    }
+    if matches!(tex_name, "global_xyz" | "global_vel" | "global_rgba") {
+        return true;
+    }
+    if tex_name == "global_accum" {
+        return matches!(definition.loop_role.as_deref(), Some("begin" | "end"));
+    }
+    is_legacy_mesh_global_name(tex_name)
 }
 
 // An animated image generator: a non-iterated image generator whose speed

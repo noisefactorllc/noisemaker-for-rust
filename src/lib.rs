@@ -43,7 +43,8 @@ pub use external_input::{
 };
 pub use iteration::{
     ITERATION_DELTA_TIME, IterationError, IterationFrame, IterationGroup, IterationStep,
-    compute_iteration_groups, is_particle_state_name, iteration_schedule, wrap01,
+    compute_iteration_groups, cooperating_group_for, is_particle_state_name,
+    is_shared_global_texture, iteration_schedule, wrap01,
 };
 pub use overlay::render_overlay;
 pub use param::ParamValue;

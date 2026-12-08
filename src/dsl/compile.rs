@@ -1664,6 +1664,10 @@ mod tests {
                 "alias".to_string(),
                 "canonical".to_string(),
             )])),
+            cooperating_groups: None,
+            format: None,
+            tiling: None,
+            loop_level: None,
         }
     }
 

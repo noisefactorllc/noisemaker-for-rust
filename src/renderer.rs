@@ -11,7 +11,7 @@ use crate::dsl::{DslError, RenderPlan, RenderStep, SurfaceBinding, compile_dsl};
 use crate::external_input::{ExternalInputs, MeshData, empty_mesh_data, flip_rgba_rows};
 use crate::iteration::{
     IterationStep, compute_iteration_groups_with_catalog, is_particle_state_name,
-    iteration_schedule,
+    is_shared_global_texture, iteration_schedule,
 };
 use crate::pass_runner::{
     RESERVED_FEEDBACK_RESOURCE, apply_pass_uniform_aliases, canonical_uniforms,
@@ -1378,8 +1378,9 @@ fn execute_iteration_group(
         let RenderStep::Effect { effect_id, .. } = step else {
             continue;
         };
-        for (name, spec) in &catalog.effects[effect_id].textures {
-            if is_particle_state_name(name) {
+        let definition = &catalog.effects[effect_id];
+        for (name, spec) in &definition.textures {
+            if is_shared_global_texture(definition, name, legacy_1x) {
                 declared_particle_textures
                     .entry(name.clone())
                     .or_insert_with(|| spec.clone());
@@ -1454,9 +1455,12 @@ fn execute_iteration_group(
                 &declared_particle_textures,
                 &mut shared,
                 options,
+                legacy_1x,
             )?;
             for (name, surface) in &shared {
-                states[index].insert(name.clone(), surface.clone());
+                if is_shared_global_texture(definition, name, legacy_1x) {
+                    states[index].insert(name.clone(), surface.clone());
+                }
             }
             let mut inputs = BTreeMap::new();
             if let Some(image) = &step_input.image {
@@ -1518,7 +1522,7 @@ fn execute_iteration_group(
                 *inline_starter,
             )?;
             for (name, surface) in &states[index] {
-                if is_particle_state_name(name) || name == "global_accum" {
+                if is_shared_global_texture(definition, name, legacy_1x) {
                     shared.insert(name.clone(), surface.clone());
                 }
             }
@@ -1610,12 +1614,13 @@ fn ensure_group_particle_resources(
     declared_textures: &BTreeMap<String, serde_json::Value>,
     shared: &mut BTreeMap<String, Surface>,
     options: &RenderOptions,
+    legacy_1x: bool,
 ) -> Result<(), RenderError> {
     let referenced = effect
         .passes
         .iter()
         .flat_map(|pass| pass.inputs.values().chain(pass.outputs.values()))
-        .filter(|name| is_particle_state_name(name))
+        .filter(|name| *name != "global_accum" && is_shared_global_texture(effect, name, legacy_1x))
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
     for name in referenced {
@@ -1989,6 +1994,10 @@ mod cache_tests {
             output_geo: None,
             loop_role: None,
             param_aliases: None,
+            cooperating_groups: None,
+            format: None,
+            tiling: None,
+            loop_level: None,
         }
     }
 
@@ -2184,6 +2193,7 @@ mod cache_tests {
             &BTreeMap::new(),
             &mut shared,
             &RenderOptions::default(),
+            true,
         )
         .unwrap();
         for name in [
@@ -2228,6 +2238,7 @@ mod cache_tests {
             &BTreeMap::new(),
             &mut shared,
             &RenderOptions::default(),
+            true,
         )
         .unwrap();
         assert_eq!(shared["global_xyz"].data().as_ptr(), allocation);
@@ -2252,6 +2263,7 @@ mod cache_tests {
             &BTreeMap::new(),
             &mut default_shared,
             &RenderOptions::default(),
+            false,
         )
         .unwrap();
         assert_eq!(
@@ -2670,5 +2682,177 @@ mod cache_tests {
         let mut emit2 = BTreeMap::new();
         super::apply_particle_surface_forwarding(&emitter, &[], &mut emit2, &mut forwarded);
         assert!(forwarded.is_empty());
+    }
+
+    #[test]
+    fn two_x_isolates_private_particle_globals_and_deserializes_metadata() {
+        use crate::iteration::{cooperating_group_for, is_shared_global_texture};
+        let catalog = effect_catalog().unwrap();
+        let shaders = shader_bundle().unwrap();
+        let flow_def = &catalog.effects["points/flow"];
+        let render_def = &catalog.effects["render/pointsRender"];
+        let loop_begin_def = &catalog.effects["render/loopBegin"];
+        let loop_end_def = &catalog.effects["render/loopEnd"];
+        let mesh_render_def = &catalog.effects["render/meshRender"];
+
+        for shared_name in ["global_xyz", "global_vel", "global_rgba"] {
+            assert!(is_shared_global_texture(flow_def, shared_name, false));
+            assert!(is_shared_global_texture(render_def, shared_name, false));
+        }
+        assert!(is_shared_global_texture(
+            loop_begin_def,
+            "global_accum",
+            false
+        ));
+        assert!(is_shared_global_texture(
+            loop_end_def,
+            "global_accum",
+            false
+        ));
+        assert!(!is_shared_global_texture(flow_def, "global_accum", false));
+        assert!(is_shared_global_texture(
+            mesh_render_def,
+            "global_mesh0_positions",
+            false
+        ));
+        assert!(is_shared_global_texture(
+            mesh_render_def,
+            "global_mesh0_normals",
+            false
+        ));
+
+        for private_name in [
+            "global_flow_base_color",
+            "global_life_data",
+            "global_points_trail",
+        ] {
+            assert!(!is_shared_global_texture(flow_def, private_name, false));
+            assert!(!is_shared_global_texture(render_def, private_name, false));
+            assert!(is_shared_global_texture(flow_def, private_name, true));
+        }
+
+        // Admitted Portable v2 user definition without cooperatingGroups must NOT share by name.
+        let user_v2_json = serde_json::json!({
+            "namespace": "user",
+            "func": "first",
+            "kind": "filter",
+            "domain": "image",
+            "format": "noisemaker-portable-effect",
+            "version": 2,
+            "params": {},
+            "paramNames": [],
+            "textures": {"global_accum": {"width": "screen", "height": "screen"}},
+            "passes": []
+        });
+        crate::portable::assert_supported_portable_definition(&user_v2_json, "user/first").unwrap();
+        let user_v2_no_groups: EffectDefinition = serde_json::from_value(user_v2_json).unwrap();
+        for name in ["global_accum", "global_xyz", "global_mesh0_positions"] {
+            assert!(!is_shared_global_texture(&user_v2_no_groups, name, false));
+        }
+        let mut user_v2_empty = user_v2_no_groups.clone();
+        user_v2_empty.cooperating_groups = Some(Vec::new());
+        assert!(!is_shared_global_texture(
+            &user_v2_empty,
+            "global_accum",
+            false
+        ));
+
+        // Native 2.x definitions carrying format/tiling/loopLevel and unrelated namespaces
+        // never infer legacy groups without explicit cooperatingGroups.
+        for non_inferred_val in [
+            serde_json::json!({
+                "namespace": "filter", "func": "custom", "kind": "filter", "domain": "image",
+                "params": {}, "paramNames": [], "textures": {"global_accum": {}}, "passes": []
+            }),
+            serde_json::json!({
+                "namespace": "render", "func": "v2Loop", "kind": "filter", "domain": "image",
+                "loopRole": "begin", "format": "noisemaker-portable-effect",
+                "params": {}, "paramNames": [], "textures": {}, "passes": []
+            }),
+            serde_json::json!({
+                "namespace": "points", "func": "v2Flow", "kind": "filter", "domain": "image",
+                "tiling": "none", "params": {}, "paramNames": [], "textures": {}, "passes": []
+            }),
+            serde_json::json!({
+                "namespace": "render", "func": "v2Render", "kind": "filter", "domain": "image",
+                "loopLevel": "frame", "params": {}, "paramNames": [], "textures": {}, "passes": []
+            }),
+        ] {
+            let def: EffectDefinition = serde_json::from_value(non_inferred_val).unwrap();
+            assert!(!is_shared_global_texture(&def, "global_accum", false));
+            assert!(!is_shared_global_texture(&def, "global_xyz", false));
+        }
+
+        let with_meta: EffectDefinition = serde_json::from_value(serde_json::json!({
+            "namespace": "points",
+            "func": "custom",
+            "kind": "filter",
+            "domain": "image",
+            "params": {},
+            "paramNames": [],
+            "textures": {},
+            "passes": [],
+            "cooperatingGroups": [
+                {"group": "particles", "role": "reader-writer", "resources": {"global_xyz": "read-write"}}
+            ],
+            "tiling": "seamless",
+            "loopLevel": "frame"
+        }))
+        .unwrap();
+        assert!(cooperating_group_for(&with_meta, "global_xyz").is_some());
+        assert!(is_shared_global_texture(&with_meta, "global_xyz", false));
+        assert!(!is_shared_global_texture(
+            &with_meta,
+            "global_flow_base_color",
+            false
+        ));
+        assert_eq!(with_meta.tiling, Some(serde_json::json!("seamless")));
+        assert_eq!(with_meta.loop_level, Some(serde_json::json!("frame")));
+
+        // End-to-end 2.x iteration group with spatially varying noise() input:
+        // shared trio stays in execution.shared while private behavior/renderer
+        // buffers stay isolated per step and absent from execution.shared.
+        let plan = crate::dsl::compile_dsl(
+            "search synth, render, points\n\
+             noise(seed: 1, speed: 0).pointsEmit(stateSize: 64, iterationCount: 2)\
+             .flow().flow().pointsRender().pointsRender().write(o0)\n\
+             render(o0)\n",
+            "isolation.dsl",
+        )
+        .unwrap();
+        let steps = &plan.chains[0].steps;
+        let particle_steps = &steps[1..6];
+        let options = RenderOptions {
+            width: 8,
+            height: 8,
+            seed: 1,
+            time: 0.0,
+            ..RenderOptions::default()
+        };
+        let input_surface = Surface::new(8, 8).unwrap();
+        let input_bundle = ChainBundle {
+            image: Some(input_surface),
+            ..ChainBundle::default()
+        };
+        let surfaces = BTreeMap::new();
+        let mut cache = CpuTextureCache::new(64 * 1024 * 1024);
+        let exec_2x = execute_iteration_group(
+            particle_steps,
+            &input_bundle,
+            &surfaces,
+            &options,
+            &mut cache,
+            None,
+            catalog,
+            shaders,
+            false,
+        )
+        .unwrap();
+        assert!(exec_2x.shared.contains_key("global_xyz"));
+        assert!(exec_2x.shared.contains_key("global_vel"));
+        assert!(exec_2x.shared.contains_key("global_rgba"));
+        assert!(!exec_2x.shared.contains_key("global_flow_base_color"));
+        assert!(!exec_2x.shared.contains_key("global_points_trail"));
+        assert_eq!(exec_2x.bundle.image.as_ref().unwrap().width(), 8);
     }
 }
