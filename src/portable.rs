@@ -44,7 +44,8 @@ fn validate_sampling_radius(
     } else {
         None
     };
-    let form_count = usize::from(has_px) + usize::from(has_param) + usize::from(combine_key.is_some());
+    let form_count =
+        usize::from(has_px) + usize::from(has_param) + usize::from(combine_key.is_some());
     if form_count != 1 {
         errors.push(format!(
             "{base_path} must specify exactly one of px, param, max, sum, or prod"
@@ -54,12 +55,16 @@ fn validate_sampling_radius(
     if has_px {
         for k in obj.keys() {
             if k != "px" && k != "renderScale" {
-                errors.push(format!("{base_path}.{k} is not a recognized pixel-radius field"));
+                errors.push(format!(
+                    "{base_path}.{k} is not a recognized pixel-radius field"
+                ));
             }
         }
         match obj.get("px").and_then(finite_number) {
             Some(n) if n >= 0.0 => {}
-            _ => errors.push(format!("{base_path}.px must be a non-negative finite number")),
+            _ => errors.push(format!(
+                "{base_path}.px must be a non-negative finite number"
+            )),
         }
         if let Some(rs) = obj.get("renderScale") {
             if !rs.is_boolean() {
@@ -89,7 +94,9 @@ fn validate_sampling_radius(
                     }
                 }
             }
-            _ => errors.push(format!("{base_path}.param must be a non-empty parameter name")),
+            _ => errors.push(format!(
+                "{base_path}.param must be a non-empty parameter name"
+            )),
         }
         for num_key in ["scale", "add", "min", "max"] {
             if let Some(v) = obj.get(num_key) {
@@ -143,7 +150,13 @@ fn validate_sampling_radius(
         return;
     }
     for (i, item) in items.iter().enumerate() {
-        validate_sampling_radius(item, globals, &format!("{base_path}.{ck}.{i}"), depth + 1, errors);
+        validate_sampling_radius(
+            item,
+            globals,
+            &format!("{base_path}.{ck}.{i}"),
+            depth + 1,
+            errors,
+        );
     }
 }
 
@@ -168,7 +181,10 @@ fn validate_tiling_and_loop(object: &Map<String, Value>, effect_id: &str) -> Res
                 }
                 if let Some(r) = radius {
                     if finite_number(r) != Some(0.0) {
-                        errors.push("samplingRadius must be 0 or omitted when tiling is \"exact\"".to_string());
+                        errors.push(
+                            "samplingRadius must be 0 or omitted when tiling is \"exact\""
+                                .to_string(),
+                        );
                     }
                 }
             }
@@ -177,7 +193,8 @@ fn validate_tiling_and_loop(object: &Map<String, Value>, effect_id: &str) -> Res
                     errors.push("tilingReason is only allowed when tiling is \"none\"".to_string());
                 }
                 match radius {
-                    None => errors.push("samplingRadius is required when tiling is \"overlap\"".to_string()),
+                    None => errors
+                        .push("samplingRadius is required when tiling is \"overlap\"".to_string()),
                     Some(r) => {
                         let globals = object
                             .get("globals")
@@ -192,10 +209,14 @@ fn validate_tiling_and_loop(object: &Map<String, Value>, effect_id: &str) -> Res
                     .and_then(Value::as_str)
                     .is_some_and(|s| !s.trim().is_empty());
                 if !ok_reason {
-                    errors.push("tilingReason must be a non-empty string when tiling is \"none\"".to_string());
+                    errors.push(
+                        "tilingReason must be a non-empty string when tiling is \"none\""
+                            .to_string(),
+                    );
                 }
                 if radius.is_some() {
-                    errors.push("samplingRadius must be omitted when tiling is \"none\"".to_string());
+                    errors
+                        .push("samplingRadius must be omitted when tiling is \"none\"".to_string());
                 }
             }
             _ => errors.push(format!(
