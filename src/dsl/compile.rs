@@ -125,6 +125,10 @@ struct ResolvedArgument {
     // True when the value came from a string literal or a let bound to one.
     // A bare name on a string parameter with choices admits only a choice key.
     from_string: bool,
+    // True when the value is a bare identifier that is not a binding, so it
+    // names an enum member. A shadowing value binding then makes a member
+    // parameter fall back to 0, as the pinned authority does.
+    from_enum_identifier: bool,
 }
 
 // One unbound identifier that survives declaration-time substitution, with
@@ -901,11 +905,21 @@ fn compile_chain(
                 color_splat_limit = merged.color_splat_limit;
                 call = merged.call;
             }
-            Some(_) => {
-                return Err(DslError::new(
-                    format!("Binding {:?} is not callable", call.name),
-                    &call.loc,
-                ));
+            // Upstream's resolveCall leaves a call unchanged when a value
+            // binding shares its name, so the call still resolves as an effect
+            // or a built-in. A name that resolves to neither reports the
+            // unknown-effect diagnostic below.
+            Some(Binding::Value { .. }) => {
+                // `write` and `write3d` are reserved words in the reference
+                // compiler, so no binding can carry either name there. Keep
+                // main's non-callable result instead of accepting a program
+                // the reference cannot express.
+                if matches!(call.name.as_str(), "write" | "write3d") {
+                    return Err(DslError::new(
+                        format!("Binding {:?} is not callable", call.name),
+                        &call.loc,
+                    ));
+                }
             }
             None => {}
         }
@@ -1031,8 +1045,9 @@ fn compile_chain(
             }
         }
 
-        let (effect_id, definition) = effect_id.zip(definition).ok_or_else(|| {
-            DslError::new(
+        let (effect_id, definition) = effect_id.zip(definition).ok_or_else(|| DslError {
+            code: Some("S001"),
+            ..DslError::new(
                 format!(
                     "Unknown effect {:?} in search namespaces {}",
                     call.name,
@@ -1129,7 +1144,8 @@ fn compile_chain(
             }
             _ => {}
         }
-        let normalized = normalize_arguments(&effect_id, definition, &args, &call_loc)?;
+        let normalized =
+            normalize_arguments(&effect_id, definition, &args, &scope.bindings, &call_loc)?;
         steps.push(RenderStep::Effect {
             id,
             effect_id,
@@ -1386,6 +1402,10 @@ fn resolve_args(
             }
         }
         let mut from_string = false;
+        let from_enum_identifier = matches!(
+            &argument.value,
+            DslValue::Identifier { name, .. } if !scope.bindings.contains_key(name)
+        );
         let mut value = evaluate_value(&argument.value, scope, 0, &[], Some(&mut from_string))?;
         value = resolve_argument_value(&argument.value, scope, value);
         if let Evaluated::EffectCall = value {
@@ -1462,6 +1482,7 @@ fn resolve_args(
             value,
             loc: argument.loc.clone(),
             from_string,
+            from_enum_identifier,
         });
     }
     diagnostic_groups.sort_by_key(|(index, _)| *index);
@@ -1799,16 +1820,60 @@ struct NormalizedArguments {
     explicit_params: Vec<String>,
 }
 
+// A member parameter's enum root that a value binding shadows makes the
+// parameter fall back to 0. An effect alias or partial with that name keeps
+// its own resolution, which the fix does not change.
+fn members_root_shadowed_by_value(bindings: &BTreeMap<String, Binding>, root: &str) -> bool {
+    matches!(bindings.get(root), Some(Binding::Value { .. }))
+}
+
+fn member_enum_root(spec: &ParameterSpec) -> Option<&str> {
+    if spec.parameter_type != "member" {
+        return None;
+    }
+    if let Some(path) = spec
+        .metadata
+        .get("enum")
+        .or_else(|| spec.metadata.get("enumPath"))
+        .and_then(JsonValue::as_str)
+    {
+        return path.split('.').next().filter(|root| !root.is_empty());
+    }
+    spec.default
+        .as_str()
+        .and_then(|text| text.split_once('.').map(|(root, _)| root))
+        .filter(|root| !root.is_empty())
+}
+
 fn normalize_arguments(
     effect_id: &str,
     definition: &EffectDefinition,
     args: &[ResolvedArgument],
+    bindings: &BTreeMap<String, Binding>,
     loc: &Location,
 ) -> Result<NormalizedArguments, DslError> {
     let mut params = BTreeMap::new();
     let mut surface_params = BTreeMap::new();
     for name in &definition.param_names {
         let spec = &definition.params[name];
+        // A value binding that shadows a member parameter's enum root makes
+        // the parameter take 0 when the authority's substitution cannot reach
+        // the enum table.
+        if member_enum_root(spec).is_some_and(|root| members_root_shadowed_by_value(bindings, root))
+        {
+            apply_parameter(
+                name,
+                spec,
+                Evaluated::Number(0.0),
+                &mut params,
+                &mut surface_params,
+                loc,
+                uses_authored_precision(definition),
+                false,
+                false,
+            )?;
+            continue;
+        }
         if let Some(value) = json_default(&spec.default) {
             apply_parameter(
                 name,
@@ -1890,10 +1955,31 @@ fn normalize_arguments(
         if supplied_name != Some(name.clone()) && canonical_supplied.contains(&name) {
             continue;
         }
+        let spec = &definition.params[&name];
+        let mut value = argument.value.clone();
+        // A bare member name whose enum root a value binding shadows falls back
+        // to 0, as the authority's shadowed substitution does, while a bound
+        // variable or a numeric literal keeps its value.
+        if argument.from_enum_identifier
+            && member_enum_root(spec)
+                .is_some_and(|root| members_root_shadowed_by_value(bindings, root))
+        {
+            if let Evaluated::String(ref text) = value {
+                let key = text.rsplit('.').next().unwrap_or(text);
+                let is_known_choice = spec
+                    .metadata
+                    .get("choices")
+                    .and_then(JsonValue::as_object)
+                    .is_none_or(|choices| choices.contains_key(key));
+                if is_known_choice {
+                    value = Evaluated::Number(0.0);
+                }
+            }
+        }
         apply_parameter(
             &name,
-            &definition.params[&name],
-            argument.value.clone(),
+            spec,
+            value,
             &mut params,
             &mut surface_params,
             &argument.loc,
@@ -2585,6 +2671,7 @@ mod tests {
             value,
             loc: loc(),
             from_string: false,
+            from_enum_identifier: false,
         }
     }
 
@@ -2592,7 +2679,9 @@ mod tests {
     fn alias_resolves_and_canonical_wins() {
         let definition = definition_with_alias();
         let args = vec![named("alias", Evaluated::Number(10.0))];
-        let normalized = normalize_arguments("points/test", &definition, &args, &loc()).unwrap();
+        let bindings = BTreeMap::new();
+        let normalized =
+            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
         assert_eq!(
             normalized.params.get("canonical"),
             Some(&ParamValue::Int(10))
@@ -2603,7 +2692,9 @@ mod tests {
             named("canonical", Evaluated::Number(20.0)),
             named("alias", Evaluated::Number(10.0)),
         ];
-        let normalized = normalize_arguments("points/test", &definition, &args, &loc()).unwrap();
+        let bindings = BTreeMap::new();
+        let normalized =
+            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
         assert_eq!(
             normalized.params.get("canonical"),
             Some(&ParamValue::Int(20))
@@ -2684,8 +2775,14 @@ mod tests {
             call.args.retain(|arg| arg.name.as_deref() != Some("_id"));
             call.args = effect_arguments(call, &definition, &scope, partial.color_splat_limit);
             let args = resolve_args(call, Some(&definition), &mut scope).unwrap();
-            let result =
-                normalize_arguments("filter/rgbprobe", &definition, &args, &loc()).unwrap();
+            let result = normalize_arguments(
+                "filter/rgbprobe",
+                &definition,
+                &args,
+                &scope.bindings,
+                &loc(),
+            )
+            .unwrap();
             for (name, number) in definition.param_names.iter().zip(expected) {
                 assert_eq!(result.params[name], ParamValue::Float(number), "{source}");
             }
@@ -2696,7 +2793,9 @@ mod tests {
     fn undefined_alias_skipped() {
         let definition = definition_with_alias();
         let args = vec![named("alias", Evaluated::Undefined)];
-        let normalized = normalize_arguments("points/test", &definition, &args, &loc()).unwrap();
+        let bindings = BTreeMap::new();
+        let normalized =
+            normalize_arguments("points/test", &definition, &args, &bindings, &loc()).unwrap();
         // An undefined alias value is skipped so the canonical parameter keeps
         // its declared default, as upstream's parameter loop does.
         assert_eq!(

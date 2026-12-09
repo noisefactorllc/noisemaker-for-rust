@@ -2493,3 +2493,186 @@ fn bare_identifiers_on_choice_less_string_parameters_take_the_reference_diagnost
         );
     }
 }
+
+#[test]
+fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
+    // Generator name shadowed by value let
+    let noise_step =
+        effect_step("search synth\nlet noise = 10\nnoise(scaleX: noise).write(o0)\nrender(o0)");
+    assert!(matches!(
+        noise_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(10.0)
+    ));
+
+    // Filter name shadowed by value let
+    let blur_plan = compile_dsl(
+        "search synth, filter\nlet blur = 4\nnoise().blur(radiusX: blur).write(o0)\nrender(o0)",
+        "blur.dsl",
+    )
+    .unwrap();
+    assert!(matches!(
+        &blur_plan.chains[0].steps[1],
+        RenderStep::Effect { effect_id, params, .. }
+            if effect_id == "filter/blur" && params["radiusX"] == ParamValue::Float(4.0)
+    ));
+
+    // Explicit namespace override with same-name value binding
+    let from_step = effect_step(
+        "search filter\nlet noise = 10\nfrom(synth, noise(scaleX: noise)).write(o0)\nrender(o0)",
+    );
+    assert!(matches!(
+        from_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(10.0)
+    ));
+
+    // Built-in read() remains callable when shadowed by a value let, as the
+    // reference compiler's resolveCall leaves the call to the built-in path.
+    let read_plan = compile_dsl(
+        "search synth\nlet read = 5\nsolid().write(o0)\nread(o0).write(o1)\nrender(o1)",
+        "read.dsl",
+    )
+    .unwrap();
+    assert!(matches!(
+        &read_plan.chains[1].steps[0],
+        RenderStep::Read { surface, .. } if surface == "o0"
+    ));
+
+    // Member enum root shadowed by value let falls back to 0
+    for (label, source, expected) in [
+        (
+            "default",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette().write(o0)\nrender(o0)",
+            0,
+        ),
+        (
+            "bound_var",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: palette).write(o0)\nrender(o0)",
+            5,
+        ),
+        (
+            "member_enum",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: palette.blueSkies).write(o0)\nrender(o0)",
+            0,
+        ),
+        (
+            "bare_choice",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: blueSkies).write(o0)\nrender(o0)",
+            0,
+        ),
+        (
+            "numeric_literal",
+            "search synth, filter\nlet palette = 5\nsolid(color: #3366aa).palette(index: 12).write(o0)\nrender(o0)",
+            12,
+        ),
+    ] {
+        let plan = compile_dsl(source, "palette.dsl").unwrap();
+        assert!(
+            matches!(
+                &plan.chains[0].steps[1],
+                RenderStep::Effect { effect_id, params, .. }
+                    if effect_id == "filter/palette" && params["index"] == ParamValue::Int(expected)
+            ),
+            "{label}"
+        );
+    }
+
+    // A later let does not shadow an earlier chain (statement order)
+    for (label, source, expected) in [
+        (
+            "later_default",
+            "search synth, filter\nsolid(color: #3366aa).palette().write(o0)\nlet palette = 5\nrender(o0)",
+            7,
+        ),
+        (
+            "later_bare_choice",
+            "search synth, filter\nsolid(color: #3366aa).palette(index: blueSkies).write(o0)\nlet palette = 5\nrender(o0)",
+            6,
+        ),
+    ] {
+        let plan = compile_dsl(source, "palette.dsl").unwrap();
+        assert!(
+            matches!(
+                &plan.chains[0].steps[1],
+                RenderStep::Effect { effect_id, params, .. }
+                    if effect_id == "filter/palette" && params["index"] == ParamValue::Int(expected)
+            ),
+            "{label}"
+        );
+    }
+    let later_noise =
+        effect_step("search synth\nnoise(scaleX: 3).write(o0)\nlet noise = 10\nrender(o0)");
+    assert!(matches!(
+        later_noise,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(3.0)
+    ));
+
+    // A value binding that resolves to no effect is not callable. The
+    // reference compiler reports its unknown-effect S001 diagnostic for such a
+    // call, so the port's unknown-effect error is used here too.
+    for (source, message, line, column) in [
+        (
+            "search synth\nlet x = 1\nx().write(o0)\nrender(o0)",
+            "Unknown effect \"x\" in search namespaces synth",
+            3,
+            1,
+        ),
+        (
+            "search synth\nlet blur = 4\nnoise().blur(radiusX: blur).write(o0)\nrender(o0)",
+            "Unknown effect \"blur\" in search namespaces synth",
+            3,
+            9,
+        ),
+    ] {
+        let err = compile_dsl(source, "non_callable.dsl").unwrap_err();
+        assert_eq!(err.message, message, "{source}: {err}");
+        assert_eq!((err.line, err.column), (line, column), "{source}: {err}");
+        assert_eq!(err.code, Some("S001"), "{source}: {err}");
+    }
+
+    // `write` is a reserved word in the reference compiler, so no binding can
+    // carry that name there. A value binding of that name stays non-callable.
+    let err = compile_dsl(
+        "search synth\nlet write = 5\nnoise().write(o0)\nrender(o0)",
+        "reserved.dsl",
+    )
+    .unwrap_err();
+    assert_eq!(err.message, "Binding \"write\" is not callable", "{err}");
+    assert_eq!((err.line, err.column), (3, 9), "{err}");
+    assert_eq!(err.code, None, "{err}");
+
+    // A partial named after the enum root is not a value binding, so it does
+    // not trigger the member fallback and the parameter keeps its own value.
+    let plan = compile_dsl(
+        "search synth, filter\nlet palette = palette(index: 3)\nsolid(color: #3366aa).palette().write(o0)\nrender(o0)",
+        "palette.dsl",
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            &plan.chains[0].steps[1],
+            RenderStep::Effect { effect_id, params, .. }
+                if effect_id == "filter/palette" && params["index"] == ParamValue::Int(3)
+        ),
+        "partial_default"
+    );
+
+    // Alias and partial bindings continue to work as before
+    let alias_step = effect_step("search synth\nlet n = noise\nn(scaleX: 7).write(o0)\nrender(o0)");
+    assert!(matches!(
+        alias_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(7.0)
+    ));
+    let partial_step =
+        effect_step("search synth\nlet n = noise(scaleX: 7)\nn(octaves: 3).write(o0)\nrender(o0)");
+    assert!(matches!(
+        partial_step,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise"
+                && params["scaleX"] == ParamValue::Float(7.0)
+                && params["octaves"] == ParamValue::Int(3)
+    ));
+}
