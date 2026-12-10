@@ -312,9 +312,8 @@ fn decode_string_literal(raw: &str) -> String {
             index += 1;
             continue;
         }
-        index += 1;
-        let next = characters[index];
-        index += 1;
+        let next = characters[index + 1];
+        index += 2;
         if next == 'u' {
             let hex: String = characters.iter().skip(index).take(4).collect();
             let valid = hex.chars().count() == 4 && hex.chars().all(|c| c.is_ascii_hexdigit());
@@ -421,6 +420,15 @@ mod tests {
     fn unknown_string_escape_keeps_its_backslash() {
         assert_eq!(value_of("\"a\\qb\""), "a\\qb");
         assert_eq!(value_of("\"a\\u00zzb\""), "a\\u00zzb");
+    }
+
+    #[test]
+    fn fallback_escape_map_matches_the_authority_on_mixed_input() {
+        // JSON parsing fails on the unknown escape, so the fallback map runs
+        // and it still decodes \uXXXX and \/ beside the preserved escape.
+        assert_eq!(value_of("\"a\\u0041\\qb\""), "aA\\qb");
+        assert_eq!(value_of("\"a\\/b\\qc\""), "a/b\\qc");
+        assert_eq!(value_of("\"a\\q\\u0042\""), "a\\qB");
     }
 
     #[test]

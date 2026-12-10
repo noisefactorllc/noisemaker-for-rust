@@ -176,13 +176,6 @@ if command -v cargo >/dev/null 2>&1; then
     # reads coerced parameters.
     cargo test --lib param::
     cargo test --test contracts_2x
-  elif [ -n "${NM_CHANGED_FILES-}" ] \
-    && [ -n "$(changed_match '^src/dsl/tokenize[.]rs$')" ] \
-    && [ -z "$(changed_match '^(src/|Cargo[.]toml$|Cargo[.]lock$|rust-toolchain[.]toml$)' | grep -v '^src/dsl/tokenize[.]rs$' || true)" ]; then
-    # Tokenizer alone: its unit tests and the 2.x contract suite that parses
-    # through it.
-    cargo test --lib dsl::tokenize
-    cargo test --test contracts_2x
   elif [ -n "${NM_SHARD_COUNT-}" ] && [ -n "${NM_SHARD_INDEX-}" ]; then
     # Sharded invocation: the supervisor runs each shard within its 5-minute
     # limit; together the shards run every Rust check and, for contract or
