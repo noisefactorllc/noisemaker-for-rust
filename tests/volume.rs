@@ -109,8 +109,11 @@ fn huge_volume_atlases_fail_before_allocation_or_integer_wrap() {
             )
             .unwrap_err();
         let text = error.to_string();
+        // The DSL refuses an integer past the authority's exact range before
+        // allocation; the surface cap covers the sizes the DSL admits.
         assert!(
-            text.contains("maximum is 16777216")
+            text.contains("must round to an exact integer within |value| < 16777216")
+                || text.contains("maximum is 16777216")
                 || text.contains("invalid texture dimension")
                 || text.contains("magnitude below 2^24"),
             "{size}: {text}"

@@ -176,18 +176,53 @@ if command -v cargo >/dev/null 2>&1; then
     # reads coerced parameters.
     cargo test --lib param::
     cargo test --test contracts_2x
-  elif [ -n "${NM_CHANGED_FILES-}" ] && [ -z "${NM_SHARD_INDEX-}" ] \
+  elif [ -n "${NM_CHANGED_FILES-}" ] \
     && [ -n "$(changed_match '^src/dsl/(tokenize|compile)[.]rs$')" ] \
-    && [ -z "$(changed_match '^(src/|tests/|Cargo[.]toml$|Cargo[.]lock$|rust-toolchain[.]toml$|scripts/test$)' | grep -v -e '^src/dsl/tokenize[.]rs$' -e '^src/dsl/compile[.]rs$' -e '^tests/dsl[.]rs$' -e '^scripts/test$' || true)" ]; then
+    && [ -z "$(changed_match '^(src/|tests/|Cargo[.]toml$|Cargo[.]lock$|rust-toolchain[.]toml$|scripts/test$)' | grep -v -e '^src/dsl/tokenize[.]rs$' -e '^src/dsl/compile[.]rs$' -e '^tests/dsl[.]rs$' -e '^tests/contracts_2x[.]rs$' -e '^tests/volume[.]rs$' -e '^scripts/test$' || true)" ]; then
     # DSL tokenizer or compiler alone, with or without the entrypoint itself:
     # the library DSL tests and the 2.x contract suite that parses through
     # them. An entrypoint change also triggers rendered parity, which this
     # branch keeps.
-    cargo test --lib dsl::
-    cargo test --test dsl
-    cargo test --test contracts_2x
-    if parity_triggered; then
-      run_parity_slice 0 1
+    if [ -n "${NM_SHARD_COUNT-}" ] && [ -n "${NM_SHARD_INDEX-}" ]; then
+      # A sharded invocation still owes the Rust checks that used to run on
+      # every invocation, so shards 0-2 keep them and the DSL tests join the
+      # parity shards.
+      case "${NM_SHARD_INDEX}" in
+        0)
+          cargo fmt --all -- --check
+          cargo clippy --all-targets --all-features -- -D warnings
+          ;;
+        1)
+          cargo +1.85.0 check --all-targets --all-features
+          ;;
+        2)
+          cargo test --release --locked --all-features
+          ;;
+        3)
+          cargo test --lib dsl::
+          cargo test --test dsl
+          cargo test --test contracts_2x
+          cargo test --test volume
+          if parity_triggered && [ "${NM_SHARD_COUNT}" -ge 4 ]; then
+            run_parity_slice $((${NM_SHARD_INDEX} - 3)) $((${NM_SHARD_COUNT} - 3))
+          fi
+          ;;
+        4|5|6|7)
+          if parity_triggered && [ "${NM_SHARD_COUNT}" -ge 4 ]; then
+            run_parity_slice $((${NM_SHARD_INDEX} - 3)) $((${NM_SHARD_COUNT} - 3))
+          else
+            echo "rendered parity gate not triggered by the changed paths"
+          fi
+          ;;
+      esac
+    else
+      cargo test --lib dsl::
+      cargo test --test dsl
+      cargo test --test contracts_2x
+      cargo test --test volume
+      if parity_triggered; then
+        run_parity_slice 0 1
+      fi
     fi
   elif [ -n "${NM_SHARD_COUNT-}" ] && [ -n "${NM_SHARD_INDEX-}" ]; then
     # Sharded invocation: the supervisor runs each shard within its 5-minute

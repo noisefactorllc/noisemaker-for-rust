@@ -109,14 +109,22 @@ fn coerce_discrete_int_enforces_2_24_bound_and_math_round_before_clamp() {
     assert_eq!(params["octaves"], ParamValue::Int(3));
     assert_eq!(params["seed"], ParamValue::Int(2));
 
+    // Upstream reports an unusable integer argument as an S016 error
+    // diagnostic and stops compilation (lang/validator.js:
+    // `pushDiag('S016', ...)`; runtime/compiler.js: `ERR_COMPILATION_FAILED`).
     for bad_dsl in [
         "search synth\nnoise(seed: 16777216).write(o0)\nrender(o0)\n",
         "search synth\nnoise(seed: 16777215.5).write(o0)\nrender(o0)\n",
         "search synth\nnoise(seed: -16777216).write(o0)\nrender(o0)\n",
     ] {
+        let error = compile_dsl(bad_dsl, "<test>")
+            .expect_err(&format!("expected an S016 failure for {bad_dsl}"));
         assert!(
-            compile_dsl(bad_dsl, "<test>").is_err(),
-            "expected 2^24 refusal for {bad_dsl}"
+            error
+                .message
+                .contains("Integer parameter 'seed' in noise()"),
+            "expected an S016 failure for {bad_dsl}: {}",
+            error.message
         );
     }
 
@@ -557,15 +565,21 @@ fn dsl_2x_rounds_and_clamps_finite_int_literals_on_real_noise_and_preserves_1x_a
         Some(ParamValue::Int(2))
     );
 
-    // Magnitudes reaching 2^24 remain errors even though bounds are finite.
+    // Magnitudes reaching 2^24 fail with an S016 error, as upstream's
+    // validator and compiler do.
     for bad in [
         "search synth\nnoise(octaves: 16777216).write(o0)\nrender(o0)\n",
         "search synth\nnoise(octaves: -16777216).write(o0)\nrender(o0)\n",
         "search synth\nnoise(octaves: 16777215.6).write(o0)\nrender(o0)\n",
     ] {
+        let error =
+            compile_dsl(bad, "<test>").expect_err(&format!("expected an S016 failure for {bad}"));
         assert!(
-            compile_dsl(bad, "<test>").is_err(),
-            "expected 2^24 refusal for {bad}"
+            error
+                .message
+                .contains("Integer parameter 'octaves' in noise()"),
+            "expected an S016 failure for {bad}: {}",
+            error.message
         );
     }
 

@@ -380,14 +380,52 @@ fn compiler_strictly_coerces_enums_bools_colors_vectors_ranges_and_finiteness() 
         && params["ridges"] == ParamValue::Bool(true)));
     for source in [
         "search synth; noise(scaleX:0).write(o0)",
-        "search synth; noise(octaves:16777216).write(o0)",
-        "search synth; solid(color:vec2(1,0)).write(o0)",
         "search synth; solid(alpha:2).write(o0)",
         "search synth; solid(nope:1).write(o0)",
         "search synth; solid(#fff,1,2).write(o0)",
     ] {
         assert!(compile_dsl(source, "strict.dsl").is_err(), "{source}");
     }
+}
+
+// Upstream reports a color parameter given a non-color value with S002 and
+// restores the declared default (lang/validator.js color branch).
+#[test]
+fn compiler_reports_a_non_color_value_and_restores_the_color_default() {
+    let source = "search synth; solid(color:vec2(1,0)).write(o0)";
+    let plan = compile_dsl(source, "color.dsl")
+        .expect("a non-color value is a diagnostic, not a compile failure");
+    assert_eq!(plan.diagnostics.len(), 1);
+    assert_eq!(plan.diagnostics[0].code, "S002");
+    assert_eq!(
+        plan.diagnostics[0].message,
+        "Argument out of range for 'color' in solid()"
+    );
+    let RenderStep::Effect { params, .. } = effect_step(source) else {
+        panic!("expected an effect step");
+    };
+    let RenderStep::Effect {
+        params: default_params,
+        ..
+    } = effect_step("search synth; solid().write(o0)")
+    else {
+        panic!("expected an effect step");
+    };
+    assert_eq!(params["color"], default_params["color"]);
+}
+
+// Upstream reports an unusable integer argument as S016, an error-severity
+// diagnostic, and stops compilation (lang/validator.js: `pushDiag('S016', ...)`;
+// runtime/compiler.js: `ERR_COMPILATION_FAILED`).
+#[test]
+fn compiler_reports_an_unusable_integer_argument_and_stops() {
+    let source = "search synth; noise(octaves:16777216).write(o0)";
+    let error =
+        compile_dsl(source, "integer.dsl").expect_err("an S016 error diagnostic stops compilation");
+    assert_eq!(
+        error.message,
+        "Integer parameter 'octaves' in noise() must round to an exact integer within |value| < 16777216 (got 16777216)"
+    );
 }
 
 // Upstream's validator reports a non-finite argument as S002 and restores the

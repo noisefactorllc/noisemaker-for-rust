@@ -10,7 +10,7 @@ use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
 use crate::catalog::{EffectCatalog, EffectDefinition, ParameterSpec, effect_catalog};
 use crate::param::{
-    coerce_discrete_int, resolve_string_choice, validate_parameter_number,
+    DISCRETE_INT_LIMIT, coerce_discrete_int, resolve_string_choice, validate_parameter_number,
     validate_parameter_vector,
 };
 
@@ -262,6 +262,16 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
                 &ast.loc,
             )
         })?;
+    // Upstream stops the program when a diagnostic has error severity
+    // (runtime/compiler.js: `ERR_COMPILATION_FAILED`), so a value the
+    // validator could not use cannot reach the renderer.
+    if let Some(error) = scope
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.severity == "error")
+    {
+        return Err(DslError::new(error.message.clone(), &error.loc));
+    }
     Ok(RenderPlan {
         search: ast.search.clone(),
         shaders: ast.shaders.clone(),
@@ -1254,6 +1264,51 @@ fn non_finite_argument(site: &ArgumentSite<'_>, name: &str, value: f64) -> DslDi
     }
 }
 
+// Upstream reports an integer argument it clamped with S002 and keeps the
+// clamped value (lang/validator.js: `pushDiag('S002', … '', got …, clamped to …)`).
+fn clamped_integer_argument(
+    site: &ArgumentSite<'_>,
+    name: &str,
+    got: f64,
+    clamped: f64,
+) -> DslDiagnostic {
+    DslDiagnostic {
+        code: "S002".into(),
+        severity: "warning".into(),
+        message: format!(
+            "Argument out of range for '{name}' in {}() (got {}, clamped to {})",
+            site.call,
+            js_number(got),
+            js_number(clamped)
+        ),
+        loc: site.loc.clone(),
+    }
+}
+
+// Upstream reports an unusable integer argument as S016 and keeps the declared
+// default (lang/validator.js, lang/diagnostics.js: `S016: { severity: 'error' }`).
+fn integer_argument(site: &ArgumentSite<'_>, name: &str, value: f64) -> DslDiagnostic {
+    let message = if value.is_finite() {
+        format!(
+            "Integer parameter '{name}' in {}() must round to an exact integer within |value| < {DISCRETE_INT_LIMIT} (got {})",
+            site.call,
+            js_number(value)
+        )
+    } else {
+        format!(
+            "Integer parameter '{name}' in {}() requires a finite number (got {})",
+            site.call,
+            js_number(value)
+        )
+    };
+    DslDiagnostic {
+        code: "S016".into(),
+        severity: "error".into(),
+        message,
+        loc: site.loc.clone(),
+    }
+}
+
 // JavaScript's number text for the values Rust prints differently, so the
 // message reads as the source message does.
 fn js_number(value: f64) -> String {
@@ -1396,9 +1451,55 @@ fn apply_parameter(
                 }
                 value => value,
             };
-            let integer = enum_or_integer(name, spec, value, site.legacy_1x, loc)?;
+            // Upstream admits a Boolean where an integer is expected and reads
+            // it as 1 or 0 (lang/validator.js: `node.type === 'Boolean' ?
+            // (node.value ? 1 : 0) : node.value`).
+            let value = match value {
+                Evaluated::Bool(flag) if spec.parameter_type == "int" => {
+                    Evaluated::Number(if flag { 1.0 } else { 0.0 })
+                }
+                value => value,
+            };
+            let raw_number = match &value {
+                Evaluated::Number(number) => Some(*number),
+                _ => None,
+            };
+            let integer = match enum_or_integer(name, spec, value, site.legacy_1x, loc) {
+                Ok(integer) => integer,
+                Err(error) => {
+                    // Upstream reports an unusable integer argument as S016 and
+                    // restores the declared default instead of stopping
+                    // (lang/validator.js: `pushDiag('S016', ...)` then
+                    // `value = def.default`).
+                    let Some(raw) = raw_number else {
+                        return Err(error);
+                    };
+                    if spec.parameter_type != "int" || site.legacy_1x {
+                        return Err(error);
+                    }
+                    reported.push(integer_argument(site, name, raw));
+                    match json_default(&spec.default) {
+                        Some(Evaluated::Number(default)) => default as i32,
+                        _ => return Err(error),
+                    }
+                }
+            };
             validate_parameter_number(name, spec, f64::from(integer), true)
                 .map_err(|message| DslError::new(message, loc))?;
+            // Upstream reports an integer argument it had to clamp with S002,
+            // naming the rounded value and the clamped value
+            // (lang/validator.js: `coerced.outOfRange` -> `pushDiag('S002', …)`).
+            if spec.parameter_type == "int" && !site.legacy_1x {
+                if let Some(raw) = raw_number {
+                    let rounded = crate::automation::math_round(raw);
+                    if rounded.is_finite() && rounded.abs() < DISCRETE_INT_LIMIT {
+                        let clamped = f64::from(integer);
+                        if clamped != rounded {
+                            reported.push(clamped_integer_argument(site, name, rounded, clamped));
+                        }
+                    }
+                }
+            }
             params.insert(name.into(), ParamValue::Int(integer));
         }
         "bool" | "boolean" => {
@@ -1429,7 +1530,26 @@ fn apply_parameter(
                 value => value,
             };
             let Evaluated::Array(values) = value else {
-                return Err(fail(format!("must be a {}", spec.parameter_type)));
+                // Upstream reports a color parameter given anything other than
+                // a color with S002 and restores the declared default
+                // (lang/validator.js: `pushDiag('S002', node, …)` then
+                // `value = def.default`).
+                if spec.parameter_type != "color" {
+                    return Err(fail(format!("must be a {}", spec.parameter_type)));
+                }
+                reported.push(DslDiagnostic {
+                    code: "S002".into(),
+                    severity: "warning".into(),
+                    message: format!("Argument out of range for '{name}' in {}()", site.call),
+                    loc: loc.clone(),
+                });
+                let Some(defaults) = default_components(spec) else {
+                    return Err(fail("must be a color".into()));
+                };
+                validate_parameter_vector(name, spec, &defaults)
+                    .map_err(|message| DslError::new(message, loc))?;
+                params.insert(name.into(), ParamValue::Vector(defaults));
+                return Ok(reported);
             };
             let mut non_finite = Vec::new();
             let mut components = Vec::with_capacity(values.len());
@@ -1463,8 +1583,28 @@ fn apply_parameter(
                     None => return Err(fail(format!("must be a {}", spec.parameter_type))),
                 }
             }
-            validate_parameter_vector(name, spec, &components)
-                .map_err(|message| DslError::new(message, loc))?;
+            // Upstream restores a color's declared default with S002 when the
+            // value is not a color at all, which reaches this point as a
+            // component list the catalog rejects
+            // (lang/validator.js color branch: `value = def.default`).
+            if let Err(message) = validate_parameter_vector(name, spec, &components) {
+                if spec.parameter_type != "color" {
+                    return Err(DslError::new(message, loc));
+                }
+                reported.push(DslDiagnostic {
+                    code: "S002".into(),
+                    severity: "warning".into(),
+                    message: format!("Argument out of range for '{name}' in {}()", site.call),
+                    loc: loc.clone(),
+                });
+                let Some(defaults) = default_components(spec) else {
+                    return Err(DslError::new(message, loc));
+                };
+                validate_parameter_vector(name, spec, &defaults)
+                    .map_err(|message| DslError::new(message, loc))?;
+                params.insert(name.into(), ParamValue::Vector(defaults));
+                return Ok(reported);
+            }
             params.insert(name.into(), ParamValue::Vector(components));
         }
         "string" => match value {
@@ -1879,6 +2019,16 @@ mod tests {
         let mut definition = definition_with_alias();
         definition.params = BTreeMap::from([
             (
+                "steps".to_string(),
+                ParameterSpec {
+                    parameter_type: "int".into(),
+                    default: serde_json::json!(4),
+                    uniform: None,
+                    define: None,
+                    metadata: BTreeMap::new(),
+                },
+            ),
+            (
                 "gain".to_string(),
                 ParameterSpec {
                     parameter_type: "float".into(),
@@ -1930,6 +2080,7 @@ mod tests {
             ),
         ]);
         definition.param_names = vec![
+            "steps".to_string(),
             "gain".to_string(),
             "offset".to_string(),
             "colorway".to_string(),
@@ -1937,6 +2088,140 @@ mod tests {
             "channel".to_string(),
         ];
         definition
+    }
+
+    // Upstream reads a Boolean where an integer is expected as 1 or 0
+    // (lang/validator.js: `node.type === 'Boolean' ? (node.value ? 1 : 0)`).
+    #[test]
+    fn boolean_integer_argument_reads_as_one_or_zero() {
+        let mut definition = definition_with_numeric_defaults();
+        definition
+            .params
+            .get_mut("steps")
+            .unwrap()
+            .metadata
+            .insert("min".to_string(), serde_json::json!(0));
+        for (flag, expected) in [(true, 1), (false, 0)] {
+            let mut diagnostics = Vec::new();
+            let args = vec![named("steps", Evaluated::Bool(flag))];
+            let normalized = normalize_arguments(
+                "test/numeric",
+                "noise",
+                &definition,
+                &args,
+                &BTreeMap::new(),
+                &mut BTreeSet::new(),
+                &mut diagnostics,
+                false,
+                &loc(),
+            )
+            .unwrap();
+            assert!(diagnostics.is_empty());
+            assert_eq!(
+                normalized.params.get("steps"),
+                Some(&ParamValue::Int(expected))
+            );
+        }
+    }
+
+    // Upstream reports an integer argument it clamped with S002 and keeps the
+    // clamped value (lang/validator.js: `coerced.outOfRange`).
+    #[test]
+    fn clamped_integer_argument_reports_s002_with_both_values() {
+        let mut definition = definition_with_numeric_defaults();
+        definition
+            .params
+            .get_mut("steps")
+            .unwrap()
+            .metadata
+            .insert("min".to_string(), serde_json::json!(1));
+        definition
+            .params
+            .get_mut("steps")
+            .unwrap()
+            .metadata
+            .insert("max".to_string(), serde_json::json!(8));
+        let mut diagnostics = Vec::new();
+        let args = vec![named("steps", Evaluated::Number(25.4))];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "noise",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "S002");
+        assert_eq!(diagnostics[0].severity, "warning");
+        assert_eq!(
+            diagnostics[0].message,
+            "Argument out of range for 'steps' in noise() (got 25, clamped to 8)"
+        );
+        assert_eq!(normalized.params.get("steps"), Some(&ParamValue::Int(8)));
+    }
+
+    // Upstream reports an unusable integer argument as S016 and restores the
+    // declared default (lang/validator.js: `pushDiag('S016', ...)` then
+    // `value = def.default`).
+    #[test]
+    fn unusable_integer_argument_reports_s016_and_restores_the_default() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named("steps", Evaluated::Number(f64::INFINITY))];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "noise",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "S016");
+        assert_eq!(diagnostics[0].severity, "error");
+        assert_eq!(
+            diagnostics[0].message,
+            "Integer parameter 'steps' in noise() requires a finite number (got Infinity)"
+        );
+        assert_eq!(normalized.params.get("steps"), Some(&ParamValue::Int(4)));
+    }
+
+    #[test]
+    fn integer_outside_the_exact_range_reports_s016_and_restores_the_default() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named(
+            "steps",
+            Evaluated::Number(crate::param::DISCRETE_INT_LIMIT),
+        )];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "noise",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "S016");
+        assert_eq!(
+            diagnostics[0].message,
+            "Integer parameter 'steps' in noise() must round to an exact integer within |value| < 16777216 (got 16777216)"
+        );
+        assert_eq!(normalized.params.get("steps"), Some(&ParamValue::Int(4)));
     }
 
     // Upstream's validator reports a non-finite argument as S002 and restores
