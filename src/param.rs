@@ -247,26 +247,36 @@ pub fn coerce_discrete_int(
         ));
     }
     let mut integer = rounded as i32;
+    let minimum = valid_discrete_int_bound(min);
+    let maximum = valid_discrete_int_bound(max);
     if clamp {
-        if let Some(minimum) = min {
-            integer = integer.max(crate::automation::math_round(minimum) as i32);
+        if let Some(minimum) = minimum {
+            integer = integer.max(minimum as i32);
         }
-        if let Some(maximum) = max {
-            integer = integer.min(crate::automation::math_round(maximum) as i32);
+        if let Some(maximum) = maximum {
+            integer = integer.min(maximum as i32);
         }
     } else {
-        if let Some(minimum) = min {
+        if let Some(minimum) = minimum {
             if f64::from(integer) < minimum {
                 return Err(format!("Parameter {name:?} must be at least {minimum}"));
             }
         }
-        if let Some(maximum) = max {
+        if let Some(maximum) = maximum {
             if f64::from(integer) > maximum {
                 return Err(format!("Parameter {name:?} must be at most {maximum}"));
             }
         }
     }
     Ok(integer)
+}
+
+/// A bound that can clamp an `int` parameter: a finite integer inside the exact
+/// f32 integer range. The reference ignores any other bound.
+fn valid_discrete_int_bound(bound: Option<f64>) -> Option<f64> {
+    bound.filter(|value| {
+        value.is_finite() && value.fract() == 0.0 && value.abs() < DISCRETE_INT_LIMIT
+    })
 }
 
 pub(crate) fn validate_parameter_number(
@@ -584,6 +594,37 @@ fn parse_hex(value: &str) -> Result<Vec<f32>, String> {
 mod tests {
     use super::*;
     use crate::catalog::effect_catalog;
+
+    #[test]
+    fn discrete_int_bounds_apply_only_when_the_bound_is_a_valid_integer() {
+        assert_eq!(
+            coerce_discrete_int("n", -3.0, Some(0.5), None, true),
+            Ok(-3)
+        );
+        assert_eq!(coerce_discrete_int("n", 9.0, None, Some(4.5), true), Ok(9));
+        assert_eq!(coerce_discrete_int("n", -3.0, Some(2.0), None, true), Ok(2));
+        assert_eq!(coerce_discrete_int("n", 9.0, None, Some(4.0), true), Ok(4));
+        assert_eq!(
+            coerce_discrete_int("n", -3.0, Some(f64::NAN), Some(2.0), true),
+            Ok(-3)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", 9.0, None, Some(DISCRETE_INT_LIMIT), true),
+            Ok(9)
+        );
+    }
+
+    #[test]
+    fn discrete_int_rounding_ties_toward_positive_infinity() {
+        assert_eq!(coerce_discrete_int("n", 2.5, None, None, true), Ok(3));
+        assert_eq!(coerce_discrete_int("n", -2.5, None, None, true), Ok(-2));
+        assert_eq!(
+            coerce_discrete_int("n", DISCRETE_INT_LIMIT, None, None, true),
+            Err(format!(
+                "Parameter \"n\" must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})"
+            ))
+        );
+    }
 
     #[test]
     fn normalize_parameters_validates_string_choices_on_filter_text() {

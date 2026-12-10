@@ -169,6 +169,13 @@ if command -v cargo >/dev/null 2>&1; then
     # contract suite that exercises admission are the tests that touch it.
     cargo test --lib portable::
     cargo test --test contracts_2x
+  elif [ -n "${NM_CHANGED_FILES-}" ] \
+    && [ -n "$(changed_match '^src/param[.]rs$')" ] \
+    && [ -z "$(changed_match '^(src/|Cargo[.]toml$|Cargo[.]lock$|rust-toolchain[.]toml$)' | grep -v '^src/param[.]rs$' || true)" ]; then
+    # Parameter coercion alone: its unit tests and the 2.x contract suite that
+    # reads coerced parameters.
+    cargo test --lib param::
+    cargo test --test contracts_2x
   elif [ -n "${NM_SHARD_COUNT-}" ] && [ -n "${NM_SHARD_INDEX-}" ]; then
     # Sharded invocation: the supervisor runs each shard within its 5-minute
     # limit; together the shards run every Rust check and, for contract or
