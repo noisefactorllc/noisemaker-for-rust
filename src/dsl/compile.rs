@@ -125,9 +125,6 @@ struct ResolvedArgument {
     // True when the value came from a string literal or a let bound to one.
     // A bare name on a string parameter with choices admits only a choice key.
     from_string: bool,
-    // True when the value is a bare identifier that is not a binding, so it
-    // names an enum member. A shadowing value binding then makes a member
-    // parameter fall back to 0, as the pinned authority does.
     from_enum_identifier: bool,
 }
 
@@ -905,15 +902,7 @@ fn compile_chain(
                 color_splat_limit = merged.color_splat_limit;
                 call = merged.call;
             }
-            // Upstream's resolveCall leaves a call unchanged when a value
-            // binding shares its name, so the call still resolves as an effect
-            // or a built-in. A name that resolves to neither reports the
-            // unknown-effect diagnostic below.
             Some(Binding::Value { .. }) => {
-                // `write` and `write3d` are reserved words in the reference
-                // compiler, so no binding can carry either name there. Keep
-                // main's non-callable result instead of accepting a program
-                // the reference cannot express.
                 if matches!(call.name.as_str(), "write" | "write3d") {
                     return Err(DslError::new(
                         format!("Binding {:?} is not callable", call.name),
@@ -1820,9 +1809,6 @@ struct NormalizedArguments {
     explicit_params: Vec<String>,
 }
 
-// A member parameter's enum root that a value binding shadows makes the
-// parameter fall back to 0. An effect alias or partial with that name keeps
-// its own resolution, which the fix does not change.
 fn members_root_shadowed_by_value(bindings: &BTreeMap<String, Binding>, root: &str) -> bool {
     matches!(bindings.get(root), Some(Binding::Value { .. }))
 }
@@ -1856,9 +1842,6 @@ fn normalize_arguments(
     let mut surface_params = BTreeMap::new();
     for name in &definition.param_names {
         let spec = &definition.params[name];
-        // A value binding that shadows a member parameter's enum root makes
-        // the parameter take 0 when the authority's substitution cannot reach
-        // the enum table.
         if member_enum_root(spec).is_some_and(|root| members_root_shadowed_by_value(bindings, root))
         {
             apply_parameter(
@@ -1957,9 +1940,6 @@ fn normalize_arguments(
         }
         let spec = &definition.params[&name];
         let mut value = argument.value.clone();
-        // A bare member name whose enum root a value binding shadows falls back
-        // to 0, as the authority's shadowed substitution does, while a bound
-        // variable or a numeric literal keeps its value.
         if argument.from_enum_identifier
             && member_enum_root(spec)
                 .is_some_and(|root| members_root_shadowed_by_value(bindings, root))

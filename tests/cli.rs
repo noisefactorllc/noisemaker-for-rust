@@ -923,3 +923,56 @@ fn cli_validates_string_choices_on_run_and_apply() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn value_let_bindings_sharing_effect_names_keep_the_run_command_callable() {
+    let root = temp_dir("shadowed-effect-lets");
+    for (case, dsl) in [
+        (
+            "generator",
+            "search synth\nlet noise = 10\nnoise(scaleX: noise).write(o0)\nrender(o0)\n",
+        ),
+        (
+            "filter",
+            "search synth, filter\nlet blur = 4\nnoise().blur(radiusX: blur).write(o0)\nrender(o0)\n",
+        ),
+    ] {
+        let source = root.join(format!("{case}.dsl"));
+        let image = root.join(format!("{case}.png"));
+        fs::write(&source, dsl).unwrap();
+        let output = cli()
+            .arg("run")
+            .arg(&source)
+            .args(["--width", "8", "--height", "8", "--output"])
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_png(&image, 8, 8);
+    }
+
+    let source = root.join("non-effect.dsl");
+    fs::write(
+        &source,
+        "search synth\nlet x = 1\nx().write(o0)\nrender(o0)\n",
+    )
+    .unwrap();
+    let output = cli()
+        .arg("run")
+        .arg(&source)
+        .args(["--width", "8", "--height", "8"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Unknown effect \"x\" in search namespaces synth"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}

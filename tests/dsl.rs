@@ -2496,7 +2496,6 @@ fn bare_identifiers_on_choice_less_string_parameters_take_the_reference_diagnost
 
 #[test]
 fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
-    // Generator name shadowed by value let
     let noise_step =
         effect_step("search synth\nlet noise = 10\nnoise(scaleX: noise).write(o0)\nrender(o0)");
     assert!(matches!(
@@ -2505,7 +2504,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
             if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(10.0)
     ));
 
-    // Filter name shadowed by value let
     let blur_plan = compile_dsl(
         "search synth, filter\nlet blur = 4\nnoise().blur(radiusX: blur).write(o0)\nrender(o0)",
         "blur.dsl",
@@ -2517,7 +2515,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
             if effect_id == "filter/blur" && params["radiusX"] == ParamValue::Float(4.0)
     ));
 
-    // Explicit namespace override with same-name value binding
     let from_step = effect_step(
         "search filter\nlet noise = 10\nfrom(synth, noise(scaleX: noise)).write(o0)\nrender(o0)",
     );
@@ -2527,8 +2524,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
             if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(10.0)
     ));
 
-    // Built-in read() remains callable when shadowed by a value let, as the
-    // reference compiler's resolveCall leaves the call to the built-in path.
     let read_plan = compile_dsl(
         "search synth\nlet read = 5\nsolid().write(o0)\nread(o0).write(o1)\nrender(o1)",
         "read.dsl",
@@ -2539,7 +2534,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
         RenderStep::Read { surface, .. } if surface == "o0"
     ));
 
-    // Member enum root shadowed by value let falls back to 0
     for (label, source, expected) in [
         (
             "default",
@@ -2578,7 +2572,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
         );
     }
 
-    // A later let does not shadow an earlier chain (statement order)
     for (label, source, expected) in [
         (
             "later_default",
@@ -2609,9 +2602,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
             if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(3.0)
     ));
 
-    // A value binding that resolves to no effect is not callable. The
-    // reference compiler reports its unknown-effect S001 diagnostic for such a
-    // call, so the port's unknown-effect error is used here too.
     for (source, message, line, column) in [
         (
             "search synth\nlet x = 1\nx().write(o0)\nrender(o0)",
@@ -2632,8 +2622,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
         assert_eq!(err.code, Some("S001"), "{source}: {err}");
     }
 
-    // `write` is a reserved word in the reference compiler, so no binding can
-    // carry that name there. A value binding of that name stays non-callable.
     let err = compile_dsl(
         "search synth\nlet write = 5\nnoise().write(o0)\nrender(o0)",
         "reserved.dsl",
@@ -2643,8 +2631,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
     assert_eq!((err.line, err.column), (3, 9), "{err}");
     assert_eq!(err.code, None, "{err}");
 
-    // A partial named after the enum root is not a value binding, so it does
-    // not trigger the member fallback and the parameter keeps its own value.
     let plan = compile_dsl(
         "search synth, filter\nlet palette = palette(index: 3)\nsolid(color: #3366aa).palette().write(o0)\nrender(o0)",
         "palette.dsl",
@@ -2659,7 +2645,6 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
         "partial_default"
     );
 
-    // Alias and partial bindings continue to work as before
     let alias_step = effect_step("search synth\nlet n = noise\nn(scaleX: 7).write(o0)\nrender(o0)");
     assert!(matches!(
         alias_step,
