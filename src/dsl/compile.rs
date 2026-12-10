@@ -624,6 +624,7 @@ fn compile_chain(
         }
         let mut normalized = normalize_arguments(
             &effect_id,
+            &call.name,
             definition,
             &args,
             &scope.bindings,
@@ -1024,6 +1025,7 @@ fn member_enum_root(spec: &ParameterSpec) -> Option<&str> {
 #[allow(clippy::too_many_arguments)]
 fn normalize_arguments(
     effect_id: &str,
+    call_name: &str,
     definition: &EffectDefinition,
     args: &[ResolvedArgument],
     bindings: &BTreeMap<String, Binding>,
@@ -1034,30 +1036,33 @@ fn normalize_arguments(
 ) -> Result<NormalizedArguments, DslError> {
     let mut params = BTreeMap::new();
     let mut surface_params = BTreeMap::new();
+    let site = ArgumentSite {
+        call: call_name,
+        legacy_1x,
+        loc,
+    };
     for name in &definition.param_names {
         let spec = &definition.params[name];
         if member_enum_root(spec).is_some_and(|root| bindings.contains_key(root)) {
-            apply_parameter(
+            diagnostics.extend(apply_parameter(
                 name,
                 spec,
                 Evaluated::Number(0.0),
                 &mut params,
                 &mut surface_params,
-                legacy_1x,
-                loc,
-            )?;
+                &site,
+            )?);
             continue;
         }
         if let Some(value) = json_default(&spec.default) {
-            apply_parameter(
+            diagnostics.extend(apply_parameter(
                 name,
                 spec,
                 value,
                 &mut params,
                 &mut surface_params,
-                legacy_1x,
-                loc,
-            )?;
+                &site,
+            )?);
         }
     }
     let mut explicit_params = Vec::new();
@@ -1166,15 +1171,18 @@ fn normalize_arguments(
                 }
             }
         }
-        apply_parameter(
+        diagnostics.extend(apply_parameter(
             &name,
             spec,
             value,
             &mut params,
             &mut surface_params,
-            legacy_1x,
-            &argument.loc,
-        )?;
+            &ArgumentSite {
+                call: call_name,
+                legacy_1x,
+                loc: &argument.loc,
+            },
+        )?);
         if explicit_seen.insert(name.clone()) {
             explicit_params.push(name);
         }
@@ -1201,6 +1209,63 @@ fn normalize_arguments(
         explicit_params,
         element_id,
     })
+}
+
+// The default components of a vector-like parameter: an array default as
+// written, or a hex color default decoded the way a supplied hex string is.
+fn default_components(spec: &ParameterSpec) -> Option<Vec<f32>> {
+    match json_default(&spec.default) {
+        Some(Evaluated::Array(defaults)) => Some(
+            defaults
+                .into_iter()
+                .map(|value| match value {
+                    Evaluated::Number(value) => value as f32,
+                    _ => 0.0,
+                })
+                .collect(),
+        ),
+        Some(Evaluated::DefaultString(value)) if value.starts_with('#') => decode_hex_color(&value)
+            .ok()
+            .map(|values| values.into_iter().map(|value| value as f32).collect()),
+        _ => None,
+    }
+}
+
+// Where an argument is written: the call name its message names, and the
+// edition and location that decide how the argument is read.
+struct ArgumentSite<'a> {
+    call: &'a str,
+    legacy_1x: bool,
+    loc: &'a Location,
+}
+
+// Upstream reports each non-finite argument as S002 and keeps going
+// (lang/validator.js, lang/diagnostics.js: `S002: { severity: 'warning' }`).
+fn non_finite_argument(site: &ArgumentSite<'_>, name: &str, value: f64) -> DslDiagnostic {
+    DslDiagnostic {
+        code: "S002".into(),
+        severity: "warning".into(),
+        message: format!(
+            "Argument out of range for '{name}' in {}() (got {}, requires a finite number)",
+            site.call,
+            js_number(value)
+        ),
+        loc: site.loc.clone(),
+    }
+}
+
+// JavaScript's number text for the values Rust prints differently, so the
+// message reads as the source message does.
+fn js_number(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".into()
+    } else if value == f64::INFINITY {
+        "Infinity".into()
+    } else if value == f64::NEG_INFINITY {
+        "-Infinity".into()
+    } else {
+        format!("{value}")
+    }
 }
 
 fn json_default(value: &JsonValue) -> Option<Evaluated> {
@@ -1254,17 +1319,21 @@ fn apply_parameter(
     value: Evaluated,
     params: &mut BTreeMap<String, ParamValue>,
     surfaces: &mut BTreeMap<String, SurfaceBinding>,
-    legacy_1x: bool,
-    loc: &Location,
-) -> Result<(), DslError> {
+    site: &ArgumentSite<'_>,
+) -> Result<Vec<DslDiagnostic>, DslError> {
+    let loc = site.loc;
     let fail = |message: String| DslError::new(format!("Parameter {name:?} {message}"), loc);
+    // A non-finite argument is a diagnostic, not a compile failure, so the
+    // caller records one warning per argument and the program keeps its
+    // parameter's default.
+    let mut reported: Vec<DslDiagnostic> = Vec::new();
     // An `osc(...)` automation value (numeric params only, matching upstream's
     // uniformSpecs contract) is kept as-is here and resolved to a concrete
     // number per render in the renderer; static values validate as before.
     if let Evaluated::Automation(descriptor) = &value {
         if matches!(spec.parameter_type.as_str(), "float" | "int") {
             params.insert(name.into(), ParamValue::Automation(descriptor.clone()));
-            return Ok(());
+            return Ok(reported);
         }
     }
     match spec.parameter_type.as_str() {
@@ -1290,6 +1359,18 @@ fn apply_parameter(
             let Evaluated::Number(value) = value else {
                 return Err(fail("must be a finite number".into()));
             };
+            // Upstream's validator reports a non-finite argument and restores
+            // the parameter's finite default instead of failing the program
+            // (lang/validator.js: `!Number.isFinite(raw)` -> `value = def.default`).
+            let value = if value.is_finite() {
+                value
+            } else {
+                reported.push(non_finite_argument(site, name, value));
+                match json_default(&spec.default) {
+                    Some(Evaluated::Number(default)) => default,
+                    _ => return Err(fail("must be a finite number".into())),
+                }
+            };
             validate_parameter_number(name, spec, value, false)
                 .map_err(|message| DslError::new(message, loc))?;
             let value = value as f32;
@@ -1299,7 +1380,23 @@ fn apply_parameter(
             params.insert(name.into(), ParamValue::Float(value));
         }
         "int" | "enum" | "member" | "palette" => {
-            let integer = enum_or_integer(name, spec, value, legacy_1x, loc)?;
+            let value = match value {
+                Evaluated::Number(number)
+                    if !number.is_finite() && spec.parameter_type == "palette" =>
+                {
+                    // Upstream applies the warning-and-default rule to every
+                    // numeric parameter whose type is not `int`, and a palette
+                    // index is the one such type here; a member parameter takes
+                    // a number with no finite check.
+                    reported.push(non_finite_argument(site, name, number));
+                    match json_default(&spec.default) {
+                        Some(default) => default,
+                        None => return Err(fail("must be a finite number".into())),
+                    }
+                }
+                value => value,
+            };
+            let integer = enum_or_integer(name, spec, value, site.legacy_1x, loc)?;
             validate_parameter_number(name, spec, f64::from(integer), true)
                 .map_err(|message| DslError::new(message, loc))?;
             params.insert(name.into(), ParamValue::Int(integer));
@@ -1334,23 +1431,38 @@ fn apply_parameter(
             let Evaluated::Array(values) = value else {
                 return Err(fail(format!("must be a {}", spec.parameter_type)));
             };
-            let components = values
-                .into_iter()
-                .map(|value| match value {
+            let mut non_finite = Vec::new();
+            let mut components = Vec::with_capacity(values.len());
+            for value in values {
+                match value {
                     Evaluated::Number(value) if value.is_finite() => {
                         let value = value as f32;
-                        if value.is_finite() {
-                            Ok(value)
-                        } else {
-                            Err(fail(format!(
+                        if !value.is_finite() {
+                            return Err(fail(format!(
                                 "must be representable as a finite {}",
                                 spec.parameter_type
-                            )))
+                            )));
                         }
+                        components.push(value);
                     }
-                    _ => Err(fail(format!("must be a {}", spec.parameter_type))),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+                    Evaluated::Number(value) => non_finite.push(value),
+                    _ => return Err(fail(format!("must be a {}", spec.parameter_type))),
+                }
+            }
+            if !non_finite.is_empty() {
+                // Upstream's validator reports every non-finite component and
+                // restores the parameter's default components, which its
+                // authoring tools guarantee to be finite. A color default may
+                // be written as a hex string, as the supplied-value path above
+                // already handles.
+                for value in non_finite {
+                    reported.push(non_finite_argument(site, name, value));
+                }
+                match default_components(spec) {
+                    Some(defaults) => components = defaults,
+                    None => return Err(fail(format!("must be a {}", spec.parameter_type))),
+                }
+            }
             validate_parameter_vector(name, spec, &components)
                 .map_err(|message| DslError::new(message, loc))?;
             params.insert(name.into(), ParamValue::Vector(components));
@@ -1389,7 +1501,7 @@ fn apply_parameter(
         }
         other => return Err(fail(format!("has unsupported type {other:?}"))),
     }
-    Ok(())
+    Ok(reported)
 }
 
 fn decode_hex_color(value: &str) -> Result<Vec<f64>, String> {
@@ -1698,6 +1810,7 @@ mod tests {
         let args = vec![named("alias", Evaluated::Number(10.0))];
         let normalized = normalize_arguments(
             "points/test",
+            "test",
             &definition,
             &args,
             &bindings,
@@ -1719,6 +1832,7 @@ mod tests {
         ];
         let normalized = normalize_arguments(
             "points/test",
+            "test",
             &definition,
             &args,
             &bindings,
@@ -1743,6 +1857,7 @@ mod tests {
         let args = vec![named("alias", Evaluated::Undefined)];
         let normalized = normalize_arguments(
             "points/test",
+            "test",
             &definition,
             &args,
             &bindings,
@@ -1758,5 +1873,261 @@ mod tests {
             normalized.params.get("canonical"),
             Some(&ParamValue::Int(5))
         );
+    }
+
+    fn definition_with_numeric_defaults() -> EffectDefinition {
+        let mut definition = definition_with_alias();
+        definition.params = BTreeMap::from([
+            (
+                "gain".to_string(),
+                ParameterSpec {
+                    parameter_type: "float".into(),
+                    default: serde_json::json!(0.5),
+                    uniform: None,
+                    define: None,
+                    metadata: BTreeMap::new(),
+                },
+            ),
+            (
+                "offset".to_string(),
+                ParameterSpec {
+                    parameter_type: "vec3".into(),
+                    default: serde_json::json!([1.0, 2.0, 3.0]),
+                    uniform: None,
+                    define: None,
+                    metadata: BTreeMap::new(),
+                },
+            ),
+            (
+                "colorway".to_string(),
+                ParameterSpec {
+                    parameter_type: "palette".into(),
+                    default: serde_json::json!(2),
+                    uniform: None,
+                    define: None,
+                    metadata: BTreeMap::new(),
+                },
+            ),
+            (
+                "tint".to_string(),
+                ParameterSpec {
+                    parameter_type: "color".into(),
+                    default: serde_json::json!("#ffffff"),
+                    uniform: None,
+                    define: None,
+                    metadata: BTreeMap::new(),
+                },
+            ),
+            (
+                "channel".to_string(),
+                ParameterSpec {
+                    parameter_type: "member".into(),
+                    default: serde_json::json!(0),
+                    uniform: None,
+                    define: None,
+                    metadata: BTreeMap::new(),
+                },
+            ),
+        ]);
+        definition.param_names = vec![
+            "gain".to_string(),
+            "offset".to_string(),
+            "colorway".to_string(),
+            "tint".to_string(),
+            "channel".to_string(),
+        ];
+        definition
+    }
+
+    // Upstream's validator reports a non-finite argument as S002 and restores
+    // the parameter's finite default instead of failing the program
+    // (lang/validator.js: `!Number.isFinite(raw)` -> `value = def.default`).
+    #[test]
+    fn non_finite_float_argument_reports_s002_and_restores_the_default() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named("gain", Evaluated::Number(f64::INFINITY))];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "noise",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "S002");
+        assert_eq!(diagnostics[0].severity, "warning");
+        assert_eq!(
+            diagnostics[0].message,
+            "Argument out of range for 'gain' in noise() (got Infinity, requires a finite number)"
+        );
+        assert_eq!(normalized.params.get("gain"), Some(&ParamValue::Float(0.5)));
+    }
+
+    #[test]
+    fn non_finite_vector_component_reports_s002_and_restores_the_default() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named(
+            "offset",
+            Evaluated::Array(vec![
+                Evaluated::Number(4.0),
+                Evaluated::Number(f64::NAN),
+                Evaluated::Number(6.0),
+            ]),
+        )];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "noise",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "S002");
+        assert_eq!(
+            normalized.params.get("offset"),
+            Some(&ParamValue::Vector(vec![1.0, 2.0, 3.0]))
+        );
+        assert_eq!(
+            diagnostics[0].message,
+            "Argument out of range for 'offset' in noise() (got NaN, requires a finite number)"
+        );
+    }
+
+    // The source reports one warning per non-finite element and applies the
+    // same rule to every numeric parameter whose type is not `int`.
+    #[test]
+    fn every_non_finite_component_reports_its_own_s002() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named(
+            "offset",
+            Evaluated::Array(vec![
+                Evaluated::Number(f64::INFINITY),
+                Evaluated::Number(2.0),
+                Evaluated::Number(f64::NEG_INFINITY),
+            ]),
+        )];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "noise",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 2);
+        assert_eq!(diagnostics[0].code, "S002");
+        assert_eq!(
+            diagnostics[0].message,
+            "Argument out of range for 'offset' in noise() (got Infinity, requires a finite number)"
+        );
+        assert_eq!(
+            diagnostics[1].message,
+            "Argument out of range for 'offset' in noise() (got -Infinity, requires a finite number)"
+        );
+        assert_eq!(
+            normalized.params.get("offset"),
+            Some(&ParamValue::Vector(vec![1.0, 2.0, 3.0]))
+        );
+    }
+
+    #[test]
+    fn non_finite_palette_argument_reports_s002_and_restores_the_default() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named("colorway", Evaluated::Number(f64::NAN))];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "noise",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "Argument out of range for 'colorway' in noise() (got NaN, requires a finite number)"
+        );
+        assert_eq!(normalized.params.get("colorway"), Some(&ParamValue::Int(2)));
+    }
+
+    // A color default is written as a hex string in the catalog, so the
+    // restore path decodes it the way a supplied hex string is decoded.
+    #[test]
+    fn non_finite_color_component_restores_a_hex_default() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named(
+            "tint",
+            Evaluated::Array(vec![
+                Evaluated::Number(f64::INFINITY),
+                Evaluated::Number(0.0),
+                Evaluated::Number(0.0),
+            ]),
+        )];
+        let normalized = normalize_arguments(
+            "test/numeric",
+            "text",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "Argument out of range for 'tint' in text() (got Infinity, requires a finite number)"
+        );
+        assert_eq!(
+            normalized.params.get("tint"),
+            Some(&ParamValue::Vector(vec![1.0, 1.0, 1.0]))
+        );
+    }
+
+    // A member parameter takes a number with no finite check in the source, so
+    // the warning path never applies to it.
+    #[test]
+    fn non_finite_member_argument_takes_no_diagnostic_path() {
+        let definition = definition_with_numeric_defaults();
+        let mut diagnostics = Vec::new();
+        let args = vec![named("channel", Evaluated::Number(f64::NAN))];
+        let result = normalize_arguments(
+            "test/numeric",
+            "test",
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        );
+        assert!(result.is_err());
+        assert!(diagnostics.is_empty());
     }
 }

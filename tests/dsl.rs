@@ -382,13 +382,68 @@ fn compiler_strictly_coerces_enums_bools_colors_vectors_ranges_and_finiteness() 
         "search synth; noise(scaleX:0).write(o0)",
         "search synth; noise(octaves:16777216).write(o0)",
         "search synth; solid(color:vec2(1,0)).write(o0)",
-        "search synth; noise(scaleX:1/0).write(o0)",
         "search synth; solid(alpha:2).write(o0)",
         "search synth; solid(nope:1).write(o0)",
         "search synth; solid(#fff,1,2).write(o0)",
     ] {
         assert!(compile_dsl(source, "strict.dsl").is_err(), "{source}");
     }
+}
+
+// Upstream's validator reports a non-finite argument as S002 and restores the
+// parameter's finite default instead of failing the program
+// (lang/validator.js: `!Number.isFinite(raw)` -> `value = def.default`).
+#[test]
+fn compiler_reports_a_non_finite_argument_and_restores_the_finite_default() {
+    let plan = compile_dsl(
+        "search synth; noise(scaleX:1/0).write(o0)",
+        "non-finite.dsl",
+    )
+    .expect("a non-finite argument is a diagnostic, not a compile failure");
+    assert_eq!(plan.diagnostics.len(), 1);
+    assert_eq!(plan.diagnostics[0].code, "S002");
+    assert_eq!(plan.diagnostics[0].severity, "warning");
+    assert_eq!(
+        plan.diagnostics[0].message,
+        "Argument out of range for 'scaleX' in noise() (got Infinity, requires a finite number)"
+    );
+    let RenderStep::Effect { params, .. } =
+        effect_step("search synth; noise(scaleX:1/0).write(o0)")
+    else {
+        panic!("expected an effect step");
+    };
+    let RenderStep::Effect {
+        params: default_params,
+        ..
+    } = effect_step("search synth; noise().write(o0)")
+    else {
+        panic!("expected an effect step");
+    };
+    assert_eq!(params["scaleX"], default_params["scaleX"]);
+    assert!(matches!(params["scaleX"], ParamValue::Float(value) if value.is_finite()));
+}
+
+// A color parameter whose catalog default is a hex string restores that
+// default when a component is not finite.
+#[test]
+fn compiler_restores_a_hex_color_default_for_a_non_finite_component() {
+    let source = "search filter; read(o0).text(color:vec3(1/0,0,0)).write(o1)";
+    let plan = compile_dsl(source, "hex-default.dsl")
+        .expect("a non-finite component is a diagnostic, not a compile failure");
+    assert_eq!(plan.diagnostics.len(), 1);
+    assert_eq!(plan.diagnostics[0].code, "S002");
+    assert_eq!(
+        plan.diagnostics[0].message,
+        "Argument out of range for 'color' in text() (got Infinity, requires a finite number)"
+    );
+    let RenderStep::Effect { params, .. } = effect_step(source) else {
+        panic!("expected an effect step");
+    };
+    assert!(
+        matches!(params["color"], ParamValue::Vector(_)),
+        "{:?}",
+        params["color"]
+    );
 }
 
 #[test]

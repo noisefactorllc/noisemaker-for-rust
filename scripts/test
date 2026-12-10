@@ -177,11 +177,12 @@ if command -v cargo >/dev/null 2>&1; then
     cargo test --lib param::
     cargo test --test contracts_2x
   elif [ -n "${NM_CHANGED_FILES-}" ] && [ -z "${NM_SHARD_INDEX-}" ] \
-    && [ -n "$(changed_match '^src/dsl/tokenize[.]rs$')" ] \
-    && [ -z "$(changed_match '^(src/|Cargo[.]toml$|Cargo[.]lock$|rust-toolchain[.]toml$|scripts/test$)' | grep -v -e '^src/dsl/tokenize[.]rs$' -e '^scripts/test$' || true)" ]; then
-    # Tokenizer alone, with or without the entrypoint itself: its unit tests and
-    # the 2.x contract suite that parses through it. An entrypoint change also
-    # triggers rendered parity, which this branch keeps.
+    && [ -n "$(changed_match '^src/dsl/(tokenize|compile)[.]rs$')" ] \
+    && [ -z "$(changed_match '^(src/|tests/|Cargo[.]toml$|Cargo[.]lock$|rust-toolchain[.]toml$|scripts/test$)' | grep -v -e '^src/dsl/tokenize[.]rs$' -e '^src/dsl/compile[.]rs$' -e '^tests/dsl[.]rs$' -e '^scripts/test$' || true)" ]; then
+    # DSL tokenizer or compiler alone, with or without the entrypoint itself:
+    # the library DSL tests and the 2.x contract suite that parses through
+    # them. An entrypoint change also triggers rendered parity, which this
+    # branch keeps.
     cargo test --lib dsl::
     cargo test --test dsl
     cargo test --test contracts_2x
