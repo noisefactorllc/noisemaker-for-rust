@@ -138,7 +138,6 @@ impl Scanner<'_> {
             if character == '"' {
                 let start = self.index;
                 self.advance();
-                let mut value = String::new();
                 while let Some(next) = self.peek(0) {
                     if next == '"' {
                         break;
@@ -146,25 +145,18 @@ impl Scanner<'_> {
                     if next == '\n' {
                         return Err(DslError::new("Unterminated string", &location));
                     }
-                    if next == '\\' {
-                        self.advance();
-                        let Some(escaped) = self.advance() else {
-                            return Err(DslError::new("Unterminated string", &location));
-                        };
-                        value.push(match escaped {
-                            'n' => '\n',
-                            't' => '\t',
-                            value => value,
-                        });
-                    } else {
-                        value.push(self.advance().unwrap());
+                    self.advance();
+                    if next == '\\' && self.advance().is_none() {
+                        return Err(DslError::new("Unterminated string", &location));
                     }
                 }
                 if self.peek(0).is_none() {
                     return Err(DslError::new("Unterminated string", &location));
                 }
+                let raw = self.source[start + 1..self.index].to_string();
                 self.advance();
                 let lexeme = self.source[start..self.index].to_string();
+                let value = decode_string_literal(&raw);
                 self.push(TokenKind::String, lexeme, None, Some(value), &location);
                 continue;
             }
@@ -297,5 +289,142 @@ impl Scanner<'_> {
             column: location.column,
             index: location.index,
         });
+    }
+}
+
+/// Decode the raw content of a DSL string literal.
+///
+/// The authority parses the raw content as JSON first, because hosts emit
+/// device identity with `JSON.stringify`. When that parse fails, it decodes a
+/// small escape set and keeps an unknown escape byte-for-byte, so a legacy
+/// hand-authored identifier does not change.
+fn decode_string_literal(raw: &str) -> String {
+    if let Ok(decoded) = serde_json::from_str::<String>(&format!("\"{raw}\"")) {
+        return decoded;
+    }
+    let characters: Vec<char> = raw.chars().collect();
+    let mut decoded = String::new();
+    let mut index = 0;
+    while index < characters.len() {
+        let character = characters[index];
+        if character != '\\' || index + 1 >= characters.len() {
+            decoded.push(character);
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let next = characters[index];
+        index += 1;
+        if next == 'u' {
+            let hex: String = characters.iter().skip(index).take(4).collect();
+            let valid = hex.chars().count() == 4 && hex.chars().all(|c| c.is_ascii_hexdigit());
+            if valid {
+                if let Some(character) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                {
+                    decoded.push(character);
+                    index += 4;
+                    continue;
+                }
+            }
+            decoded.push_str("\\u");
+            continue;
+        }
+        let escaped = match next {
+            '\'' => Some('\''),
+            '"' => Some('"'),
+            '/' => Some('/'),
+            '\\' => Some('\\'),
+            'n' => Some('\n'),
+            'r' => Some('\r'),
+            't' => Some('\t'),
+            'b' => Some('\u{8}'),
+            'f' => Some('\u{c}'),
+            'v' => Some('\u{b}'),
+            '0' => Some('\0'),
+            _ => None,
+        };
+        match escaped {
+            Some(character) => decoded.push(character),
+            None => {
+                decoded.push('\\');
+                decoded.push(next);
+            }
+        }
+    }
+    decoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| token.kind)
+            .collect()
+    }
+
+    #[test]
+    fn surface_reference_ends_at_a_non_identifier_character() {
+        // A reference followed by an identifier character is one identifier,
+        // not a surface reference and a trailing name.
+        assert_eq!(kinds("o0x"), vec![TokenKind::Identifier, TokenKind::Eof]);
+        assert_eq!(
+            kinds("o0.x"),
+            vec![
+                TokenKind::Surface,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Eof,
+            ]
+        );
+        assert_eq!(kinds("o0"), vec![TokenKind::Surface, TokenKind::Eof]);
+    }
+
+    #[test]
+    fn escaped_line_break_continues_a_string() {
+        let tokens = tokenize_dsl("\"a\\\nb\"", "<test>").expect("source tokenizes");
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        // The authority keeps an escape it does not know byte-for-byte, so the
+        // backslash and the line break both stay in the decoded value.
+        assert_eq!(tokens[0].string_value.as_deref(), Some("a\\\nb"));
+        assert_eq!(tokens[0].line, 1);
+        assert_eq!(tokens[0].column, 1);
+    }
+
+    fn value_of(source: &str) -> String {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .first()
+            .and_then(|token| token.string_value.clone())
+            .expect("a string value")
+    }
+
+    #[test]
+    fn string_escapes_decode_as_the_authority_decodes_them() {
+        assert_eq!(value_of("\"a\\nb\""), "a\nb");
+        assert_eq!(value_of("\"a\\rb\""), "a\rb");
+        assert_eq!(value_of("\"a\\tb\""), "a\tb");
+        assert_eq!(value_of("\"a\\bb\""), "a\u{8}b");
+        assert_eq!(value_of("\"a\\fb\""), "a\u{c}b");
+        assert_eq!(value_of("\"a\\vb\""), "a\u{b}b");
+        assert_eq!(value_of("\"a\\0b\""), "a\0b");
+        assert_eq!(value_of("\"a\\\\b\""), "a\\b");
+        assert_eq!(value_of("\"a\\/b\""), "a/b");
+        assert_eq!(value_of("\"a\\u0041b\""), "aAb");
+        assert_eq!(value_of("\"a\\u00e9b\""), "a\u{e9}b");
+    }
+
+    #[test]
+    fn unknown_string_escape_keeps_its_backslash() {
+        assert_eq!(value_of("\"a\\qb\""), "a\\qb");
+        assert_eq!(value_of("\"a\\u00zzb\""), "a\\u00zzb");
+    }
+
+    #[test]
+    fn raw_line_break_ends_a_string_with_an_error() {
+        assert!(tokenize_dsl("\"a\nb\"", "<test>").is_err());
     }
 }
