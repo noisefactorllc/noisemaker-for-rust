@@ -1,4 +1,6 @@
-use noisemaker_cpu::{CpuRenderer, RenderError, RenderOptions, parse_obj};
+use noisemaker_cpu::{
+    CpuRenderer, RenderError, RenderOptions, pack_mesh_data_for_textures, parse_obj,
+};
 
 fn options() -> RenderOptions {
     RenderOptions {
@@ -332,6 +334,38 @@ fn obj_resolves_relative_indices_and_fills_only_missing_normals() {
     assert_eq!(geometry.positions, [0., 0., 0., 0., 0., 1., 0., 1., 0.]);
     assert_eq!(geometry.uvs, [0., 0., 1., 0., 0., 1.]);
     assert_eq!(geometry.normals, [0., 1., 0., -1., 0., 0., -1., 0., 0.]);
+}
+
+#[test]
+fn mesh_texture_packing_preserves_present_components_and_pads_short_attributes() {
+    let positions = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+    let packed =
+        pack_mesh_data_for_textures(&positions, &[1.0, 2.0, 3.0, 4.0], &[0.25, 0.5, 0.75], 2, 2);
+    assert_eq!(packed.vertex_count, 3);
+    assert_eq!(
+        packed.position_data,
+        [
+            1.0, 2.0, 3.0, 1.0, 4.0, 5.0, 6.0, 1.0, 7.0, 8.0, 9.0, 1.0, 0.0, 0.0, 0.0, 0.0
+        ]
+    );
+    assert_eq!(
+        packed.normal_data,
+        [
+            1.0, 2.0, 3.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        ]
+    );
+    assert_eq!(
+        packed.uv_data,
+        [
+            0.25, 0.5, 0.0, 0.0, 0.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        ]
+    );
+
+    let truncated = pack_mesh_data_for_textures(&positions, &[], &[], 1, 1);
+    assert_eq!(truncated.vertex_count, 1);
+    assert_eq!(truncated.position_data, [1.0, 2.0, 3.0, 1.0]);
+    assert_eq!(truncated.normal_data, [0.0; 4]);
+    assert_eq!(truncated.uv_data, [0.0; 4]);
 }
 
 #[test]

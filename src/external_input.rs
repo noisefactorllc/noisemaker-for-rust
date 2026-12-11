@@ -441,8 +441,8 @@ fn obj_index(token: Option<&str>, count: usize) -> Option<usize> {
 }
 
 /// Pack triangle-soup mesh data into texture-sized RGBA arrays.
-/// Port of the upstream obj-parser `packMeshDataForTextures`: one texel per
-/// vertex, position w = 1 marks a valid vertex (remaining texels keep w = 0).
+/// Position w = 1 marks a valid vertex. Missing normal and UV components
+/// and unused texels are zero, as in the upstream Geometry packer.
 /// texWidth/texHeight come from the upstream mesh-texture convention (256x256).
 #[must_use]
 pub fn pack_mesh_data_for_textures(
@@ -452,31 +452,22 @@ pub fn pack_mesh_data_for_textures(
     tex_width: usize,
     tex_height: usize,
 ) -> MeshData {
-    let max_vertices = tex_width * tex_height;
-    let vertex_count = positions.len() / 3;
-    // Upstream truncates above the cap with a console warning; parity fixtures
-    // stay below it.
-    let used_vertices = vertex_count.min(max_vertices);
     let pixel_count = tex_width * tex_height;
+    let used_vertices = (positions.len() / 3).min(pixel_count);
     let mut position_data = vec![0.0_f32; pixel_count * 4];
     let mut normal_data = vec![0.0_f32; pixel_count * 4];
     let mut uv_data = vec![0.0_f32; pixel_count * 4];
-    for i in 0..used_vertices {
-        let pi = i * 4;
-        let vi3 = i * 3;
-        let vi2 = i * 2;
-        position_data[pi] = positions[vi3];
-        position_data[pi + 1] = positions[vi3 + 1];
-        position_data[pi + 2] = positions[vi3 + 2];
-        position_data[pi + 3] = 1.0;
-        normal_data[pi] = normals[vi3];
-        normal_data[pi + 1] = normals[vi3 + 1];
-        normal_data[pi + 2] = normals[vi3 + 2];
-        normal_data[pi + 3] = 0.0;
-        uv_data[pi] = uvs[vi2];
-        uv_data[pi + 1] = uvs[vi2 + 1];
-        uv_data[pi + 2] = 0.0;
-        uv_data[pi + 3] = 0.0;
+    let mut normals = normals.chunks(3);
+    let mut uvs = uvs.chunks(2);
+    for (vertex, position) in positions.chunks_exact(3).take(used_vertices).enumerate() {
+        let start = vertex * 4;
+        position_data[start..start + 3].copy_from_slice(position);
+        position_data[start + 3] = 1.0;
+
+        let normal = normals.next().unwrap_or_default();
+        normal_data[start..start + normal.len()].copy_from_slice(normal);
+        let uv = uvs.next().unwrap_or_default();
+        uv_data[start..start + uv.len()].copy_from_slice(uv);
     }
     // Remaining texels keep w = 0 (position_data is zero-initialized).
     MeshData {
