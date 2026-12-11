@@ -930685,7 +930685,7 @@
     "base": "https://shaders.noisedeck.app",
     "lockSource": "https://shaders.noisedeck.app",
     "lockVersion": "1.5.17",
-    "paramContractRevision": "0c96a71abdf2808309865741390d8dec71b87ba4",
+    "paramContractRevision": "0e9c1cbd5e38cc75023bad50cedeefc0b146fbea",
     "paramContractSource": "noisemaker-for-cpu upstream-snapshot.js",
     "source": "shaders.noisedeck.app CDN",
     "version": "1.5.17"
