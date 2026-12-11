@@ -109,8 +109,8 @@ const RESERVED_CANONICAL_UNIFORMS: [&str; 12] = [
     "seed",
 ];
 
-/// Apply metadata aliases without permitting them to replace renderer-owned
-/// canonical bindings.
+/// Apply metadata aliases while preserving canonical bindings and excluding
+/// alias keys and empty source names that the authority ignores.
 #[must_use]
 pub fn apply_pass_uniform_aliases(
     canonical: &BTreeMap<String, Value>,
@@ -123,6 +123,14 @@ pub fn apply_pass_uniform_aliases(
             continue;
         }
         if let Some(parameter) = parameter.as_str() {
+            if parameter.is_empty()
+                || matches!(
+                    glsl_name.as_str(),
+                    "__proto__" | "constructor" | "prototype"
+                )
+            {
+                continue;
+            }
             if let Some(value) = sources.get(parameter) {
                 pass_uniforms.insert(glsl_name.clone(), value.clone());
             }

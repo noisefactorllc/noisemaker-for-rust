@@ -403,6 +403,25 @@ fn reserved_canonical_uniforms_survive_aliases_through_pass_execution() {
 }
 
 #[test]
+fn pass_uniform_aliases_ignore_invalid_names_and_empty_sources() {
+    let sources = BTreeMap::from([
+        ("gain".to_string(), Value::Float(0.75)),
+        (String::new(), Value::Float(0.25)),
+    ]);
+    let aliases = BTreeMap::from([
+        ("__proto__".to_string(), json!("gain")),
+        ("constructor".to_string(), json!("gain")),
+        ("prototype".to_string(), json!("gain")),
+        ("emptySource".to_string(), json!("")),
+        ("gainUniform".to_string(), json!("gain")),
+    ]);
+    assert_eq!(
+        apply_pass_uniform_aliases(&BTreeMap::new(), &sources, &aliases),
+        BTreeMap::from([("gainUniform".to_string(), Value::Float(0.75))])
+    );
+}
+
+#[test]
 fn pass_uniform_aliases_bind_literal_merge_lengths_and_draw_layers() {
     let canonical = canonical_uniforms(1, 1, 0.0, 3, 0, 0.0, &BTreeMap::new());
     let sources = BTreeMap::from([("viewMode".into(), Value::Int(1))]);
@@ -410,12 +429,14 @@ fn pass_uniform_aliases_bind_literal_merge_lengths_and_draw_layers() {
         ("runLength".into(), json!(4)),
         ("blurLayer".into(), json!(1)),
         ("clearValue".into(), json!(0.5)),
+        ("constructor".into(), json!(3)),
         ("VIEW_MODE".into(), json!("viewMode")),
     ]);
     let bound = apply_pass_uniform_aliases(&canonical, &sources, &aliases);
     assert_eq!(bound.get("runLength"), Some(&Value::Int(4)));
     assert_eq!(bound.get("blurLayer"), Some(&Value::Int(1)));
     assert_eq!(bound.get("clearValue"), Some(&Value::Float(0.5)));
+    assert_eq!(bound.get("constructor"), Some(&Value::Int(3)));
     assert_eq!(bound.get("VIEW_MODE"), Some(&Value::Int(1)));
 }
 
