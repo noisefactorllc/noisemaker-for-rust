@@ -55,6 +55,10 @@ fn scale_automation_value(value: f64, range: Option<(f64, f64)>) -> f64 {
     }
 }
 
+fn finite_or(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() { value } else { fallback }
+}
+
 fn resolve_automation_field(
     field: &AutomationField,
     normalized_time: f64,
@@ -66,13 +70,7 @@ fn resolve_automation_field(
         AutomationField::Ref(value) => {
             evaluate_automation(value, normalized_time, Some(range), depth + 1)
         }
-        AutomationField::Number(value) => {
-            if value.is_finite() {
-                *value
-            } else {
-                fallback
-            }
-        }
+        AutomationField::Number(value) => finite_or(*value, fallback),
     }
 }
 
@@ -347,37 +345,23 @@ fn evaluate_oscillator(osc: &AutomationValue, normalized_time: f64, depth: usize
         offset,
         seed,
     } = osc;
-    let min = resolve_automation_field(min, normalized_time, AUTOMATION_FIELD_UNIT, depth, 0.0);
-    let max = resolve_automation_field(max, normalized_time, AUTOMATION_FIELD_UNIT, depth, 1.0);
-    let offset = resolve_automation_field(
-        offset,
-        normalized_time,
-        AUTOMATION_FIELD_OSCILLATOR_OFFSET,
-        depth,
-        0.0,
-    );
-    let seed = resolve_automation_field(
-        seed,
-        normalized_time,
-        AUTOMATION_FIELD_OSCILLATOR_SEED,
-        depth,
-        1.0,
-    );
+    let time = finite_or(normalized_time, 0.0);
+    let min = resolve_automation_field(min, time, AUTOMATION_FIELD_UNIT, depth, 0.0);
+    let max = resolve_automation_field(max, time, AUTOMATION_FIELD_UNIT, depth, 1.0);
+    let offset =
+        resolve_automation_field(offset, time, AUTOMATION_FIELD_OSCILLATOR_OFFSET, depth, 0.0);
+    let seed = resolve_automation_field(seed, time, AUTOMATION_FIELD_OSCILLATOR_SEED, depth, 1.0);
 
     // A modulated rate is frequency modulation, so phase is the integral of
     // rate. Literal rates keep the existing closed form exactly.
-    let phase = match speed {
-        AutomationField::Ref(value) => integrate_automation(
-            value,
-            normalized_time,
-            Some(AUTOMATION_FIELD_OSCILLATOR_SPEED),
-            depth,
-        ),
-        AutomationField::Number(value) => {
-            normalized_time * if value.is_finite() { *value } else { 1.0 }
+    let raw_phase = match speed {
+        AutomationField::Ref(value) => {
+            integrate_automation(value, time, Some(AUTOMATION_FIELD_OSCILLATOR_SPEED), depth)
         }
+        AutomationField::Number(value) => time * finite_or(*value, 1.0),
     };
-    let t = phase + offset;
+    let phase = finite_or(raw_phase, 0.0);
+    let t = finite_or(phase + offset, 0.0);
 
     // Get raw oscillator value (0..1)
     let value = match *osc_type {
@@ -390,22 +374,28 @@ fn evaluate_oscillator(osc: &AutomationValue, normalized_time: f64, depth: usize
         6 => {
             let speed = resolve_automation_field(
                 speed,
-                normalized_time,
+                time,
                 AUTOMATION_FIELD_OSCILLATOR_SPEED,
                 depth,
                 1.0,
             );
-            osc_noise2d(
-                normalized_time + offset,
-                if speed.is_finite() { speed } else { 1.0 },
-                seed,
-            )
+            osc_noise2d(finite_or(time + offset, 0.0), finite_or(speed, 1.0), seed)
         }
         _ => 0.0,
     };
 
-    // Map to min..max range
-    min + value * (max - min)
+    let min = finite_or(min, 0.0);
+    let max = finite_or(max, 1.0);
+    let unit = finite_or(value, 0.0);
+    let span = max - min;
+    if span.is_finite() {
+        let scaled = min + unit * span;
+        if scaled.is_finite() {
+            return scaled;
+        }
+    }
+    // Finite endpoints can span a range wider than a single f64.
+    finite_or(min * (1.0 - unit) + max * unit, min)
 }
 
 pub fn evaluate_automation(
@@ -499,5 +489,44 @@ pub fn resolve_automation_uniform(
         math_round(resolved)
     } else {
         resolved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saw(min: f64, max: f64, speed: f64) -> AutomationValue {
+        AutomationValue::Oscillator {
+            osc_type: 2,
+            min: AutomationField::Number(min),
+            max: AutomationField::Number(max),
+            speed: AutomationField::Number(speed),
+            offset: AutomationField::Number(0.25),
+            seed: AutomationField::Number(1.0),
+        }
+    }
+
+    #[test]
+    fn oscillator_non_finite_time_uses_the_start_of_the_loop() {
+        let oscillator = saw(2.0, 6.0, 1.0);
+        for time in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(evaluate_automation(&oscillator, time, None, 0), 3.0);
+        }
+    }
+
+    #[test]
+    fn oscillator_overflowing_phase_keeps_the_finite_offset() {
+        let oscillator = saw(2.0, 6.0, f64::MAX);
+        assert_eq!(evaluate_automation(&oscillator, 2.0, None, 0), 3.0);
+    }
+
+    #[test]
+    fn oscillator_blends_finite_bounds_when_their_span_overflows() {
+        let oscillator = saw(-f64::MAX, f64::MAX, 1.0);
+        assert_eq!(
+            evaluate_automation(&oscillator, 0.0, None, 0),
+            -8.988465674311578e307
+        );
     }
 }
