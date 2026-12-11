@@ -15,6 +15,8 @@
 
 use std::collections::HashMap;
 
+use crate::automation::math_round;
+
 /// MIDI: channel 1 C-major triad (60/64/67, velocities 100/80/90), channel 2 low C
 /// (48, velocity 64), then 24 clock pulses -- one beat at 24 PPQ.
 pub const MIDI_MESSAGES: [[u8; 3]; 27] = [
@@ -338,135 +340,103 @@ pub struct ObjParse {
 }
 
 /// Parse Wavefront OBJ text into de-indexed triangle-soup vertex data.
-/// Port of the upstream obj-parser `parseOBJ`: fan triangulation for faces with
-/// more than three vertices, reversed winding (OBJ CW to GL CCW), per-face normal
-/// fallback when a vertex carries no `vn` reference.
+/// Faces use reversed fan winding, and valid explicit normals are preserved
+/// while missing or invalid normals are filled from the adjoining faces.
 pub fn parse_obj(obj_text: &str) -> ObjParse {
-    let mut raw_positions: Vec<[f64; 3]> = Vec::new();
-    let mut raw_normals: Vec<[f64; 3]> = Vec::new();
-    let mut raw_uvs: Vec<[f64; 2]> = Vec::new();
-    let mut positions: Vec<f64> = Vec::new();
-    let mut normals: Vec<f64> = Vec::new();
-    let mut uvs: Vec<f64> = Vec::new();
+    let mut raw_positions = Vec::<[f64; 3]>::new();
+    let mut raw_normals = Vec::<Option<[f64; 3]>>::new();
+    let mut raw_uvs = Vec::<[f64; 2]>::new();
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut uvs = Vec::new();
 
-    for raw_line in obj_text.split('\n') {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        match parts[0] {
-            "v" => raw_positions.push([
-                parse_f64(parts.get(1)),
-                parse_f64(parts.get(2)),
-                parse_f64(parts.get(3)),
+    for raw_line in obj_text.lines() {
+        let line = raw_line.split_once('#').map_or(raw_line, |(body, _)| body);
+        let mut parts = line.split_whitespace();
+        match parts.next() {
+            Some("v") => raw_positions.push([
+                obj_coordinate(parts.next()),
+                obj_coordinate(parts.next()),
+                obj_coordinate(parts.next()),
             ]),
-            "vn" => raw_normals.push([
-                parse_f64(parts.get(1)),
-                parse_f64(parts.get(2)),
-                parse_f64(parts.get(3)),
-            ]),
-            "vt" => raw_uvs.push([parse_f64(parts.get(1)), parse_f64(parts.get(2))]),
-            "f" => {
-                let mut face_verts: Vec<(i64, i64, i64)> = Vec::new();
-                for part in &parts[1..] {
-                    let indices: Vec<&str> = part.split('/').collect();
-                    let v_idx = indices
-                        .first()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .unwrap_or(0)
-                        - 1;
-                    let vt_idx = indices
-                        .get(1)
-                        .filter(|s| !s.is_empty())
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .map_or(-1, |v| v - 1);
-                    let vn_idx = indices
-                        .get(2)
-                        .filter(|s| !s.is_empty())
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .map_or(-1, |v| v - 1);
-                    face_verts.push((v_idx, vt_idx, vn_idx));
-                }
-                // Fan triangulation, reversed winding: OBJ CW to OpenGL CCW.
-                for i in 1..face_verts.len().saturating_sub(1) {
-                    add_vertex(
-                        &raw_positions,
-                        &raw_normals,
-                        &raw_uvs,
-                        &mut positions,
-                        &mut normals,
-                        &mut uvs,
-                        face_verts[0],
-                    );
-                    add_vertex(
-                        &raw_positions,
-                        &raw_normals,
-                        &raw_uvs,
-                        &mut positions,
-                        &mut normals,
-                        &mut uvs,
-                        face_verts[i + 1],
-                    );
-                    add_vertex(
-                        &raw_positions,
-                        &raw_normals,
-                        &raw_uvs,
-                        &mut positions,
-                        &mut normals,
-                        &mut uvs,
-                        face_verts[i],
-                    );
+            Some("vn") => {
+                let components = [
+                    finite_obj_float(parts.next()),
+                    finite_obj_float(parts.next()),
+                    finite_obj_float(parts.next()),
+                ];
+                raw_normals.push(match components {
+                    [Some(x), Some(y), Some(z)] => normalize(scale_vector([x, y, z]), 0.0),
+                    _ => None,
+                });
+            }
+            Some("vt") => {
+                raw_uvs.push([obj_coordinate(parts.next()), obj_coordinate(parts.next())])
+            }
+            Some("f") => {
+                let vertices: Vec<_> = parts
+                    .map(|part| {
+                        let mut indices = part.split('/');
+                        [
+                            obj_index(indices.next(), raw_positions.len()),
+                            obj_index(indices.next(), raw_uvs.len()),
+                            obj_index(indices.next(), raw_normals.len()),
+                        ]
+                    })
+                    .collect();
+                for i in 1..vertices.len().saturating_sub(1) {
+                    for [position, uv, normal] in [vertices[0], vertices[i + 1], vertices[i]] {
+                        positions.push(
+                            position
+                                .and_then(|index| raw_positions.get(index).copied())
+                                .unwrap_or_default(),
+                        );
+                        uvs.push(
+                            uv.and_then(|index| raw_uvs.get(index).copied())
+                                .unwrap_or_default(),
+                        );
+                        normals.push(
+                            normal.and_then(|index| raw_normals.get(index).copied().flatten()),
+                        );
+                    }
                 }
             }
             _ => {}
         }
     }
 
-    // If no normals were provided, compute smooth vertex normals: exact port of the
-    // upstream obj-parser computeFaceNormals (per-triangle face normals averaged by
-    // position key, rounded to 1e-4 to merge duplicate vertices).
-    if raw_normals.is_empty() && !positions.is_empty() {
-        compute_face_normals(&mut positions, &mut normals);
+    if normals.iter().any(Option::is_none) {
+        compute_face_normals(&positions, &mut normals);
     }
 
     ObjParse {
-        vertex_count: positions.len() / 3,
-        positions: positions.iter().map(|&v| v as f32).collect(),
-        normals: normals.iter().map(|&v| v as f32).collect(),
-        uvs: uvs.iter().map(|&v| v as f32).collect(),
+        vertex_count: positions.len(),
+        positions: positions.into_iter().flatten().map(|v| v as f32).collect(),
+        normals: normals
+            .into_iter()
+            .flat_map(|normal| normal.unwrap_or(DEFAULT_OBJ_NORMAL))
+            .map(|v| v as f32)
+            .collect(),
+        uvs: uvs.into_iter().flatten().map(|v| v as f32).collect(),
     }
 }
 
-fn parse_f64(part: Option<&&str>) -> f64 {
-    part.and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0)
+fn finite_obj_float(token: Option<&str>) -> Option<f64> {
+    token?.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_vertex(
-    raw_positions: &[[f64; 3]],
-    raw_normals: &[[f64; 3]],
-    raw_uvs: &[[f64; 2]],
-    positions: &mut Vec<f64>,
-    normals: &mut Vec<f64>,
-    uvs: &mut Vec<f64>,
-    vertex: (i64, i64, i64),
-) {
-    let (v_idx, vt_idx, vn_idx) = vertex;
-    if v_idx >= 0 && (v_idx as usize) < raw_positions.len() {
-        positions.extend_from_slice(&raw_positions[v_idx as usize]);
-    } else {
-        positions.extend_from_slice(&[0.0, 0.0, 0.0]);
-    }
-    if vn_idx >= 0 && (vn_idx as usize) < raw_normals.len() {
-        normals.extend_from_slice(&raw_normals[vn_idx as usize]);
-    } else {
-        normals.extend_from_slice(&[0.0, 0.0, 1.0]);
-    }
-    if vt_idx >= 0 && (vt_idx as usize) < raw_uvs.len() {
-        uvs.extend_from_slice(&raw_uvs[vt_idx as usize]);
-    } else {
-        uvs.extend_from_slice(&[0.0, 0.0]);
+fn obj_coordinate(token: Option<&str>) -> f64 {
+    finite_obj_float(token)
+        .filter(|value| *value != 0.0)
+        .unwrap_or_default()
+}
+
+fn obj_index(token: Option<&str>, count: usize) -> Option<usize> {
+    let index = token?.parse::<i64>().ok()?;
+    match index.cmp(&0) {
+        std::cmp::Ordering::Greater => usize::try_from(index - 1).ok(),
+        std::cmp::Ordering::Less => count.checked_sub(usize::try_from(index.unsigned_abs()).ok()?),
+        std::cmp::Ordering::Equal => None,
     }
 }
 
@@ -519,70 +489,75 @@ pub fn pack_mesh_data_for_textures(
     }
 }
 
-/// Smooth vertex normals for un-normalized OBJ files: exact port of the upstream
-/// obj-parser computeFaceNormals (face normals from reversed-winding triangles,
-/// averaged per rounded position key, threshold 1e-4).
-fn compute_face_normals(positions: &mut [f64], normals: &mut [f64]) {
-    let vertex_count = positions.len() / 3;
-    let triangle_count = vertex_count / 3;
-    let mut face_normals = vec![0.0_f64; triangle_count * 3];
-    for tri in 0..triangle_count {
-        let i0 = tri * 9;
-        let i1 = i0 + 3;
-        let i2 = i0 + 6;
-        let (ax, ay, az) = (positions[i0], positions[i0 + 1], positions[i0 + 2]);
-        let (bx, by, bz) = (positions[i1], positions[i1 + 1], positions[i1 + 2]);
-        let (cx, cy, cz) = (positions[i2], positions[i2 + 1], positions[i2 + 2]);
-        let (e1x, e1y, e1z) = (bx - ax, by - ay, bz - az);
-        let (e2x, e2y, e2z) = (cx - ax, cy - ay, cz - az);
-        let mut nx = e1y * e2z - e1z * e2y;
-        let mut ny = e1z * e2x - e1x * e2z;
-        let mut nz = e1x * e2y - e1y * e2x;
-        let len = (nx * nx + ny * ny + nz * nz).sqrt();
-        if len > 0.0001 {
-            nx /= len;
-            ny /= len;
-            nz /= len;
+const DEFAULT_OBJ_NORMAL: [f64; 3] = [0.0, 0.0, 1.0];
+const NORMAL_EPSILON: f64 = 1e-12;
+
+fn max_component(vector: [f64; 3]) -> f64 {
+    vector.into_iter().map(f64::abs).fold(0.0, f64::max)
+}
+
+fn scale_vector(vector: [f64; 3]) -> [f64; 3] {
+    let scale = max_component(vector);
+    if scale > 0.0 {
+        vector.map(|value| value / scale)
+    } else {
+        vector
+    }
+}
+
+fn normalize(vector: [f64; 3], min_length: f64) -> Option<[f64; 3]> {
+    let [x, y, z] = vector;
+    let length = x.hypot(y).hypot(z);
+    (length.is_finite() && length > min_length).then(|| vector.map(|value| value / length))
+}
+
+fn face_normal(mut a: [f64; 3], mut b: [f64; 3], mut c: [f64; 3]) -> [f64; 3] {
+    let difference =
+        |point: [f64; 3], origin: [f64; 3]| std::array::from_fn(|i| point[i] - origin[i]);
+    let mut edges = [difference(b, a), difference(c, a)];
+    // Subtract scaled positions when the unscaled difference overflows.
+    if edges.iter().flatten().any(|value| !value.is_finite()) {
+        let scale = max_component(a).max(max_component(b)).max(max_component(c));
+        a = a.map(|value| value / scale);
+        b = b.map(|value| value / scale);
+        c = c.map(|value| value / scale);
+        edges = [difference(b, a), difference(c, a)];
+    }
+    let [[ax, ay, az], [bx, by, bz]] = edges.map(scale_vector);
+    let cross = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+    normalize(cross, NORMAL_EPSILON)
+        .unwrap_or_default()
+        .map(|value| f64::from(value as f32))
+}
+
+fn position_key(position: [f64; 3]) -> [u64; 3] {
+    position.map(|value| {
+        let rounded = if value.abs() < 1e11 {
+            math_round(value * 10_000.0) / 10_000.0
         } else {
-            nx = 0.0;
-            ny = 0.0;
-            nz = 1.0;
-        }
-        face_normals[tri * 3] = nx;
-        face_normals[tri * 3 + 1] = ny;
-        face_normals[tri * 3 + 2] = nz;
-    }
-    let mut pos_to_normal: HashMap<String, [f64; 4]> = HashMap::new();
-    let round = |v: f64| (v * 10000.0).round() / 10000.0;
-    for v in 0..vertex_count {
-        let (px, py, pz) = (positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
-        let key = format!("{},{},{}", round(px), round(py), round(pz));
-        let tri_idx = v / 3;
-        let acc = pos_to_normal.entry(key).or_insert([0.0, 0.0, 0.0, 0.0]);
-        acc[0] += face_normals[tri_idx * 3];
-        acc[1] += face_normals[tri_idx * 3 + 1];
-        acc[2] += face_normals[tri_idx * 3 + 2];
-        acc[3] += 1.0;
-    }
-    for acc in pos_to_normal.values_mut() {
-        let len = (acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]).sqrt();
-        if len > 0.0001 {
-            acc[0] /= len;
-            acc[1] /= len;
-            acc[2] /= len;
-        } else {
-            acc[0] = 0.0;
-            acc[1] = 0.0;
-            acc[2] = 1.0;
+            value
+        };
+        if rounded == 0.0 { 0 } else { rounded.to_bits() }
+    })
+}
+
+/// Average normals at matching positions. Degenerate triangles contribute
+/// zero, and an isolated vertex without a normal falls back to forward.
+fn compute_face_normals(positions: &[[f64; 3]], normals: &mut [Option<[f64; 3]>]) {
+    let mut totals = HashMap::<[u64; 3], [f64; 3]>::new();
+    for triangle in positions.chunks_exact(3) {
+        let face = face_normal(triangle[0], triangle[1], triangle[2]);
+        for &position in triangle {
+            let sum = totals.entry(position_key(position)).or_default();
+            for (component, weight) in sum.iter_mut().zip(face) {
+                *component += weight;
+            }
         }
     }
-    for v in 0..vertex_count {
-        let (px, py, pz) = (positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
-        let key = format!("{},{},{}", round(px), round(py), round(pz));
-        let acc = &pos_to_normal[&key];
-        normals[v * 3] = acc[0];
-        normals[v * 3 + 1] = acc[1];
-        normals[v * 3 + 2] = acc[2];
+    for (normal, &position) in normals.iter_mut().zip(positions) {
+        if normal.is_none() {
+            *normal = normalize(totals[&position_key(position)], NORMAL_EPSILON);
+        }
     }
 }
 

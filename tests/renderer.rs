@@ -1,4 +1,4 @@
-use noisemaker_cpu::{CpuRenderer, RenderError, RenderOptions};
+use noisemaker_cpu::{CpuRenderer, RenderError, RenderOptions, parse_obj};
 
 fn options() -> RenderOptions {
     RenderOptions {
@@ -317,6 +317,44 @@ fn renderer_repeated_stateful_instances_render_like_their_flattened_per_instance
             .to_rgba8();
         assert_eq!(rendered, flattened, "{inline}");
     }
+}
+
+#[test]
+fn obj_resolves_relative_indices_and_fills_only_missing_normals() {
+    let geometry = parse_obj(concat!(
+        "v 9 9 9\n",
+        "v 0 0 0\nv 0 1 0\nv 0 0 1\n",
+        "vt 0 0\nvt 0 1\nvt 1 0\n",
+        "vn 0 4 0\nvn 0 0 0\n",
+        "f -3/-3/-2 -2/-2/-1 -1/-1 # face comment\n",
+    ));
+    assert_eq!(geometry.vertex_count, 3);
+    assert_eq!(geometry.positions, [0., 0., 0., 0., 0., 1., 0., 1., 0.]);
+    assert_eq!(geometry.uvs, [0., 0., 1., 0., 0., 1.]);
+    assert_eq!(geometry.normals, [0., 1., 0., -1., 0., 0., -1., 0., 0.]);
+}
+
+#[test]
+fn obj_non_finite_position_and_uv_components_fall_back_to_zero() {
+    let geometry = parse_obj("v 1e309 -1e309 NaN\nvt -Infinity NaN\nf 1/1 1/1 1/1");
+    assert_eq!(geometry.positions, [0.; 9]);
+    assert_eq!(geometry.uvs, [0.; 6]);
+    assert_eq!(geometry.normals, [0., 0., 1., 0., 0., 1., 0., 0., 1.]);
+}
+
+#[test]
+fn obj_degenerate_face_does_not_change_a_shared_vertex_normal() {
+    let geometry = parse_obj("v 0 0 0\nv 0 1 0\nv 0 0 1\nf 1 2 3\nf 1 1 1");
+    assert_eq!(geometry.vertex_count, 6);
+    for normal in geometry.normals.chunks_exact(3) {
+        assert_eq!(normal, [-1., 0., 0.]);
+    }
+}
+
+#[test]
+fn obj_computes_normals_when_edge_subtraction_overflows() {
+    let geometry = parse_obj("v -1e308 0 0\nv 1e308 0 0\nv -1e308 1e308 0\nf 1 2 3");
+    assert_eq!(geometry.normals, [0., 0., -1., 0., 0., -1., 0., 0., -1.]);
 }
 
 #[test]
