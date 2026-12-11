@@ -1075,16 +1075,16 @@ fn mesh_render_triangles(
     };
     let positions = &mesh_data.position_data;
     let normals = &mesh_data.normal_data;
-    let tex_width = if mesh_data.tex_width == 0 {
-        256
-    } else {
-        mesh_data.tex_width
-    };
-    let tex_height = if mesh_data.tex_height == 0 {
-        256
-    } else {
-        mesh_data.tex_height
-    };
+    let (_, _, lane_count) = mesh_data.texture_layout()?;
+    if positions.len() < lane_count || normals.len() < lane_count {
+        return Err(RenderError::InvalidGraph {
+            message: format!(
+                "mesh triangles require {lane_count} floats each for positions and normals, got {} and {}",
+                positions.len(),
+                normals.len()
+            ),
+        });
+    }
     let width = destination.width();
     let height = destination.height();
     let aspect = width as f32 / height as f32;
@@ -1094,16 +1094,13 @@ fn mesh_render_triangles(
     // Per-pixel depth buffer cleared to 1.0 (gl.clear(DEPTH_BUFFER_BIT) each pass).
     let mut depth = vec![1.0_f32; (width * height) as usize];
     let mut covered = 0_usize;
-    let vertex_count = tex_width * tex_height;
+    let vertex_count = lane_count / 4;
     let triangle_count = vertex_count / 3;
     for tri in 0..triangle_count {
         let mut verts = [MeshVertex::default(); 3];
         let mut all_invalid = true;
         for (v, vert) in verts.iter_mut().enumerate() {
-            let texel = tri * 3 + v;
-            let x = texel % tex_width;
-            let y = texel / tex_width;
-            let pi = (y * tex_width + x) * 4;
+            let pi = (tri * 3 + v) * 4;
             let pos_w = positions[pi + 3];
             if pos_w != 0.0 {
                 all_invalid = false;

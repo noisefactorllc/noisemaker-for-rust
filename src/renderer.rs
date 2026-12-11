@@ -1045,8 +1045,6 @@ fn execute_effect_bundle_with_state(
 /// 128-float audio arrays and the MIDI clock counter are bound only for the effects
 /// whose kernels declare them, zero-initialized when no external state is supplied.
 const REACTIVE_EFFECT_IDS: [&str; 3] = ["synth/roll", "synth/scope", "synth/spectrum"];
-const MESH_TEX_WIDTH: usize = 256;
-const MESH_TEX_HEIGHT: usize = 256;
 
 fn bind_external_inputs(
     effect_id: &str,
@@ -1141,26 +1139,25 @@ fn bind_external_input_resources(
         static EMPTY: std::sync::OnceLock<MeshData> = std::sync::OnceLock::new();
         EMPTY.get_or_init(empty_mesh_data)
     };
-    let tex_width = if mesh_data.tex_width == 0 {
-        MESH_TEX_WIDTH
-    } else {
-        mesh_data.tex_width
-    };
-    let tex_height = if mesh_data.tex_height == 0 {
-        MESH_TEX_HEIGHT
-    } else {
-        mesh_data.tex_height
-    };
+    let (tex_width, tex_height, lane_count) = mesh_data.texture_layout()?;
     for (name, data) in [
         ("global_mesh0_positions", &mesh_data.position_data),
         ("global_mesh0_normals", &mesh_data.normal_data),
         ("global_mesh0_uvs", &mesh_data.uv_data),
     ] {
         if mesh_names.contains(&name) {
+            let data = data
+                .get(..lane_count)
+                .ok_or_else(|| RenderError::InvalidGraph {
+                    message: format!(
+                        "{name} data texture requires {lane_count} floats, got {}",
+                        data.len()
+                    ),
+                })?;
             let mut surface = Surface::from_f32(
-                tex_width as u32,
-                tex_height as u32,
-                flip_rgba_rows(data, tex_width, tex_height),
+                tex_width,
+                tex_height,
+                flip_rgba_rows(data, tex_width as usize, tex_height as usize),
             )
             .map_err(|error| RenderError::InvalidGraph {
                 message: format!("{name} data texture rejected: {error}"),

@@ -15,7 +15,9 @@
 
 use std::collections::HashMap;
 
+use crate::SurfaceError;
 use crate::automation::math_round;
+use crate::surface::validate_surface_dimensions;
 
 /// MIDI: channel 1 C-major triad (60/64/67, velocities 100/80/90), channel 2 low C
 /// (48, velocity 64), then 24 clock pulses -- one beat at 24 PPQ.
@@ -342,6 +344,24 @@ pub struct MeshData {
     pub vertex_count: usize,
     pub tex_width: usize,
     pub tex_height: usize,
+}
+
+impl MeshData {
+    pub(crate) fn texture_layout(&self) -> Result<(u32, u32, usize), SurfaceError> {
+        let width = if self.tex_width == 0 {
+            MESH_TEX_WIDTH
+        } else {
+            self.tex_width
+        };
+        let height = if self.tex_height == 0 {
+            MESH_TEX_HEIGHT
+        } else {
+            self.tex_height
+        };
+        let width = u32::try_from(width).map_err(|_| SurfaceError::DimensionOverflow)?;
+        let height = u32::try_from(height).map_err(|_| SurfaceError::DimensionOverflow)?;
+        Ok((width, height, validate_surface_dimensions(width, height)?))
+    }
 }
 
 /// De-indexed triangle-soup vertex data parsed from Wavefront OBJ text.

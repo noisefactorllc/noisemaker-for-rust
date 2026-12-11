@@ -1,6 +1,7 @@
 use noisemaker_cpu::external_input::MidiChannelState;
 use noisemaker_cpu::{
-    AudioState, CpuRenderer, RenderError, RenderOptions, pack_mesh_data_for_textures, parse_obj,
+    AudioState, CpuRenderer, ExternalInputs, MeshData, RenderError, RenderOptions,
+    pack_mesh_data_for_textures, parse_obj,
 };
 
 fn options() -> RenderOptions {
@@ -386,6 +387,53 @@ fn obj_resolves_relative_indices_and_fills_only_missing_normals() {
 }
 
 #[test]
+fn mesh_renderer_rejects_truncated_external_attributes_before_reading_them() {
+    let mut renderer = CpuRenderer::new().unwrap();
+    let source = "search render\nmeshLoader().meshRender().write(o0)\nrender(o0)\n";
+    let triangles = noisemaker_cpu::catalog::effect_catalog().unwrap().effects["render/meshRender"]
+        .passes
+        .iter()
+        .find(|pass| pass.name == "render")
+        .unwrap();
+    for (position_data, normal_data, attribute) in [
+        (vec![0.0; 7], vec![0.0; 8], "global_mesh0_positions"),
+        (vec![0.0; 8], vec![0.0; 7], "global_mesh0_normals"),
+    ] {
+        let options = RenderOptions {
+            external_inputs: ExternalInputs {
+                mesh_data: Some(MeshData {
+                    position_data,
+                    normal_data,
+                    tex_width: 2,
+                    tex_height: 1,
+                    ..MeshData::default()
+                }),
+                ..ExternalInputs::default()
+            },
+            ..options()
+        };
+        let error = renderer.render(source, &options).unwrap_err();
+        assert!(
+            matches!(error, RenderError::InvalidGraph { message } if message.contains(attribute))
+        );
+        let draw_error = noisemaker_cpu::draw_ops::execute_draw_pass_with(
+            "render/meshRender:render",
+            triangles,
+            &BTreeMap::new(),
+            &mut BTreeMap::new(),
+            options.width,
+            options.height,
+            &BTreeMap::new(),
+            &options.external_inputs,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(draw_error, RenderError::InvalidGraph { message } if message.contains("mesh triangles require"))
+        );
+    }
+}
+
+#[test]
 fn mesh_texture_packing_preserves_present_components_and_pads_short_attributes() {
     let positions = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
     let packed =
@@ -647,3 +695,4 @@ fn renderer_float_choice_names_render_like_their_numeric_values() {
         assert_eq!(left, right, "{named}");
     }
 }
+use std::collections::BTreeMap;
