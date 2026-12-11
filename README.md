@@ -77,7 +77,7 @@ noisemaker-rs effects
 `generate` renders an image generator. It also accepts `random` as the effect. This deterministically selects from the sorted eligible generator pool using `--seed` and prints the resolved ID first. `apply` renders an image filter or
 mixer at the input image dimensions. `run` reads DSL from a file or standard
 input, and `render` is its compatibility alias. `effect` constructs a bounded,
-meaningful program for any catalog domain. `effects` prints all 210 sorted
+meaningful program for any catalog domain. `effects` prints all sorted
 `ID<TAB>KIND` records.
 
 Common options are:
@@ -109,7 +109,7 @@ Width times height is limited to 16,777,216 pixels.
 
 ## Catalog and execution model
 
-The catalog contains all 210 CPU effects across image, volume, particle, renderer,
+The catalog contains all CPU effects across image, volume, particle, renderer,
 and loop domains, including the five upstream external-input effects that were
 formerly excluded: the external-input `synth/roll`, `synth/scope`, and `synth/spectrum`
 (MIDI/audio state bound as uniforms through `--external-input midi` or `audio` for offline frames; this does not provide real-time input response)
@@ -118,7 +118,7 @@ into data textures and rasterized by a native CPU triangle-mesh draw adapter
 matching the upstream `drawMode: 'triangles'` semantics: depth test LESS, CCW
 back-face culling, Blinn-Phong shading, gamma 1/2.2). Their fixtures are the
 deterministic constants shared with the CPU port's parity harness. The complete
-generated inventory and the 460 non-null
+generated inventory and the non-null
 compile-time choices are listed in [docs/EFFECTS.md](docs/EFFECTS.md).
 
 External-texture effects require `--input` or a matching `--texture` binding.
@@ -133,10 +133,11 @@ floating-point RGBA internally and clamp/round to RGBA8 during PNG encoding.
 Overlay texture generation is cached by a bounded least-recently-used CPU
 cache. `RenderOptions::one_shot` selects Initial or Ready one-shot semantics. Ready is the public default.
 
-Four programs use complete native fragment replacements for semantics that the
-generic typed IR cannot represent directly. Snow uses an exact-key float32
-semantic adapter to preserve the JavaScript CPU port's operation boundaries.
-CRT remains on typed IR but selects one exact-key builtin-semantic adapter for its reduced-turn float32 sine. This matches the JavaScript CPU port without changing `sin` for any other shader. Temporal Aberration preserves the JavaScript factory's current true-branch assignment quirk behind its exact program key. Ordinary typed-IR conditional assignments retain their standard behavior.
+Native fragment adapters preserve shader-specific precision. Snow uses
+float32 operation boundaries. CRT uses Metal quarter-turn reduction and a
+fused cosine weight. The bundled 1.x editions retain their earlier CRT
+precision and conditional vector assignment behavior. Current shaders assign
+the selected vector on either branch.
 The canonical `hash_uint(uint)` helper follows the JavaScript CPU compiler's
 body routing at its exact mangled function target: a murmur-style finalizer
 body keeps the source-compatibility hash, while the LCG-seeded mix body (the

@@ -43,9 +43,9 @@ class ReportDerivationTest(unittest.TestCase):
 
     def test_catalog_covers_the_authority_manifest(self) -> None:
         # The authority manifest is the oracle snapshot's sourceEffectIds list
-        # (210 effect IDs); this port's catalog must cover every manifest id.
+        # and this port's catalog must cover every manifest id.
         catalog = self.parity._catalog()
-        self.assertEqual(len(catalog), 210)
+        self.assertEqual(len(catalog), 203)
         snapshot = Path(
             os.environ.get(
                 "NOISEMAKER_JS_CPU_DIR",
@@ -63,11 +63,11 @@ class ReportDerivationTest(unittest.TestCase):
         )
         self.assertIsNotNone(match)
         manifest = re.findall(r'"([^"]+)"', match.group(1))
-        self.assertEqual(len(manifest), 210)
+        self.assertEqual(len(manifest), 203)
         self.assertFalse(set(manifest).difference(catalog))
 
     def test_summary_shape_from_a_validated_report(self) -> None:
-        # Build a synthetic report the validator accepts: 210 compared, all
+        # Build a synthetic report the validator accepts: all
         # byte-exact, exactly matching the real report's shape contract.
         catalog = sorted(self.parity._catalog())
         results = [
@@ -85,15 +85,15 @@ class ReportDerivationTest(unittest.TestCase):
             for effect_id in catalog
         ]
         report = {
-            "catalog": 210,
-            "expected": 210,
-            "executed": 210,
-            "compared": 210,
+            "catalog": 203,
+            "expected": 203,
+            "executed": 203,
+            "compared": 203,
             "unsupported": 0,
             "errors": 0,
-            "passed": 210,
+            "passed": 203,
             "failed": 0,
-            "byte_exact": 210,
+            "byte_exact": 203,
             "tolerance": 0,
             "size": 8,
             "time": 0.25,
@@ -107,7 +107,7 @@ class ReportDerivationTest(unittest.TestCase):
         fail = report["failed"] + report["errors"]
         executed = len(compared) + fail
         self.assertEqual(
-            (len(catalog), executed, exact, strict, fail), (210, 210, 210, 0, 0)
+            (len(catalog), executed, exact, strict, fail), (203, 203, 203, 0, 0)
         )
 
 

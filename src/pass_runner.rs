@@ -91,10 +91,96 @@ pub fn canonical_uniforms(
         ("deltaTime".into(), Value::Float(f64::from(delta_time))),
         ("seed".into(), Value::Int(seed)),
     ]);
+    bind_default_view(&mut uniforms, aspect_value);
     uniforms
 }
 
-const RESERVED_CANONICAL_UNIFORMS: [&str; 12] = [
+// The stable shaders use the graph's default perspective view looking down -Z.
+// Round the projection and view-projection at matrix storage boundaries before
+// computing the inverse, just as the Float32Array camera helpers do.
+fn bind_default_view(uniforms: &mut BTreeMap<String, Value>, aspect: f64) {
+    let (near, far, distance) = (0.1_f64, 1000.0_f64, 5.0_f64);
+    let tan_half = std::f64::consts::FRAC_PI_6.tan();
+    let x = (1.0 / (tan_half * aspect)) as f32;
+    let y = (1.0 / tan_half) as f32;
+    let z = ((far + near) / (near - far)) as f32;
+    let w = (2.0 * far * near / (near - far)) as f32;
+    let offset = f64::from((f64::from(w) - distance * f64::from(z)) as f32);
+    let det = f64::from(z) * distance + offset;
+    let mat = |columns| Value::Mat {
+        dimension: 4,
+        columns,
+    };
+    let scalar = |value: f64| Value::Float(f64::from(value as f32));
+    uniforms.extend([
+        (
+            "viewMatrix".into(),
+            mat(vec![
+                1.,
+                0.,
+                0.,
+                0.,
+                0.,
+                1.,
+                0.,
+                0.,
+                0.,
+                0.,
+                1.,
+                0.,
+                0.,
+                0.,
+                -distance as f32,
+                1.,
+            ]),
+        ),
+        (
+            "projectionMatrix".into(),
+            mat(vec![
+                x, 0., 0., 0., 0., y, 0., 0., 0., 0., z, -1., 0., 0., w, 0.,
+            ]),
+        ),
+        (
+            "inverseViewProjection".into(),
+            mat(vec![
+                1. / x,
+                0.,
+                0.,
+                0.,
+                0.,
+                1. / y,
+                0.,
+                0.,
+                0.,
+                0.,
+                (distance / det) as f32,
+                (1. / det) as f32,
+                0.,
+                0.,
+                (-offset / det) as f32,
+                (f64::from(z) / det) as f32,
+            ]),
+        ),
+        (
+            "viewPosition".into(),
+            Value::Vec(vec![0., 0., distance as f32]),
+        ),
+        ("viewNear".into(), scalar(near)),
+        ("viewFar".into(), scalar(far)),
+        ("viewTanHalfFov".into(), scalar(tan_half)),
+        ("viewOrthoHeight".into(), scalar(2.0)),
+    ]);
+}
+
+const RESERVED_CANONICAL_UNIFORMS: [&str; 20] = [
+    "viewMatrix",
+    "projectionMatrix",
+    "inverseViewProjection",
+    "viewPosition",
+    "viewNear",
+    "viewFar",
+    "viewTanHalfFov",
+    "viewOrthoHeight",
     "resolution",
     "fullResolution",
     "tileOffset",
@@ -312,6 +398,7 @@ pub(crate) fn execute_pass_with_shaders(
             resources,
             pass_width,
             pass_height,
+            shaders.is_some_and(|bundle| bundle.provenance.source == "legacy-1x"),
         )?
         .or(execute_fragment_adapter_with_shaders(
             key,
@@ -396,7 +483,9 @@ pub(crate) fn execute_pass_with_shaders(
     } else {
         let mut vm = ShaderVm::new(program, runtime)?;
         vm.set_temporal_aberration_factory_compatibility(
-            render_pass.key.as_deref() == Some("filter/temporalAberration:temporalAberration"),
+            shaders.is_some_and(|bundle| bundle.provenance.source == "legacy-1x")
+                && render_pass.key.as_deref()
+                    == Some("filter/temporalAberration:temporalAberration"),
         );
         vm.set_javascript_simplex_corner_compatibility(matches!(
             render_pass.key.as_deref(),

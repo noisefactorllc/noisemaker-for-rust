@@ -20,69 +20,6 @@
         "seed"
       ]
     },
-    "classicNoisedeck/caustic": {
-      "paramNames": [
-        "interp",
-        "noiseScale",
-        "speed",
-        "wrap",
-        "seed",
-        "hueRotation",
-        "hueRange",
-        "intensity"
-      ]
-    },
-    "classicNoisedeck/cellNoise": {
-      "paramNames": [
-        "shape",
-        "scale",
-        "cellScale",
-        "smooth",
-        "variation",
-        "speed",
-        "paletteMode",
-        "seed",
-        "colorMode",
-        "palette",
-        "paletteOffset",
-        "cyclePalette",
-        "paletteAmp",
-        "rotatePalette",
-        "paletteFreq",
-        "repeatPalette",
-        "palettePhase",
-        "tex",
-        "texInfluence",
-        "texIntensity"
-      ]
-    },
-    "classicNoisedeck/cellRefract": {
-      "paramNames": [
-        "amount",
-        "direction",
-        "wrap",
-        "speed",
-        "shape",
-        "scale",
-        "cellScale",
-        "smooth",
-        "variation",
-        "seed",
-        "kernel",
-        "effectWidth"
-      ]
-    },
-    "classicNoisedeck/coalesce": {
-      "paramNames": [
-        "tex",
-        "blendMode",
-        "mix",
-        "refractAAmt",
-        "refractBAmt",
-        "refractADir",
-        "refractBDir"
-      ]
-    },
     "classicNoisedeck/colorLab": {
       "paramNames": [
         "colorMode",
@@ -103,15 +40,6 @@
         "contrast",
         "levels",
         "dither"
-      ]
-    },
-    "classicNoisedeck/composite": {
-      "paramNames": [
-        "tex",
-        "blendMode",
-        "inputColor",
-        "range",
-        "mix"
       ]
     },
     "classicNoisedeck/effects": {
@@ -171,20 +99,6 @@
         "aspectLens"
       ]
     },
-    "classicNoisedeck/kaleido": {
-      "paramNames": [
-        "sides",
-        "metric",
-        "loopOffset",
-        "loopScale",
-        "speed",
-        "seed",
-        "wrap",
-        "direction",
-        "kernel",
-        "effectWidth"
-      ]
-    },
     "classicNoisedeck/lensDistortion": {
       "paramNames": [
         "shape",
@@ -203,75 +117,6 @@
         "saturation",
         "passthru",
         "vignetteAmt"
-      ]
-    },
-    "classicNoisedeck/moodscape": {
-      "paramNames": [
-        "interp",
-        "noiseScale",
-        "speed",
-        "refractAmt",
-        "ridges",
-        "wrap",
-        "seed",
-        "colorMode",
-        "hueRotation",
-        "hueRange",
-        "intensity"
-      ]
-    },
-    "classicNoisedeck/noise": {
-      "paramNames": [
-        "type",
-        "octaves",
-        "xScale",
-        "yScale",
-        "ridges",
-        "wrap",
-        "seed",
-        "refractMode",
-        "refractAmt",
-        "loopOffset",
-        "loopScale",
-        "speed",
-        "kaleido",
-        "metric",
-        "paletteMode",
-        "hueRotation",
-        "hueRange",
-        "colorMode",
-        "palette",
-        "cyclePalette",
-        "rotatePalette",
-        "repeatPalette",
-        "paletteOffset",
-        "paletteAmp",
-        "paletteFreq",
-        "palettePhase"
-      ]
-    },
-    "classicNoisedeck/noise3d": {
-      "paramNames": [
-        "type",
-        "ridges",
-        "seed",
-        "speed",
-        "scale",
-        "offsetX",
-        "offsetY",
-        "colorMode",
-        "hueRotation",
-        "hueRange"
-      ]
-    },
-    "classicNoisedeck/refract": {
-      "paramNames": [
-        "blendMode",
-        "mix",
-        "mode",
-        "amount",
-        "direction",
-        "wrap"
       ]
     },
     "classicNoisedeck/shapeMixer": {
@@ -293,27 +138,6 @@
         "rotatePalette",
         "repeatPalette",
         "levels"
-      ]
-    },
-    "classicNoisedeck/shapes": {
-      "paramNames": [
-        "loopAOffset",
-        "loopBOffset",
-        "loopAScale",
-        "loopBScale",
-        "speedA",
-        "speedB",
-        "seed",
-        "wrap",
-        "palette",
-        "paletteMode",
-        "paletteOffset",
-        "paletteAmp",
-        "paletteFreq",
-        "palettePhase",
-        "cyclePalette",
-        "rotatePalette",
-        "repeatPalette"
       ]
     },
     "classicNoisedeck/shapes3d": {
@@ -349,24 +173,6 @@
         "paletteAmp",
         "paletteFreq",
         "palettePhase"
-      ]
-    },
-    "classicNoisedeck/splat": {
-      "paramNames": [
-        "enabled",
-        "mode",
-        "scale",
-        "seed",
-        "color",
-        "cutoff",
-        "speed",
-        "useSpecks",
-        "speckMode",
-        "speckScale",
-        "speckSeed",
-        "speckColor",
-        "speckCutoff",
-        "speckSpeed"
       ]
     },
     "filter/adjust": {
@@ -415,6 +221,22 @@
         "edgeColor",
         "lightDirection",
         "strength"
+      ]
+    },
+    "filter/cellRefract": {
+      "paramNames": [
+        "amount",
+        "direction",
+        "wrap",
+        "speed",
+        "shape",
+        "scale",
+        "cellScale",
+        "smooth",
+        "variation",
+        "seed",
+        "kernel",
+        "effectWidth"
       ]
     },
     "filter/channel": {
@@ -716,6 +538,20 @@
         "mode"
       ]
     },
+    "filter/kaleido": {
+      "paramNames": [
+        "sides",
+        "metric",
+        "loopOffset",
+        "loopScale",
+        "speed",
+        "seed",
+        "wrap",
+        "direction",
+        "kernel",
+        "effectWidth"
+      ]
+    },
     "filter/lens": {
       "paramNames": [
         "displacement",
@@ -747,6 +583,9 @@
       ]
     },
     "filter/lighting": {
+      "paramAliases": {
+        "heightMap": "heightTex"
+      },
       "paramNames": [
         "normalStrength",
         "smoothing",
@@ -759,7 +598,7 @@
         "reflection",
         "refraction",
         "aberration",
-        "heightMap"
+        "heightTex"
       ]
     },
     "filter/lowPoly": {
@@ -858,8 +697,11 @@
       ]
     },
     "filter/parallax": {
+      "paramAliases": {
+        "heightMap": "heightTex"
+      },
       "paramNames": [
-        "heightMap",
+        "heightTex",
         "direction",
         "pivot"
       ]
@@ -944,6 +786,16 @@
         "hueRange",
         "saturation",
         "passthru"
+      ]
+    },
+    "filter/refract": {
+      "paramNames": [
+        "blendMode",
+        "mix",
+        "mode",
+        "amount",
+        "direction",
+        "wrap"
       ]
     },
     "filter/reindex": {
@@ -1390,30 +1242,42 @@
       ]
     },
     "mixer/alphaMask": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "baseTex",
         "mix",
         "maskMode"
       ]
     },
     "mixer/applyMode": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "mode",
         "mix"
       ]
     },
     "mixer/blendMode": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "mode",
         "mix"
       ]
     },
     "mixer/cellSplit": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "invert",
         "mode",
         "scale",
@@ -1423,8 +1287,11 @@
       ]
     },
     "mixer/centerMask": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "blendMode",
         "shape",
         "hardness",
@@ -1441,9 +1308,38 @@
         "bLevel"
       ]
     },
-    "mixer/distortion": {
+    "mixer/coalesce": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
+        "blendMode",
+        "mix",
+        "refractAAmt",
+        "refractBAmt",
+        "refractADir",
+        "refractBDir"
+      ]
+    },
+    "mixer/composite": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
+      "paramNames": [
+        "blendTex",
+        "blendMode",
+        "inputColor",
+        "range",
+        "mix"
+      ]
+    },
+    "mixer/distortion": {
+      "paramAliases": {
+        "tex": "displacementTex"
+      },
+      "paramNames": [
+        "displacementTex",
         "mapSource",
         "mode",
         "intensity",
@@ -1454,8 +1350,11 @@
       ]
     },
     "mixer/focusBlur": {
+      "paramAliases": {
+        "tex": "depthTex"
+      },
       "paramNames": [
-        "tex",
+        "depthTex",
         "depthSource",
         "focalDistance",
         "aperture",
@@ -1463,23 +1362,37 @@
       ]
     },
     "mixer/mashup": {
+      "paramAliases": {
+        "layer0_tex": "layer0Tex",
+        "layer1_tex": "layer1Tex",
+        "layer2_tex": "layer2Tex",
+        "layer3_tex": "layer3Tex",
+        "layer4_tex": "layer4Tex",
+        "layer5_tex": "layer5Tex",
+        "layer6_tex": "layer6Tex",
+        "layer7_tex": "layer7Tex",
+        "source": "baseTex"
+      },
       "paramNames": [
-        "source",
+        "baseTex",
         "layers",
         "smoothness",
-        "layer0_tex",
-        "layer1_tex",
-        "layer2_tex",
-        "layer3_tex",
-        "layer4_tex",
-        "layer5_tex",
-        "layer6_tex",
-        "layer7_tex"
+        "layer0Tex",
+        "layer1Tex",
+        "layer2Tex",
+        "layer3Tex",
+        "layer4Tex",
+        "layer5Tex",
+        "layer6Tex",
+        "layer7Tex"
       ]
     },
     "mixer/patternMix": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "invert",
         "type",
         "scale",
@@ -1489,8 +1402,11 @@
       ]
     },
     "mixer/shadow": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "maskSource",
         "sourceChannel",
         "threshold",
@@ -1503,8 +1419,11 @@
       ]
     },
     "mixer/shapeMask": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "invert",
         "shape",
         "radius",
@@ -1516,8 +1435,11 @@
       ]
     },
     "mixer/split": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "invert",
         "position",
         "rotation",
@@ -1526,8 +1448,11 @@
       ]
     },
     "mixer/thresholdMix": {
+      "paramAliases": {
+        "tex": "blendTex"
+      },
       "paramNames": [
-        "tex",
+        "blendTex",
         "mode",
         "quantize",
         "mapSource",
@@ -1542,8 +1467,11 @@
       ]
     },
     "mixer/uvRemap": {
+      "paramAliases": {
+        "tex": "uvTex"
+      },
       "paramNames": [
-        "tex",
+        "uvTex",
         "mapSource",
         "channel",
         "scale",
@@ -1572,12 +1500,7 @@
         "centerY",
         "zoom",
         "iterationCount"
-      ],
-      "paramOverrides": {
-        "maxIter": {
-          "max": 2000
-        }
-      }
+      ]
     },
     "points/dla": {
       "paramAliases": {
@@ -1610,6 +1533,7 @@
         "boundaryMode",
         "wallMargin",
         "noiseWeight",
+        "stateSize",
         "iterationCount"
       ]
     },
@@ -1636,17 +1560,19 @@
         "diffuseTex",
         "gridScale",
         "heightScale",
-        "heightOffset"
+        "heightOffset",
+        "stateSize"
       ]
     },
     "points/hydraulic": {
       "paramNames": [
-        "diffuseTex",
         "heightTex",
+        "diffuseTex",
         "stride",
         "quantize",
         "inverse",
         "inputWeight",
+        "stateSize",
         "iterationCount"
       ]
     },
@@ -1661,6 +1587,7 @@
         "dt",
         "searchRadius",
         "depositAmount",
+        "stateSize",
         "iterationCount"
       ]
     },
@@ -1697,6 +1624,7 @@
         "deposit",
         "decay",
         "resetState",
+        "stateSize",
         "iterationCount"
       ]
     },
@@ -1729,15 +1657,10 @@
     "render/meshRender": {
       "paramNames": [
         "scale",
-        "offsetX",
-        "offsetY",
-        "offsetZ",
-        "rotateX",
-        "rotateY",
-        "rotateZ",
-        "viewScale",
-        "posX",
-        "posY",
+        "offset",
+        "rotation",
+        "translation",
+        "zoom",
         "lightDirection",
         "diffuseColor",
         "diffuseIntensity",
@@ -1754,9 +1677,12 @@
       ]
     },
     "render/pointsBillboardRender": {
+      "paramAliases": {
+        "tex": "spriteTex"
+      },
       "paramNames": [
         "shapeMode",
-        "tex",
+        "spriteTex",
         "blendMode",
         "depositOpacity",
         "pointSize",
@@ -1767,25 +1693,16 @@
         "intensity",
         "inputIntensity",
         "viewMode",
-        "rotateX",
-        "rotateY",
-        "rotateZ",
-        "viewScale",
-        "posX",
-        "posY",
-        "posZ",
-        "fieldOfView",
+        "rotation",
+        "translation",
+        "zoom",
         "sizeDistance",
         "brightnessDistance",
         "aperture",
         "focalDistance",
+        "stateSize",
         "iterationCount"
-      ],
-      "paramOverrides": {
-        "seed": {
-          "max": 1000
-        }
-      }
+      ]
     },
     "render/pointsEmit": {
       "paramNames": [
@@ -1794,6 +1711,8 @@
         "seed",
         "attrition",
         "resetState",
+        "heightTex",
+        "diffuseTex",
         "iterationCount"
       ]
     },
@@ -1803,15 +1722,11 @@
         "intensity",
         "inputIntensity",
         "viewMode",
-        "rotateX",
-        "rotateY",
-        "rotateZ",
-        "viewScale",
-        "posX",
-        "posY",
-        "posZ",
-        "fieldOfView",
+        "rotation",
+        "translation",
+        "zoom",
         "matteOpacity",
+        "stateSize",
         "iterationCount"
       ]
     },
@@ -1863,14 +1778,8 @@
         "bgColor",
         "bgAlpha",
         "viewMode",
-        "rotateX",
-        "rotateY",
-        "rotateZ",
-        "viewScale",
-        "posX",
-        "posY",
-        "posZ",
-        "fieldOfView",
+        "rotation",
+        "translation",
         "filtering"
       ]
     },
@@ -1881,7 +1790,9 @@
         "threshold",
         "invert",
         "orbitSpeed",
-        "cameraPosition",
+        "rotation",
+        "translation",
+        "zoom",
         "bgColor",
         "bgAlpha",
         "lightDirection",
@@ -1921,8 +1832,11 @@
       ]
     },
     "synth/cellularAutomata": {
+      "paramAliases": {
+        "tex": "seedTex"
+      },
       "paramNames": [
-        "tex",
+        "seedTex",
         "zoom",
         "ruleIndex",
         "smoothing",
@@ -1990,12 +1904,7 @@
         "trapShape",
         "lightAngle",
         "invert"
-      ],
-      "paramOverrides": {
-        "iterations": {
-          "max": 1000
-        }
-      }
+      ]
     },
     "synth/mandala": {
       "paramNames": [
@@ -2031,12 +1940,7 @@
         "trapShape",
         "lightAngle",
         "invert"
-      ],
-      "paramOverrides": {
-        "iterations": {
-          "max": 2000
-        }
-      }
+      ]
     },
     "synth/media": {
       "paramNames": [
@@ -2053,8 +1957,11 @@
       ]
     },
     "synth/mnca": {
+      "paramAliases": {
+        "tex": "seedTex"
+      },
       "paramNames": [
-        "tex",
+        "seedTex",
         "zoom",
         "seed",
         "smoothing",
@@ -2095,8 +2002,11 @@
       ]
     },
     "synth/navierStokes": {
+      "paramAliases": {
+        "tex": "forceTex"
+      },
       "paramNames": [
-        "tex",
+        "forceTex",
         "zoom",
         "iterations",
         "smoothing",
@@ -2143,7 +2053,9 @@
         "loopOffset",
         "loopScale",
         "speed",
-        "colorMode"
+        "colorMode",
+        "hueRotation",
+        "hueRange"
       ]
     },
     "synth/osc2d": {
@@ -2196,8 +2108,11 @@
       ]
     },
     "synth/reactionDiffusion": {
+      "paramAliases": {
+        "tex": "seedTex"
+      },
       "paramNames": [
-        "tex",
+        "seedTex",
         "zoom",
         "smoothing",
         "speed",
@@ -2218,12 +2133,22 @@
       ]
     },
     "synth/remap": {
+      "paramAliases": {
+        "zone0_tex": "zone0Tex",
+        "zone1_tex": "zone1Tex",
+        "zone2_tex": "zone2Tex",
+        "zone3_tex": "zone3Tex",
+        "zone4_tex": "zone4Tex",
+        "zone5_tex": "zone5Tex",
+        "zone6_tex": "zone6Tex",
+        "zone7_tex": "zone7Tex"
+      },
       "paramNames": [
         "zoneCount",
         "bgColor",
         "bgAlpha",
         "smoothEdge",
-        "zone0_tex",
+        "zone0Tex",
         "zone0_count",
         "zone0_alpha",
         "zone0_bounds",
@@ -2259,7 +2184,7 @@
         "zone0_v29",
         "zone0_v30",
         "zone0_v31",
-        "zone1_tex",
+        "zone1Tex",
         "zone1_count",
         "zone1_alpha",
         "zone1_bounds",
@@ -2295,7 +2220,7 @@
         "zone1_v29",
         "zone1_v30",
         "zone1_v31",
-        "zone2_tex",
+        "zone2Tex",
         "zone2_count",
         "zone2_alpha",
         "zone2_bounds",
@@ -2331,7 +2256,7 @@
         "zone2_v29",
         "zone2_v30",
         "zone2_v31",
-        "zone3_tex",
+        "zone3Tex",
         "zone3_count",
         "zone3_alpha",
         "zone3_bounds",
@@ -2367,7 +2292,7 @@
         "zone3_v29",
         "zone3_v30",
         "zone3_v31",
-        "zone4_tex",
+        "zone4Tex",
         "zone4_count",
         "zone4_alpha",
         "zone4_bounds",
@@ -2403,7 +2328,7 @@
         "zone4_v29",
         "zone4_v30",
         "zone4_v31",
-        "zone5_tex",
+        "zone5Tex",
         "zone5_count",
         "zone5_alpha",
         "zone5_bounds",
@@ -2439,7 +2364,7 @@
         "zone5_v29",
         "zone5_v30",
         "zone5_v31",
-        "zone6_tex",
+        "zone6Tex",
         "zone6_count",
         "zone6_alpha",
         "zone6_bounds",
@@ -2475,7 +2400,7 @@
         "zone6_v29",
         "zone6_v30",
         "zone6_v31",
-        "zone7_tex",
+        "zone7Tex",
         "zone7_count",
         "zone7_alpha",
         "zone7_bounds",
@@ -2569,8 +2494,11 @@
       ]
     },
     "synth/subdivide": {
+      "paramAliases": {
+        "tex": "colorTex"
+      },
       "paramNames": [
-        "tex",
+        "colorTex",
         "mode",
         "depth",
         "density",
@@ -2599,6 +2527,10 @@
       ]
     },
     "synth3d/cellularAutomata3d": {
+      "paramAliases": {
+        "geoSource": "seedGeo",
+        "source": "seedVol"
+      },
       "paramNames": [
         "volumeSize",
         "seed",
@@ -2608,8 +2540,8 @@
         "density",
         "colorMode",
         "resetState",
-        "source",
-        "geoSource",
+        "seedVol",
+        "seedGeo",
         "weight",
         "iterationCount"
       ]
@@ -2640,9 +2572,12 @@
       ]
     },
     "synth3d/heightmap3d": {
+      "paramAliases": {
+        "tex": "colorTex"
+      },
       "paramNames": [
         "heightTex",
-        "tex",
+        "colorTex",
         "volumeSize",
         "heightScale",
         "baseHeight"
@@ -2660,6 +2595,10 @@
       ]
     },
     "synth3d/reactionDiffusion3d": {
+      "paramAliases": {
+        "geoSource": "seedGeo",
+        "source": "seedVol"
+      },
       "paramNames": [
         "volumeSize",
         "seed",
@@ -2671,8 +2610,8 @@
         "speed",
         "colorMode",
         "resetState",
-        "source",
-        "geoSource",
+        "seedVol",
+        "seedGeo",
         "weight",
         "iterationCount"
       ]
@@ -2690,6 +2629,6 @@
       ]
     }
   },
-  "revision": "478f94eae7ebe34116dfc661ac52b373b884008b",
+  "revision": "74aae7c5dd3a641a74131651a82104897d57e2dc",
   "source": "noisemaker-for-cpu upstream-snapshot.js"
 }

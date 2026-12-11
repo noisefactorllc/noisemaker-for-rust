@@ -22,7 +22,7 @@ fn renderer_a_voxel_ray_through_an_edge_shows_the_face_its_neighbors_leave_expos
     // center column of an odd-width orthographic frame the ray's x and z
     // crossings are equal at every step, so the cell there must show the
     // first face its neighbors leave exposed, not the first crossed axis in
-    // y, x, z order. A white cliff lit only from +z shows this: every face
+    // y, x, z order. A white cliff lit along its transformed normal shows this: every face
     // the pixels beside the center column show, the center column must show
     // too.
     const WIDTH: u32 = 129;
@@ -30,7 +30,7 @@ fn renderer_a_voxel_ray_through_an_edge_shows_the_face_its_neighbors_leave_expos
     let width = WIDTH as usize;
     let height = HEIGHT as usize;
     let mut renderer = CpuRenderer::new().unwrap();
-    let cliff = "search synth, filter, synth3d, render\ngradient(type: linear, color1: #000000, color2: #ffffff).threshold(level: 0.5, sharpness: 1).write(o1)\nsolid(color: #ffffff).write(o2)\nheightmap3d(heightTex: read(o1), tex: read(o2), volumeSize: x16, heightScale: 1, baseHeight: 0).renderLandscape3d(lightDirection: vec3(0, 0, 1), ambient: 0, diffuseIntensity: 1, specularIntensity: 0, bgAlpha: 0).write(o0)\nrender(o0)";
+    let cliff = "search synth, filter, synth3d, render\ngradient(type: linear, color1: #000000, color2: #ffffff).threshold(level: 0.5, sharpness: 1).write(o1)\nsolid(color: #ffffff).write(o2)\nheightmap3d(heightTex: read(o1), tex: read(o2), volumeSize: x16, heightScale: 1, baseHeight: 0).renderLandscape3d(lightDirection: vec3(-0.707107, -0.408248, 0.57735), ambient: 0, diffuseIntensity: 1, specularIntensity: 0, bgAlpha: 0).write(o0)\nrender(o0)";
     let options = RenderOptions {
         width: WIDTH,
         height: HEIGHT,
@@ -489,6 +489,68 @@ fn obj_computes_normals_when_edge_subtraction_overflows() {
 }
 
 #[test]
+fn animated_generators_feed_each_feedback_and_loop_step() {
+    use sha2::{Digest, Sha256};
+    // RGBA8 captures from the pinned CPU renderer at the same time and seed.
+    for (chain, expected) in [
+        (
+            "feedback(iterationCount:3)",
+            "0c71f48a57e603a16adf1ba2bf8380fe2ac4f27588bb223339b63d9e0f1b3b6d",
+        ),
+        (
+            "loopBegin(iterationCount:3).invert().loopEnd()",
+            "8bedd6ad80322b17f2f8f0d589380805742f10ede9cf3e2174d1dba4c7433931",
+        ),
+    ] {
+        let mut renderer = CpuRenderer::new().unwrap();
+        let source =
+            format!("search synth, render, filter\nnoise(speed:1).{chain}.write(o0)\nrender(o0)");
+        let surface = renderer.render(&source, &options()).unwrap().surface;
+        assert_eq!(
+            format!("{:x}", Sha256::digest(surface.to_rgba8())),
+            expected,
+            "{chain}"
+        );
+    }
+}
+
+#[test]
+fn mesh_vector_transforms_and_degenerate_lighting_match_the_reference_cube() {
+    use sha2::{Digest, Sha256};
+    let mut renderer = CpuRenderer::new().unwrap();
+    let options = RenderOptions {
+        width: 32,
+        height: 24,
+        external_inputs: noisemaker_cpu::external_inputs_for_case("render/meshRender"),
+        ..options()
+    };
+    // WebGL2 cube captures retained by the pinned CPU render-pass tests.
+    for (args, expected) in [
+        (
+            "rotation: [22, 30, 0], scale: 0.75, zoom: 0.8",
+            "d5784f469183107da7979c0d0be1f43b86e5b8deeebffa7ecbe7721677573fe9",
+        ),
+        (
+            "offset: [0.15, 0.1, 0], translation: [-0.35, 0, 0], zoom: 0.9",
+            "c84f64ac72d534124a22b78ba90097f0a4615865ef4e9fcaf522723f933d6cd3",
+        ),
+        (
+            "lightDirection: [0, 0, 0], rimPower: 0, shininess: 0",
+            "2c1abd7b77f0608be886b413ea870e39a3cd87644eb269b1ae578c633f68f5c5",
+        ),
+    ] {
+        let source =
+            format!("search render\nmeshLoader().meshRender({args}).write(o0)\nrender(o0)");
+        let surface = renderer.render(&source, &options).unwrap().surface;
+        assert_eq!(
+            format!("{:x}", Sha256::digest(surface.to_rgba8())),
+            expected,
+            "{args}"
+        );
+    }
+}
+
+#[test]
 fn renderer_repeated_mesh_renderers_keep_the_loader_mesh_and_work_with_the_loader_in_another_chain()
 {
     let mut renderer = CpuRenderer::new().unwrap();
@@ -613,10 +675,10 @@ fn renderer_grammar_forms_render_like_their_plain_equivalents() {
         ("search synth3d, render\nnoise3d(seed: 1, volumeSize: 8).write3d(vol1, geo1).render3d().write(o0)\nrender(o0)\n", "search synth3d, render\nnoise3d(seed: 1, volumeSize: 8).render3d().write(o0)\nrender(o0)\n".to_string()),
         ("search synth3d, render\nnoise3d(seed: 1, volumeSize: 8).write3d(vol0, geo0)\nread3d(tex3d: vol0, geo: geo0).render3d().write(o0)\nrender(o0)\n", "search synth3d, render\nnoise3d(seed: 1, volumeSize: 8).render3d().write(o0)\nrender(o0)\n".to_string()),
         // from().
-        ("search synth, filter\nfrom(classicNoisedeck, noise(seed: 3)).write(o0)\nrender(o0)\n", "search classicNoisedeck\nnoise(seed: 3).write(o0)\nrender(o0)\n".to_string()),
+        ("search synth, filter\nfrom(classicNoisedeck, fractal(zoomAmt: 3)).write(o0)\nrender(o0)\n", "search classicNoisedeck\nfractal(zoomAmt: 3).write(o0)\nrender(o0)\n".to_string()),
         ("search synth\nnoise(seed: 1).from(filter, invert()).write(o0)\nrender(o0)\n", "search synth, filter\nnoise(seed: 1).invert().write(o0)\nrender(o0)\n".to_string()),
         ("search synth, mixer\nnoise(seed: 1).blendMode(tex: from(synth, solid(color: #ff0000)), mode: screen).write(o0)\nrender(o0)\n", "search synth, mixer\nsolid(color: #ff0000).write(o1)\nnoise(seed: 1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n".to_string()),
-        ("search synth, filter\nlet n = from(classicNoisedeck, noise(seed: 3))\nn().write(o0)\nrender(o0)\n", "search classicNoisedeck\nnoise(seed: 3).write(o0)\nrender(o0)\n".to_string()),
+        ("search synth, filter\nlet n = from(classicNoisedeck, fractal(zoomAmt: 3))\nn().write(o0)\nrender(o0)\n", "search classicNoisedeck\nfractal(zoomAmt: 3).write(o0)\nrender(o0)\n".to_string()),
     ];
     for (form, plain) in pairs {
         let left = renderer

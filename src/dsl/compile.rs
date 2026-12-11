@@ -1264,14 +1264,9 @@ fn non_finite_argument(site: &ArgumentSite<'_>, name: &str, value: f64) -> DslDi
     }
 }
 
-// Upstream reports an integer argument it clamped with S002 and keeps the
+// Upstream reports a numeric argument it clamped with S002 and keeps the
 // clamped value (lang/validator.js: `pushDiag('S002', … '', got …, clamped to …)`).
-fn clamped_integer_argument(
-    site: &ArgumentSite<'_>,
-    name: &str,
-    got: f64,
-    clamped: f64,
-) -> DslDiagnostic {
+fn clamped_argument(site: &ArgumentSite<'_>, name: &str, got: f64, clamped: f64) -> DslDiagnostic {
     DslDiagnostic {
         code: "S002".into(),
         severity: "warning".into(),
@@ -1426,6 +1421,19 @@ fn apply_parameter(
                     _ => return Err(fail("must be a finite number".into())),
                 }
             };
+            let mut bounded = value;
+            if !site.legacy_1x {
+                if let Some(minimum) = spec.metadata.get("min").and_then(JsonValue::as_f64) {
+                    bounded = bounded.max(minimum);
+                }
+                if let Some(maximum) = spec.metadata.get("max").and_then(JsonValue::as_f64) {
+                    bounded = bounded.min(maximum);
+                }
+                if bounded != value {
+                    reported.push(clamped_argument(site, name, value, bounded));
+                }
+            }
+            let value = bounded;
             validate_parameter_number(name, spec, value, false)
                 .map_err(|message| DslError::new(message, loc))?;
             let value = value as f32;
@@ -1495,7 +1503,7 @@ fn apply_parameter(
                     if rounded.is_finite() && rounded.abs() < DISCRETE_INT_LIMIT {
                         let clamped = f64::from(integer);
                         if clamped != rounded {
-                            reported.push(clamped_integer_argument(site, name, rounded, clamped));
+                            reported.push(clamped_argument(site, name, rounded, clamped));
                         }
                     }
                 }
@@ -2124,7 +2132,7 @@ mod tests {
         }
     }
 
-    // Upstream reports an integer argument it clamped with S002 and keeps the
+    // Upstream reports a numeric argument it clamped with S002 and keeps the
     // clamped value (lang/validator.js: `coerced.outOfRange`).
     #[test]
     fn clamped_integer_argument_reports_s002_with_both_values() {

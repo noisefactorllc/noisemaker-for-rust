@@ -168,6 +168,27 @@ fn points_emit_reruns_animated_image_generator_input_per_iteration_and_leaves_ot
 }
 
 #[test]
+fn animated_image_feeds_feedback_and_loops_only_when_a_step_is_due() {
+    let animated = effect_with("synth/noise", &[("speed", 1)]);
+    for count in [0, 2] {
+        let feedback = effect_with("filter/feedback", &[("iterationCount", count)]);
+        let begin = effect_with("render/loopBegin", &[("iterationCount", count)]);
+        let expected = if count == 0 { 2 } else { 1 };
+        let groups = compute_iteration_groups(&[animated.clone(), feedback]).unwrap();
+        assert_eq!(groups.len(), expected);
+        let groups = compute_iteration_groups(&[
+            animated.clone(),
+            begin,
+            effect("filter/invert"),
+            effect("render/loopEnd"),
+        ])
+        .unwrap();
+        assert_eq!(groups.len(), expected);
+        assert!(groups.last().unwrap().is_loop);
+    }
+}
+
+#[test]
 fn balanced_loop_is_one_group_and_planner_defends_invalid_regions() {
     let balanced = compute_iteration_groups(&[
         effect("render/loopBegin"),
@@ -208,6 +229,17 @@ fn balanced_loop_is_one_group_and_planner_defends_invalid_regions() {
 }
 
 #[test]
+fn scheduled_ticks_stay_on_their_grid_after_f32_rounding() {
+    for step in -600_i32..=600 {
+        let time = (f64::from(step) / 600.0) as f32;
+        let expected = (f64::from(step.rem_euclid(600)) / 600.0) as f32;
+        assert_eq!(iteration_schedule(1, time)[0].time, expected, "{step}");
+    }
+    let before = f32::from_bits(0.7_f32.to_bits() - 1);
+    assert_eq!(iteration_schedule(1, before)[0].time, 419.0 / 600.0);
+}
+
+#[test]
 fn schedule_uses_exact_fixed_delta_frame_and_positive_wrap() {
     let schedule = iteration_schedule(4, 0.5);
     assert_eq!(schedule.len(), 4);
@@ -217,7 +249,10 @@ fn schedule_uses_exact_fixed_delta_frame_and_positive_wrap() {
     assert_eq!(schedule[3].delta_time, ITERATION_DELTA_TIME);
     assert!((schedule[0].time - 0.495).abs() < 1e-6);
     let near_zero = iteration_schedule(4, 0.001);
-    assert!(near_zero[0].time > 0.99 && near_zero[0].time < 1.0);
+    assert_eq!(near_zero[0].time, 597.0 / 600.0);
+    assert_eq!(near_zero[3].time, 0.0);
+    assert_eq!(iteration_schedule(4, 1.001), near_zero);
+    assert_eq!(iteration_schedule(1, -0.001)[0].time, 599.0 / 600.0);
     assert_eq!(wrap01(-0.25), 0.75);
     assert!(iteration_schedule(0, 0.5).is_empty());
 }
@@ -263,15 +298,15 @@ fn navier_stokes_matches_js_n1_n4_full_frame_oracles() {
     let mut renderer = CpuRenderer::new().unwrap();
     let n1 = renderer.render(&source(1), &options).unwrap().surface;
     let n4 = renderer.render(&source(4), &options).unwrap().surface;
-    // CPU 4aeb3e1e028b2dc412401f7b7f17c014c603bf14, same DSL/options above.
-    // Fresh CpuRenderer renders at n1 and n4 both produce this complete RGBA8 hash.
+    // A pressure pass owns the repeats. Both requests render one outer step
+    // using the shared integer hash from the pinned CPU oracle.
     assert_eq!(
         format!("{:x}", Sha256::digest(n1.to_rgba8())),
-        "d7e9262577f69833a40c660be5e8dc15ae12a150d8cb72702782d3da0b87dcfa"
+        "463335940e5f687e9d2371e35d7ef6e61f9ed378771478235a6278f209f28229"
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(n4.to_rgba8())),
-        "d7e9262577f69833a40c660be5e8dc15ae12a150d8cb72702782d3da0b87dcfa"
+        "463335940e5f687e9d2371e35d7ef6e61f9ed378771478235a6278f209f28229"
     );
 }
 

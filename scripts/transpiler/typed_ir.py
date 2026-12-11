@@ -263,9 +263,10 @@ class TypedIrEmitter:
                 })
             return {"kind": "declaration", "declarations": declarations}
         if kind == "expr":
-            lowered = self._lower_conditional_vector_assignment(statement["expr"], scope)
-            if lowered is not None:
-                return lowered
+            if not self.adapt_canonical:
+                lowered = self._lower_conditional_vector_assignment(statement["expr"], scope)
+                if lowered is not None:
+                    return lowered
             return {"kind": "expression", "expression": self._expression(statement["expr"], scope)}
         if kind == "if":
             hoisted = {}
@@ -449,14 +450,14 @@ class TypedIrEmitter:
         return {"kind": "binary", "type": type_name, "operator": operator, "left": left, "right": right}
 
     def _lower_conditional_vector_assignment(self, node: dict, scope: Scope) -> dict | None:
-        """Match glsl-transpiler's lowering of `target = cond ? a : b` for vectors.
+        """Match the legacy transpiler's lowering of `target = cond ? a : b` for vectors.
 
         The transpiler lowers a whole-vector assignment by appending the
         vector-copy reducer to the right-hand side text; for a conditional
         right-hand side the reducer binds to the false arm only, so the
         emitted JavaScript is `cond ? a : b.reduce(..., target)`: the true
         arm's value is computed and discarded and the target keeps its prior
-        value. The reference compiler reproduces this verbatim (it rewrites
+        value. The legacy compiler reproduces this verbatim (it rewrites
         only pointsBillboardRender's outRGB line to an honest if/else), so the
         typed IR keeps the same lossy semantics here.
         """

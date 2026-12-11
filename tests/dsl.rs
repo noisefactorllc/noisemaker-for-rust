@@ -378,9 +378,20 @@ fn compiler_strictly_coerces_enums_bools_colors_vectors_ranges_and_finiteness() 
     assert!(matches!(valid, RenderStep::Effect { ref params, .. }
         if params["type"] == ParamValue::Int(1)
         && params["ridges"] == ParamValue::Bool(true)));
+    for (source, name) in [
+        ("search synth; noise(scaleX:0).write(o0)", "scaleX"),
+        ("search synth; solid(alpha:2).write(o0)", "alpha"),
+    ] {
+        let plan = compile_dsl(source, "strict.dsl").unwrap();
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected effect");
+        };
+        assert_eq!(params[name], ParamValue::Float(1.0));
+        assert_eq!(plan.diagnostics.len(), 1);
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        assert_eq!(plan.diagnostics[0].severity, "warning");
+    }
     for source in [
-        "search synth; noise(scaleX:0).write(o0)",
-        "search synth; solid(alpha:2).write(o0)",
         "search synth; solid(nope:1).write(o0)",
         "search synth; solid(#fff,1,2).write(o0)",
     ] {
@@ -485,6 +496,27 @@ fn compiler_restores_a_hex_color_default_for_a_non_finite_component() {
 }
 
 #[test]
+fn finite_float_arguments_clamp_to_the_catalog_range_with_a_warning() {
+    let source = "search render; meshLoader().meshRender(rimPower:0, zoom:101).write(o0)";
+    let plan = compile_dsl(source, "bounded.dsl").unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+        panic!()
+    };
+    assert_eq!(params["rimPower"], ParamValue::Float(0.5));
+    assert_eq!(params["zoom"], ParamValue::Float(100.0));
+    assert_eq!(plan.diagnostics.len(), 2);
+    assert!(
+        plan.diagnostics
+            .iter()
+            .all(|d| d.code == "S002" && d.severity == "warning")
+    );
+    assert_eq!(
+        plan.diagnostics[0].message,
+        "Argument out of range for 'rimPower' in meshRender() (got 0, clamped to 0.5)"
+    );
+}
+
+#[test]
 fn compiler_rejects_finite_f64_that_overflows_the_f32_parameter_boundary() {
     let error = compile_dsl(
         "search filter; read(o0).palette(rotation:1e100).write(o1)",
@@ -502,8 +534,8 @@ fn compiler_separates_surface_edges_and_accepts_surface_value_forms() {
         ));
         assert!(
             matches!(step, RenderStep::Effect { ref surface_params, ref params, .. }
-            if surface_params["tex"] == SurfaceBinding::Surface("o1".into())
-            && !params.contains_key("tex"))
+            if surface_params["blendTex"] == SurfaceBinding::Surface("o1".into())
+            && !params.contains_key("blendTex"))
         );
     }
     let none = effect_step("search mixer; read(o0).blendMode(tex:none).write(o2)");
@@ -513,7 +545,7 @@ fn compiler_separates_surface_edges_and_accepts_surface_value_forms() {
     let current = effect_step("search mixer; read(o0).blendMode(tex:inputTex).write(o2)");
     assert!(
         matches!(current, RenderStep::Effect { ref surface_params, .. }
-        if surface_params["tex"] == SurfaceBinding::Current)
+        if surface_params["blendTex"] == SurfaceBinding::Current)
     );
 }
 
@@ -690,16 +722,16 @@ fn a_name_that_is_not_a_float_choice_fails_and_names_the_parameter() {
 #[test]
 fn a_named_palette_compiles_to_its_numeric_choice_value() {
     let catalog = effect_catalog().unwrap();
-    let spec = &catalog.effects["classicNoisedeck/cellNoise"].params["palette"];
+    let spec = &catalog.effects["classicNoisedeck/colorLab"].params["palette"];
     let choices = spec.metadata["choices"].as_object().unwrap();
     let expected = choices["fiveG"].as_i64().unwrap();
     let plan = compile_dsl(
-        "search synth, classicNoisedeck; solid(color: #58c).cellNoise(palette: fiveG).write(o0)",
+        "search synth, classicNoisedeck; solid(color: #58c).colorLab(palette: fiveG).write(o0)",
         "palette.dsl",
     )
     .unwrap();
     let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
-        panic!("expected the cellNoise effect step");
+        panic!("expected the colorLab effect step");
     };
     let resolved = match &params["palette"] {
         ParamValue::Int(value) => i64::from(*value),
@@ -1044,10 +1076,10 @@ fn write3d_and_read3d_store_and_restore_the_volume_and_geometry_surfaces() {
     let plain = named(
         "search synth3d, render\ncellularAutomata3d(source: vol1, geoSource: geo1, volumeSize: x16).render3d().write(o0)\nrender(o0)\n",
     );
-    assert_eq!(value_form["source"], plain["source"]);
-    assert_eq!(value_form["geoSource"], plain["geoSource"]);
-    assert_eq!(value_form["source"], ParamValue::String("vol1".into()));
-    assert_eq!(value_form["geoSource"], ParamValue::String("geo1".into()));
+    assert_eq!(value_form["seedVol"], plain["seedVol"]);
+    assert_eq!(value_form["seedGeo"], plain["seedGeo"]);
+    assert_eq!(value_form["seedVol"], ParamValue::String("vol1".into()));
+    assert_eq!(value_form["seedGeo"], ParamValue::String("geo1".into()));
 }
 
 #[test]
@@ -1489,7 +1521,7 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
     assert!(matches!(
         &blur_plan.chains[0].steps[1],
         RenderStep::Effect { effect_id, params, .. }
-            if effect_id == "filter/blur" && params["radiusX"] == ParamValue::Float(4.0)
+            if effect_id == "filter/blur" && params["radiusX"] == ParamValue::Int(4)
     ));
 
     // Explicit namespace override with same-name value binding

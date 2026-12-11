@@ -4,7 +4,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use thiserror::Error;
 
-pub const ITERATION_DELTA_TIME: f32 = 1.0_f32 / 600.0_f32;
+const STEPS_PER_LOOP: f64 = 600.0;
+pub const ITERATION_DELTA_TIME: f32 = (1.0 / STEPS_PER_LOOP) as f32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum IterationStep {
@@ -165,15 +166,61 @@ pub fn wrap01(value: f32) -> f32 {
 
 #[must_use]
 pub fn iteration_schedule(count: u32, render_time: f32) -> Vec<IterationFrame> {
+    iteration_schedule_for_edition(count, render_time, false)
+}
+
+pub(crate) fn iteration_schedule_for_edition(
+    count: u32,
+    render_time: f32,
+    legacy: bool,
+) -> Vec<IterationFrame> {
+    // Reconstruct every due step independently so a wrap keeps its grid phase.
+    let scaled = f64::from(render_time) * STEPS_PER_LOOP;
+    let nearest = scaled.round();
+    // A grid time such as 0.7 can round down when passed through RenderOptions.
+    // Recover that tick only when it has the same f32 representation.
+    let last = if (nearest / STEPS_PER_LOOP) as f32 == render_time {
+        nearest
+    } else {
+        (scaled + 1e-6).floor()
+    };
     (0..count)
-        .map(|frame| IterationFrame {
-            frame,
-            time: wrap01(
-                render_time - (count.saturating_sub(1).saturating_sub(frame)) as f32 / 600.0,
-            ),
-            delta_time: ITERATION_DELTA_TIME,
+        .map(|frame| {
+            let remaining = count - 1 - frame;
+            let time = if legacy {
+                wrap01(render_time - remaining as f32 / STEPS_PER_LOOP as f32)
+            } else {
+                ((last - f64::from(remaining)).rem_euclid(STEPS_PER_LOOP) / STEPS_PER_LOOP) as f32
+            };
+            IterationFrame {
+                frame,
+                time,
+                delta_time: ITERATION_DELTA_TIME,
+            }
         })
         .collect()
+}
+
+fn with_animated_input(
+    groups: &mut Vec<IterationGroup>,
+    mut steps: Vec<IterationStep>,
+    catalog: &EffectCatalog,
+) -> Vec<IterationStep> {
+    let Some(IterationStep::Effect { params, .. }) = steps.first() else {
+        return steps;
+    };
+    if matches!(params.get("iterationCount"), Some(ParamValue::Int(count)) if *count > 0)
+        && groups.last().is_some_and(|previous| {
+            previous.steps.len() == 1
+                && !previous.iterated
+                && is_animated_image_generator(&previous.steps[0], catalog)
+        })
+    {
+        let mut previous = groups.pop().unwrap();
+        previous.steps.append(&mut steps);
+        return previous.steps;
+    }
+    steps
 }
 
 pub fn compute_iteration_groups(
@@ -187,6 +234,7 @@ pub fn compute_iteration_groups_with_catalog(
     steps: &[IterationStep],
     catalog: &EffectCatalog,
 ) -> Result<Vec<IterationGroup>, IterationError> {
+    let legacy = catalog.provenance.source == "legacy-1x";
     let mut groups = Vec::new();
     let mut particle: Option<IterationGroup> = None;
     let mut loop_steps: Option<Vec<IterationStep>> = None;
@@ -225,8 +273,12 @@ pub fn compute_iteration_groups_with_catalog(
             }
             open_loop.push(step.clone());
             if definition.loop_role.as_deref() == Some("end") {
+                let mut steps = loop_steps.take().unwrap();
+                if !legacy {
+                    steps = with_animated_input(&mut groups, steps, catalog);
+                }
                 groups.push(IterationGroup {
-                    steps: loop_steps.take().unwrap(),
+                    steps,
                     iterated: true,
                     is_loop: true,
                 });
@@ -279,32 +331,14 @@ pub fn compute_iteration_groups_with_catalog(
         });
         if declares_xyz {
             close_particle(&mut groups, &mut particle);
-            // An animated image generator that immediately precedes this step
-            // joins the iterated group it feeds: the input then re-runs at
-            // each iteration's time. A static or volume generator, and an
-            // iterationCount 0 group, keep their shape.
-            let merges_previous = matches!(params.get("iterationCount"), Some(ParamValue::Int(count)) if *count > 0)
-                && matches!(
-                    groups.last(),
-                    Some(previous) if previous.steps.len() == 1
-                        && !previous.iterated
-                        && is_animated_image_generator(&previous.steps[0], catalog)
-                );
-            if merges_previous {
-                let mut previous = groups.pop().expect("merges_previous checked groups.last()");
-                previous.steps.push(step.clone());
-                previous.iterated = definition.iterated;
-                particle = Some(previous);
-            } else {
-                particle = Some(IterationGroup {
-                    steps: vec![step.clone()],
-                    iterated: definition.iterated,
-                    is_loop: false,
-                });
-            }
+            particle = Some(IterationGroup {
+                steps: with_animated_input(&mut groups, vec![step.clone()], catalog),
+                iterated: definition.iterated,
+                is_loop: false,
+            });
         } else if references_particle && particle.is_some() {
             particle.as_mut().unwrap().steps.push(step.clone());
-        } else if particle.is_none() {
+        } else {
             // The authority re-runs animated noise3d before every flow3d tick.
             let merge_with_previous = groups
                 .last()
@@ -320,9 +354,9 @@ pub fn compute_iteration_groups_with_catalog(
                         return None;
                     }
                     Some(
-                        effect_id == "filter3d/flow3d"
+                        particle.is_none() && effect_id == "filter3d/flow3d"
                             && previous_id == "synth3d/noise3d"
-                            && !matches!(previous_params.get("speed"), Some(ParamValue::Int(0)))
+                            && !matches!(previous_params.get("speed"), Some(ParamValue::Int(0) | ParamValue::Float(0.0)))
                             && matches!(params.get("iterationCount"), Some(ParamValue::Int(count)) if *count > 0),
                     )
                 })
@@ -332,19 +366,17 @@ pub fn compute_iteration_groups_with_catalog(
                 previous.steps.push(step.clone());
                 previous.iterated = true;
             } else {
+                close_particle(&mut groups, &mut particle);
+                let mut steps = vec![step.clone()];
+                if !legacy && definition.iterated && definition.domain == "image" {
+                    steps = with_animated_input(&mut groups, steps, catalog);
+                }
                 groups.push(IterationGroup {
-                    steps: vec![step.clone()],
+                    steps,
                     iterated: definition.iterated,
                     is_loop: false,
                 });
             }
-        } else {
-            close_particle(&mut groups, &mut particle);
-            groups.push(IterationGroup {
-                steps: vec![step.clone()],
-                iterated: definition.iterated,
-                is_loop: false,
-            });
         }
     }
     if loop_steps.is_some() {

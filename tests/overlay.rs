@@ -6,7 +6,44 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn ready_overlays_match_exact_oracle_hashes_and_are_deterministic() {
+fn current_film_shaders_render_immediately_without_a_cached_overlay() {
+    // The current CPU reference renders these programs directly in both modes.
+    for (effect, base, expected) in [
+        (
+            "fibers",
+            "#000",
+            "35739e31bdd16a381c0798319db572b25484800cfdf1144d624395d79f75310e",
+        ),
+        (
+            "scratches",
+            "#000",
+            "110fa6678696ffa43f8bb22eaa6825aa8fd1122807b2da42d349a4a328b1c23f",
+        ),
+        (
+            "strayHair",
+            "#fff",
+            "1fea5ecd5a1eabb0a5082b24a89d1d5e58c19c43824168c4ee3fd2335b858203",
+        ),
+    ] {
+        let source = format!(
+            "search synth,filter; solid(color:{base}).{effect}(density:1,seed:7,alpha:1).write(o0)"
+        );
+        let mut renderer = CpuRenderer::new().unwrap();
+        for one_shot in [OneShot::Initial, OneShot::Ready] {
+            let options = RenderOptions {
+                width: 16,
+                height: 16,
+                ..options(one_shot)
+            };
+            let frame = renderer.render(&source, &options).unwrap().surface;
+            assert_eq!(hash(&frame.to_rgba8()), expected, "{effect} {one_shot:?}");
+            assert_eq!(renderer.cpu_texture_cache_stats().entries, 0);
+        }
+    }
+}
+
+#[test]
+fn legacy_ready_overlays_match_exact_oracle_hashes_and_are_deterministic() {
     for (effect, base, ready_hash, initial_hash, overlay_hash) in [
         (
             "fibers",
@@ -46,7 +83,7 @@ fn ready_overlays_match_exact_oracle_hashes_and_are_deterministic() {
         ] {
             let mut renderer = CpuRenderer::new().unwrap();
             let output = renderer.render(
-                &format!("search synth,filter; solid(color:{base}).{effect}(density:1,seed:7,alpha:1).write(o0)"),
+                &format!("search synth,filter; shaders 1; solid(color:{base}).{effect}(density:1,seed:7,alpha:1).write(o0)"),
                 &RenderOptions { width: 16, height: 16, time: 0.25, seed: 1, one_shot, ..RenderOptions::default() },
             ).unwrap().surface.to_rgba8();
             assert_eq!(hash(&output), expected, "{effect} {one_shot:?}");
@@ -70,7 +107,7 @@ fn initial_mode_is_clear_passthrough_and_does_not_touch_cache() {
     let mut renderer = CpuRenderer::with_cpu_texture_cache_byte_limit(1024).unwrap();
     let result = renderer
         .render(
-            "search synth,filter; solid(color:#2b2b2b).scratches(density:1,seed:7,alpha:1).write(o0)",
+            "search synth,filter; shaders 1; solid(color:#2b2b2b).scratches(density:1,seed:7,alpha:1).write(o0)",
             &options(OneShot::Initial),
         )
         .unwrap();
@@ -84,7 +121,7 @@ fn cache_key_hits_misses_evicts_refreshes_and_clears() {
     let mut renderer = CpuRenderer::with_cpu_texture_cache_byte_limit(1024).unwrap();
     let render = |renderer: &mut CpuRenderer, effect: &str, seed: i32, density: f32| {
         renderer.render(
-            &format!("search synth,filter; solid(color:#000).{effect}(density:{density},seed:{seed},alpha:1).write(o0)"),
+            &format!("search synth,filter; shaders 1; solid(color:#000).{effect}(density:{density},seed:{seed},alpha:1).write(o0)"),
             &options(OneShot::Ready),
         ).unwrap().surface.to_rgba8()
     };
@@ -114,7 +151,7 @@ fn zero_and_oversized_limits_leave_entries_uncached() {
         let mut renderer = CpuRenderer::with_cpu_texture_cache_byte_limit(limit).unwrap();
         renderer
             .render(
-                "search synth,filter; solid(color:#000).fibers(density:1,seed:7,alpha:1).write(o0)",
+                "search synth,filter; shaders 1; solid(color:#000).fibers(density:1,seed:7,alpha:1).write(o0)",
                 &options(OneShot::Ready),
             )
             .unwrap();

@@ -11,7 +11,7 @@ use crate::dsl::{DslError, RenderPlan, RenderStep, SurfaceBinding, compile_dsl};
 use crate::external_input::{ExternalInputs, MeshData, empty_mesh_data, flip_rgba_rows};
 use crate::iteration::{
     IterationStep, compute_iteration_groups_with_catalog, is_particle_state_name,
-    is_shared_global_texture, iteration_schedule,
+    is_shared_global_texture, iteration_schedule_for_edition,
 };
 use crate::pass_runner::{
     RESERVED_FEEDBACK_RESOURCE, apply_pass_uniform_aliases, canonical_uniforms,
@@ -627,6 +627,23 @@ pub fn render_effect(
     inputs: &BTreeMap<String, Surface>,
     options: &RenderOptions,
 ) -> Result<Surface, RenderError> {
+    let mut mapped;
+    let mut inputs = inputs;
+    if let Some(aliases) = effect_catalog()?
+        .effects
+        .get(effect_id)
+        .and_then(|effect| effect.param_aliases.as_ref())
+    {
+        if aliases.keys().any(|name| inputs.contains_key(name)) {
+            mapped = inputs.clone();
+            for (alias, canonical) in aliases {
+                if let Some(surface) = mapped.remove(alias) {
+                    mapped.entry(canonical.clone()).or_insert(surface);
+                }
+            }
+            inputs = &mapped;
+        }
+    }
     let input_bundle = ChainBundle {
         image: inputs.get("inputTex").cloned(),
         volume: inputs.get("inputTex3d").cloned(),
@@ -750,6 +767,18 @@ fn execute_effect_bundle_with_state(
         Some(Value::Float(seed)) => *seed as i32,
         _ => options.seed,
     };
+    if !legacy_1x
+        && matches!(
+            effect_id,
+            "render/renderLandscape3d" | "render/pointsRender" | "render/pointsBillboardRender"
+        )
+    {
+        if let Some(Value::Vec(rotation)) = normalized.uniforms.get_mut("rotation") {
+            for angle in rotation {
+                *angle = f64::from(*angle).to_radians() as f32;
+            }
+        }
+    }
     let uniforms = canonical_uniforms(
         options.width,
         options.height,
@@ -1204,7 +1233,8 @@ fn remap_uniform_data(
     };
     data[1] = Value::Vec(vec![zone_count, smooth_edge, 0.0, 0.0]);
     for zone in 0..8 {
-        let active = inputs.contains_key(&format!("zone{zone}_tex")) as u8 as f32;
+        let active = (inputs.contains_key(&format!("zone{zone}Tex"))
+            || inputs.contains_key(&format!("zone{zone}_tex"))) as u8 as f32;
         let count = match values.get(&format!("zone{zone}_count")) {
             Some(Value::Int(value)) => *value as f32,
             _ => 0.0,
@@ -1386,31 +1416,32 @@ fn execute_iteration_group(
     }
     let loop_group = catalog.effects[owner_id].loop_role.as_deref() == Some("begin");
     if loop_group {
-        let image = group_input
+        // A joined generator produces the loop's input inside the first tick.
+        let (width, height) = group_input
             .image
             .as_ref()
-            .ok_or_else(|| RenderError::InvalidGraph {
-                message: "loop iteration group requires an input image".into(),
-            })?;
+            .map_or((options.width, options.height), |image| {
+                (image.width(), image.height())
+            });
         // Upstream scopes the loop accumulator by chain (a global that different
         // effects share keeps its chain scope), so a second loop region in the
         // same chain continues the first region's feedback surface instead of a
         // zeroed one. An inherited surface of the wrong size (cannot arise in one
         // chain's image stream, but guarded) is released and re-created.
-        let wrong_size = chain_accum.as_ref().is_some_and(|accum| {
-            accum.width() != image.width() || accum.height() != image.height()
-        });
+        let wrong_size = chain_accum
+            .as_ref()
+            .is_some_and(|accum| accum.width() != width || accum.height() != height);
         if wrong_size {
             chain_accum = None;
         }
         let accum = match chain_accum.take() {
             Some(accum) => accum,
-            None => Surface::new(image.width(), image.height())?,
+            None => Surface::new(width, height)?,
         };
         shared.insert("global_accum".into(), accum);
     }
     let mut final_output = group_input.clone();
-    run_group_frames(count, options.time, |frame| {
+    run_group_frames(count, options.time, legacy_1x, |frame| {
         let mut step_input = group_input.clone();
         let mut particle_surfaces = BTreeMap::<String, Surface>::new();
         for (index, step) in steps.iter().enumerate() {
@@ -1541,9 +1572,10 @@ fn execute_iteration_group(
 fn run_group_frames(
     count: u32,
     time: f32,
+    legacy_1x: bool,
     mut execute: impl FnMut(crate::iteration::IterationFrame) -> Result<(), RenderError>,
 ) -> Result<(), RenderError> {
-    for frame in iteration_schedule(count, time) {
+    for frame in iteration_schedule_for_edition(count, time, legacy_1x) {
         execute(frame)?;
     }
     Ok(())
@@ -2500,7 +2532,7 @@ mod cache_tests {
     #[test]
     fn group_frame_executor_interleaves_move_and_deposit() {
         let (mut position, mut trail) = (0_u32, 0_u32);
-        run_group_frames(4, 0.0, |_| {
+        run_group_frames(4, 0.0, false, |_| {
             position += 1;
             trail += position;
             Ok(())
@@ -2541,7 +2573,7 @@ mod cache_tests {
         let formats = BTreeMap::from([("global_points_trail".into(), TextureFormat::Rgba32f)]);
         let mut calls = 0;
         let mut red = Vec::new();
-        run_group_frames(3, 0.25, |_| {
+        run_group_frames(3, 0.25, false, |_| {
             calls += 1;
             assert_eq!(
                 execute_draw_pass(
@@ -2567,7 +2599,7 @@ mod cache_tests {
     fn loop_executor_freezes_input_and_only_advances_accumulator() {
         let input = 0.2_f32;
         let mut accumulator = 0.0_f32;
-        run_group_frames(3, 0.0, |_| {
+        run_group_frames(3, 0.0, false, |_| {
             let begin = input + accumulator;
             accumulator = begin + 0.1;
             Ok(())
@@ -2575,7 +2607,7 @@ mod cache_tests {
         .unwrap();
         assert!((accumulator - 0.9).abs() < 0.002);
         let mut bypass = input;
-        run_group_frames(0, 0.0, |_| {
+        run_group_frames(0, 0.0, false, |_| {
             bypass = 999.0;
             Ok(())
         })
@@ -2597,7 +2629,7 @@ mod cache_tests {
 
     #[test]
     fn iterated_unknown_draw_error_propagates_from_first_frame() {
-        let error = run_group_frames(3, 0.0, |_| {
+        let error = run_group_frames(3, 0.0, false, |_| {
             Err(RenderError::MissingDrawOp {
                 key: "points/missingScatterIter:deposit".into(),
                 pass: "deposit".into(),
@@ -2694,7 +2726,10 @@ mod cache_tests {
 
         for shared_name in ["global_xyz", "global_vel", "global_rgba"] {
             assert!(is_shared_global_texture(flow_def, shared_name, false));
-            assert!(is_shared_global_texture(render_def, shared_name, false));
+            assert_eq!(
+                is_shared_global_texture(render_def, shared_name, false),
+                shared_name != "global_vel"
+            );
         }
         assert!(is_shared_global_texture(
             loop_begin_def,

@@ -45,7 +45,49 @@ def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
             raise ValueError(f"{effect_id}: canonical source changed: {before.splitlines()[0]}")
         source = source.replace(before, after, 1)
 
-    if effect_id == "synth3d/noise3d":
+    if effect_id == "synth/noise" and "float simplexRaw(" in source:
+        # The Metal octave shares the rounded base coordinate across channels.
+        replace_once("float simplexRaw(vec2 st, vec2 freq, float s) {",
+                     "float simplexRawWithUvX(vec2 st, vec2 freq, float uvX) {")
+        replace_once("    vec2 uv = st * freq;\n    uv.x += s;",
+                     "    vec2 uv = vec2(uvX, float(st.y * freq.y));")
+        replace_once("vec2 x0 = uv - i + dot(i, C.xx);",
+                     "vec2 x0 = vec2(float(uv.x - i.x), float(uv.y - i.y)) + dot(i, C.xx);")
+        signature = "float simplexValue(vec2 st, vec2 freq, float s, float blend) {"
+        replace_once(signature, """float simplexRaw(vec2 st, vec2 freq, float s) {
+    return simplexRawWithUvX(st, freq, float(float(st.x * freq.x) + s));
+}
+float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {
+    return periodicFunction(map(simplexRawWithUvX(st, freq, uvX), -1.0, 1.0, 0.0, 1.0) - blend);
+}
+""" + signature)
+        replace_once("cos(p * TAU)", "cos(float(p * 6.28318530718))")
+        replace_once("""        vec3 layer = vec3(
+            simplexRaw(st, baseFreq, octSeed),
+            simplexRaw(st, baseFreq, octSeed + 10.0),
+            simplexRaw(st, baseFreq, octSeed + 20.0)
+        );""", """        float baseX = float(float(st.x * baseFreq.x) + octSeed);
+        vec3 layer = vec3(
+            simplexRawWithUvX(st, baseFreq, baseX),
+            simplexRawWithUvX(st, baseFreq, float(baseX + 10.0)),
+            simplexRawWithUvX(st, baseFreq, float(baseX + 20.0))
+        );""")
+        replace_once("    color.r = value(st, freq, s, blend);", """    if (NOISE_TYPE == 10) {
+        float baseX = float(float(st.x * freq.x) + s);
+        color.r = simplexValueWithUvX(st, freq, baseX, blend);
+        color.g = simplexValueWithUvX(st, freq, float(baseX + 10.0), blend);
+        color.b = simplexValueWithUvX(st, freq, float(baseX + 20.0), blend);
+        return color;
+    }
+    color.r = value(st, freq, s, blend);""")
+        replace_once("float base = map(75.0, 1.0, 100.0, 40.0, 1.0);", "float base = 10.84848403930664;")
+        replace_once("float base = map(75.0, 1.0, 100.0, 6.0, 0.5);", "float base = 1.8888888359069824;")
+        replace_once("float base = map(75.0, 1.0, 100.0, 20.0, 3.0);", "float base = 7.292929649353027;")
+    elif effect_id == "points/physical" and "float noise2D(" in source:
+        # The wandering lattice saturates negative coordinates on conversion.
+        lattice = "uint n = uint(i.x) + uint(i.y) * 57u;"
+        replace_once(lattice, "i = max(i, vec2(0.0));\n    " + lattice)
+    elif effect_id == "synth3d/noise3d":
         replace_once("float hash4(vec4 p) {\n    vec4 ps = p + float(seed) * 0.1;",
                      "float hash4(vec4 p, vec4 k) {\n"
                      "    float cpuSeedOffset = float(seed * 0.1);\n"

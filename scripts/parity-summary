@@ -4,7 +4,7 @@
 Renders the authority manifest with this port and compares each case against
 the pinned JavaScript CPU oracle at this port's published numerical contract
 (tolerance 0: byte-exact). The authority manifest is the pinned CPU snapshot's
-sourceEffectIds list (210 effect IDs); each case is one default 8x8 render,
+sourceEffectIds list; each case is one default 8x8 render,
 with the deterministic external-input fixtures for the five reactive and mesh
 effects. The CPU oracle checkout is this port's published parity authority:
 the exact-source ci workflow checks out noisemaker-for-cpu as the pinned

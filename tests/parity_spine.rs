@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use noisemaker_cpu::{ParamValue, RenderOptions, Surface, decode_png, encode_png, render_effect};
@@ -39,7 +40,16 @@ fn options() -> RenderOptions {
     }
 }
 
+const LEGACY_NOISE: &str = "search classicNoisedeck\nshaders 1\nnoise().write(o0)\nrender(o0)";
+
 fn rust_effect(effect: &str) -> Surface {
+    if effect == "classicNoisedeck/noise" {
+        return noisemaker_cpu::CpuRenderer::new()
+            .unwrap()
+            .render(LEGACY_NOISE, &options())
+            .unwrap()
+            .surface;
+    }
     let inputs = if matches!(effect, "filter/invert" | "filter/crt") {
         let color = if effect == "filter/crt" {
             [85, 136, 204, 255]
@@ -83,17 +93,24 @@ fn js_effect(effect: &str, javascript_oracle: &Path) -> Surface {
         let input = Surface::from_rgba8(8, 8, &color.repeat(64)).unwrap();
         fs::write(&input_path, encode_png(&input).unwrap()).unwrap();
         command.args(["apply", effect]).arg(&input_path);
+    } else if effect == "classicNoisedeck/noise" {
+        command.args(["render", "-"]).stdin(Stdio::piped());
     } else {
         command.args(["effect", effect]);
     }
-    let output = command
+    let mut child = command
         .args([
             "--width", "8", "--height", "8", "--time", "0.25", "--seed", "1", "--output",
         ])
         .arg(&path)
         .current_dir(javascript_oracle)
-        .output()
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    if let Some(mut input) = child.stdin.take() {
+        input.write_all(LEGACY_NOISE.as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
     assert!(
         output.status.success(),
         "JS oracle failed for {effect}: {}",
@@ -109,7 +126,12 @@ fn js_effect(effect: &str, javascript_oracle: &Path) -> Surface {
 #[ignore = "requires a noisemaker-for-cpu checkout; set NOISEMAKER_JS_CPU_DIR and use --ignored"]
 fn precision_boundaries_are_byte_exact() {
     let javascript_oracle = javascript_oracle_dir();
-    for effect in ["classicNoisedeck/noise", "filter/crt", "synth/pattern"] {
+    for effect in [
+        "classicNoisedeck/noise",
+        "synth/cell",
+        "filter/crt",
+        "synth/pattern",
+    ] {
         let rust = rust_effect(effect).to_rgba8();
         let js = js_effect(effect, &javascript_oracle).to_rgba8();
         assert_eq!(rust, js, "{effect}: canonical attachment bytes differ");

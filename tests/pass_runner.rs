@@ -97,7 +97,7 @@ fn parameters_use_defaults_coerce_values_and_render_seed_inherits() {
 
 #[test]
 fn classic_palette_indices_override_hidden_uniforms_but_zero_keeps_raw_defaults() {
-    let catalog = effect_catalog().unwrap();
+    let catalog = &noisemaker_cpu::legacy_1x::edition("1").unwrap().catalog;
     let shapes = &catalog.effects["classicNoisedeck/shapes"];
 
     let selected = normalize_parameters(shapes, &BTreeMap::new(), 1).unwrap();
@@ -133,6 +133,40 @@ fn classic_palette_indices_override_hidden_uniforms_but_zero_keeps_raw_defaults(
         Value::Vec(vec![0.3, 0.1, 0.0])
     );
     assert_eq!(raw.uniforms["paletteMode"], Value::Int(0));
+}
+
+#[test]
+fn default_view_matches_the_program_camera_at_non_square_resolution() {
+    let u = canonical_uniforms(8, 6, 0., 1, 0, 0., &BTreeMap::new());
+    assert_eq!(u["viewPosition"], Value::Vec(vec![0., 0., 5.]));
+    assert_eq!(
+        u["viewTanHalfFov"],
+        Value::Float(f64::from(0.577_350_26_f32))
+    );
+    assert_eq!(
+        u["inverseViewProjection"],
+        Value::Mat {
+            dimension: 4,
+            columns: vec![
+                0.769_800_36,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.577_350_26,
+                0.,
+                0.,
+                0.,
+                0.,
+                -24.997_492,
+                -4.999_498_4,
+                0.,
+                0.,
+                24.002_491,
+                5.000_498_3
+            ]
+        }
+    );
 }
 
 #[test]
@@ -243,7 +277,7 @@ fn heightmap3d_precompute_keeps_the_frame_proportions() {
     let white = Surface::from_f32(8, 8, vec![1.0; 8 * 8 * 4]).unwrap();
     let mut resources = BTreeMap::from([
         ("heightTex".to_string(), white.clone()),
-        ("tex".to_string(), white.clone()),
+        ("colorTex".to_string(), white.clone()),
     ]);
     let mut uniforms = BTreeMap::from([
         ("volumeSize".to_string(), Value::Int(8)),
@@ -595,7 +629,7 @@ fn navier_splat_initial_attachment_matches_javascript_cpu_oracle() {
     let program = &shader_bundle().unwrap().programs[pass.key.as_ref().unwrap()].ir;
     let mut resources = BTreeMap::from([
         ("global_ns_velocity".into(), Surface::new(8, 8).unwrap()),
-        ("tex".into(), Surface::new(1, 1).unwrap()),
+        ("forceTex".into(), Surface::new(1, 1).unwrap()),
     ]);
     execute_pass(
         program,
@@ -609,8 +643,7 @@ fn navier_splat_initial_attachment_matches_javascript_cpu_oracle() {
         false,
     )
     .unwrap();
-    // CPU 4aeb3e1e028b2dc412401f7b7f17c014c603bf14 nsSplat with identical
-    // default uniforms, zero 8x8 buffer and zero 1x1 input, then rgba16f truncation.
+    // Pinned CPU nsSplat with empty inputs after rgba16f attachment truncation.
     let pixels = &resources["global_ns_velocity"].data()[..16];
     assert_eq!(
         pixels
@@ -618,21 +651,21 @@ fn navier_splat_initial_attachment_matches_javascript_cpu_oracle() {
             .map(|value| value.to_bits())
             .collect::<Vec<_>>(),
         [
-            0xbe69_a000,
-            0xbec4_2000,
-            0x3e0d_c000,
+            0x3e9c_2000,
+            0xbf2b_4000,
+            0x3efa_6000,
             0x3f80_0000,
-            0xbf39_2000,
-            0xbf0f_0000,
-            0x3ee0_e000,
+            0x3f42_0000,
+            0x3e09_8000,
             0x3f80_0000,
-            0xbf78_e000,
-            0x3d9e_a000,
-            0x3f19_a000,
             0x3f80_0000,
-            0xbf0e_0000,
-            0x3dc1_c000,
-            0x3ee9_0000,
+            0x3f5a_8000,
+            0x3f63_0000,
+            0x3f39_6000,
+            0x3f80_0000,
+            0x3f18_a000,
+            0x3dce_8000,
+            0x3e8e_0000,
             0x3f80_0000,
         ]
     );

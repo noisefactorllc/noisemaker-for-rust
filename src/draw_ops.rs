@@ -141,21 +141,70 @@ pub fn scatter_point_pixel(
     Some(((storage_row * i64::from(destination_width) + gl_col) * 4) as usize)
 }
 
-/// Port of deposit.wgsl's vertex-stage world->clip projection, shared by
-/// pointsRender and pointsBillboardRender. Returns
-/// `[clip_x, clip_y, camera_depth, camera_distance, projected_scale]`, or
-/// `None` if the point is behind the near plane in perspective view
-/// (viewMode 2) -- the caller must cull on `None` the same way the reference
-/// culls before emitting a vertex. `camera_depth`/`camera_distance`/
-/// `projected_scale` are only meaningful when viewMode != 0 (ortho/
-/// perspective); flat view returns the reference's fixed camera_depth=80,
-/// camera_distance=0, projected_scale=1.
-///
-/// Y orientation: this function has never flipped Y in any mode (unlike the
-/// WGSL reference, which flips clip_y explicitly) -- some other stage of this
-/// port's pipeline already compensates. Preserved into the new perspective
-/// branch for consistency with flat/ortho rather than matching the WGSL
-/// literally and risking a double-flip regression.
+fn vector3(uniforms: &BTreeMap<String, Value>, name: &str) -> Result<[f32; 3], RenderError> {
+    match uniforms.get(name) {
+        Some(Value::Vec(values)) if values.len() == 3 => Ok([values[0], values[1], values[2]]),
+        value => Err(RenderError::InvalidGraph {
+            message: format!("draw uniform {name:?} is not a vec3: {value:?}"),
+        }),
+    }
+}
+
+// The default view has identity orientation. Its translation, projection and
+// clipping limits come from the same bindings as the fragment programs.
+#[derive(Clone, Copy)]
+struct DrawView {
+    distance: f32,
+    ortho_height: f32,
+    tan_half: f32,
+    near: f32,
+    far: f32,
+    aspect: f32,
+    projection: [f32; 2],
+}
+
+impl DrawView {
+    fn new(uniforms: &BTreeMap<String, Value>, aspect: f32) -> Result<Self, RenderError> {
+        let aspect = scalar_or(uniforms, "aspect", aspect)?;
+        let tan_half = scalar_or(
+            uniforms,
+            "viewTanHalfFov",
+            std::f32::consts::FRAC_PI_6.tan(),
+        )?;
+        let projection = match uniforms.get("projectionMatrix") {
+            Some(Value::Mat {
+                dimension: 4,
+                columns,
+            }) if columns.len() == 16 => [columns[0], columns[5]],
+            _ => [1. / (aspect * tan_half), 1. / tan_half],
+        };
+        Ok(Self {
+            distance: if uniforms.contains_key("viewPosition") {
+                vector3(uniforms, "viewPosition")?[2]
+            } else {
+                5.0
+            },
+            ortho_height: scalar_or(uniforms, "viewOrthoHeight", 2.0)?,
+            tan_half,
+            aspect,
+            projection,
+            near: scalar_or(uniforms, "viewNear", 0.1)?,
+            far: scalar_or(uniforms, "viewFar", 1000.0)?,
+        })
+    }
+
+    fn image_to_clip(self, x: f32, y: f32) -> [f32; 2] {
+        let tan_half = f64::from(self.tan_half);
+        [
+            (f64::from(self.projection[0]) * (f64::from(x) * f64::from(self.aspect) * tan_half))
+                as f32,
+            (f64::from(self.projection[1]) * (f64::from(y) * tan_half)) as f32,
+        ]
+    }
+}
+
+/// Returns the projected center, depth, distance and size scale, or None for a
+/// particle behind the perspective near plane. Rotation is supplied in radians.
 pub fn compute_clip_center(
     x: f32,
     y: f32,
@@ -165,8 +214,10 @@ pub fn compute_clip_center(
     dest_height: u32,
 ) -> Result<Option<[f32; 5]>, RenderError> {
     let view_mode = integer(uniforms, "viewMode")?;
+    let current = uniforms.contains_key("translation");
     if view_mode == 0 {
-        return Ok(Some([x * 2.0 - 1.0, y * 2.0 - 1.0, 80.0, 0.0, 1.0]));
+        let depth = if current { 0.0 } else { 80.0 };
+        return Ok(Some([x * 2.0 - 1.0, y * 2.0 - 1.0, depth, 0.0, 1.0]));
     }
     let is_2d =
         view_mode == 1 && z.abs() < 1.0 && (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y);
@@ -175,6 +226,48 @@ pub fn compute_clip_center(
         px -= 0.5;
         py -= 0.5;
         pz = 0.0;
+    }
+    if current {
+        let view = DrawView::new(uniforms, dest_width as f32 / dest_height as f32)?;
+        let [rx, ry, rz] = vector3(uniforms, "rotation")?.map(f64::from);
+        let [tx, ty, tz] = vector3(uniforms, "translation")?.map(f64::from);
+        let [x, y, z] = [px, py, pz].map(|v| f64::from(v) / 40.0);
+        let y1 = y * rx.cos() - z * rx.sin();
+        let z1 = y * rx.sin() + z * rx.cos();
+        let x2 = x * ry.cos() + z1 * ry.sin();
+        let z2 = -x * ry.sin() + z1 * ry.cos();
+        let vx = x2 * rz.cos() - y1 * rz.sin() + tx;
+        let vy = x2 * rz.sin() + y1 * rz.cos() + ty;
+        let depth = f64::from(view.distance) - (z2 + tz);
+        let distance = (vx * vx + vy * vy + depth * depth).sqrt();
+        let zoom = f64::from(scalar_or(uniforms, "zoom", 1.0)?);
+        let aspect = f64::from(view.aspect);
+        let (cx, cy, scale) = if view_mode == 2 {
+            if depth <= 0.0025 {
+                return Ok(None);
+            }
+            let tan_half = f64::from(view.tan_half);
+            (
+                vx / (depth * tan_half * aspect),
+                vy / (depth * tan_half),
+                (2.0 * zoom) / (tan_half * 1.732050808 * depth),
+            )
+        } else {
+            let scale = if is_2d { 140.0 } else { 1.0 };
+            let height = f64::from(view.ortho_height);
+            (
+                2.0 * vx * scale / (height * aspect),
+                2.0 * vy * scale / height,
+                1.,
+            )
+        };
+        return Ok(Some([
+            (cx * zoom) as f32,
+            (cy * zoom) as f32,
+            depth as f32,
+            distance as f32,
+            scale as f32,
+        ]));
     }
     let rotate_x = scalar(uniforms, "rotateX")?;
     let (cos_x, sin_x) = (rotate_x.cos(), rotate_x.sin());
@@ -453,6 +546,15 @@ fn points_render(
     let xyz = input(pass, resources, "xyzTex")?;
     let rgba = input(pass, resources, "rgbaTex")?;
     let threshold = f64::from(scalar(uniforms, "density")?) / 100.0;
+    let view = uniforms
+        .contains_key("translation")
+        .then(|| {
+            DrawView::new(
+                uniforms,
+                destination.width() as f32 / destination.height() as f32,
+            )
+        })
+        .transpose()?;
     let mut pixels = 0;
     for_each_agent(xyz, |vertex, sx, sy| {
         // `Math.fround(v * Math.fround(GOLDEN_RATIO_CONJUGATE))`: the cull evaluates in
@@ -486,6 +588,7 @@ fn points_render(
         else {
             return Ok(());
         };
+        let [clip_x, clip_y] = view.map_or([clip_x, clip_y], |v| v.image_to_clip(clip_x, clip_y));
         let Some(offset) = scatter_point_pixel(
             clip_x,
             clip_y,
@@ -908,7 +1011,13 @@ fn billboard(
             0.0
         } else {
             (aperture * (f64::from(camera_depth) - focal_distance).abs()
-                / f64::from(camera_depth).abs().max(0.1))
+                / f64::from(camera_depth)
+                    .abs()
+                    .max(if uniforms.contains_key("translation") {
+                        0.0025
+                    } else {
+                        0.1
+                    }))
             .min(32.0)
         };
         let blur_radius = blur_pixels / base_size.max(0.001);
@@ -1048,8 +1157,7 @@ fn billboard(
 ///   - depth test LESS against a per-pass depth buffer cleared to 1.0, back-face
 ///     culling with CCW = front, blending disabled;
 ///   - the vertex stage is `render.vert` (mesh texture fetch, scale/offset,
-///     Rz*Ry*Rx rotation in degrees, orthographic projection with viewScale and
-///     aspect divide, z mapped to [0, 1] over nearZ -10 / farZ 10) and the
+///     Rz*Ry*Rx rotation in degrees, orthographic framing and depth) and the
 ///     fragment stage is `render.frag` (Blinn-Phong diffuse/specular, ambient,
 ///     Fresnel rim, optional wireframe discard via screen-space normal
 ///     derivatives, gamma 1/2.2).
@@ -1175,12 +1283,18 @@ fn mesh_render_triangles(
                 let b0 = ((v1.px - v0.px) * (cy - v0.py) - (v1.py - v0.py) * (cx - v0.px)) / area;
                 let b1 = ((v2.px - v1.px) * (cy - v1.py) - (v2.py - v1.py) * (cx - v1.px)) / area;
                 let b2 = 1.0 - (b0 + b1);
+                // Each edge weights the vertex opposite it in the current edition.
+                let (b0, b1, b2) = if view.projection.is_some() {
+                    (b1, b2, b0)
+                } else {
+                    (b0, b1, b2)
+                };
                 if !(b0 >= 0.0 && b1 >= 0.0 && b2 >= 0.0) {
                     continue;
                 }
                 let z = (b0 * v0.z + b1 * v1.z) + b2 * v2.z;
                 let depth_index = row * width as usize + px_gl as usize;
-                if !(z < depth[depth_index]) {
+                if (view.projection.is_some() && z < 0.0) || !(z < depth[depth_index]) {
                     continue; // depthFunc LESS
                 }
                 depth[depth_index] = z;
@@ -1225,16 +1339,12 @@ struct MeshVertex {
 /// Flattened uniform bag for the mesh vertex/fragment stages.
 #[derive(Clone, Copy)]
 struct MeshUniforms {
+    projection: Option<DrawView>,
     mesh_scale: f32,
-    mesh_offset_x: f32,
-    mesh_offset_y: f32,
-    mesh_offset_z: f32,
-    rotate_x: f32,
-    rotate_y: f32,
-    rotate_z: f32,
+    offset: [f32; 3],
+    rotation: [f32; 3],
     view_scale: f32,
-    pos_x: f32,
-    pos_y: f32,
+    translation: [f32; 3],
     light_direction: [f32; 3],
     diffuse_color: [f32; 3],
     diffuse_intensity: f32,
@@ -1258,40 +1368,69 @@ impl MeshUniforms {
         fn float(uniforms: &BTreeMap<String, Value>, name: &str) -> Result<f32, RenderError> {
             scalar(uniforms, name)
         }
-        fn vec3(uniforms: &BTreeMap<String, Value>, name: &str) -> Result<[f32; 3], RenderError> {
-            match uniforms.get(name) {
-                Some(Value::Vec(values)) if values.len() == 3 => {
-                    Ok([values[0], values[1], values[2]])
-                }
-                value => Err(RenderError::InvalidGraph {
-                    message: format!("mesh uniform {name:?} is not a vec3: {value:?}"),
-                }),
-            }
-        }
+        let current = uniforms.contains_key("meshOffset");
+        let (offset, rotation, translation, view_scale) = if current {
+            (
+                vector3(uniforms, "meshOffset")?,
+                vector3(uniforms, "rotation")?,
+                vector3(uniforms, "translation")?,
+                float(uniforms, "zoom")?,
+            )
+        } else {
+            (
+                [
+                    float(uniforms, "meshOffsetX")?,
+                    float(uniforms, "meshOffsetY")?,
+                    float(uniforms, "meshOffsetZ")?,
+                ],
+                [
+                    float(uniforms, "rotateX")?,
+                    float(uniforms, "rotateY")?,
+                    float(uniforms, "rotateZ")?,
+                ],
+                [float(uniforms, "posX")?, float(uniforms, "posY")?, 0.],
+                float(uniforms, "viewScale")?,
+            )
+        };
         Ok(Self {
+            projection: current
+                .then(|| DrawView::new(uniforms, aspect))
+                .transpose()?,
             mesh_scale: float(uniforms, "meshScale")?,
-            mesh_offset_x: float(uniforms, "meshOffsetX")?,
-            mesh_offset_y: float(uniforms, "meshOffsetY")?,
-            mesh_offset_z: float(uniforms, "meshOffsetZ")?,
-            rotate_x: float(uniforms, "rotateX")?,
-            rotate_y: float(uniforms, "rotateY")?,
-            rotate_z: float(uniforms, "rotateZ")?,
-            view_scale: float(uniforms, "viewScale")?,
-            pos_x: float(uniforms, "posX")?,
-            pos_y: float(uniforms, "posY")?,
-            light_direction: vec3(uniforms, "lightDirection")?,
-            diffuse_color: vec3(uniforms, "diffuseColor")?,
+            offset,
+            rotation,
+            translation,
+            view_scale,
+            light_direction: vector3(uniforms, "lightDirection")?,
+            diffuse_color: vector3(uniforms, "diffuseColor")?,
             diffuse_intensity: float(uniforms, "diffuseIntensity")?,
-            specular_color: vec3(uniforms, "specularColor")?,
+            specular_color: vector3(uniforms, "specularColor")?,
             specular_intensity: float(uniforms, "specularIntensity")?,
             shininess: float(uniforms, "shininess")?,
-            ambient_color: vec3(uniforms, "ambientColor")?,
+            ambient_color: vector3(uniforms, "ambientColor")?,
             rim_intensity: float(uniforms, "rimIntensity")?,
             rim_power: float(uniforms, "rimPower")?,
-            mesh_color: vec3(uniforms, "meshColor")?,
+            mesh_color: vector3(uniforms, "meshColor")?,
             wireframe,
             aspect,
         })
+    }
+}
+
+// Range reduction and rounded polynomial intermediates from render.vert.
+fn mesh_sin_cos(degrees: f32) -> (f32, f32) {
+    let q = (degrees * (1.0 / 90.0) + 0.5).floor();
+    let x = (degrees - q * 90.0) * (std::f32::consts::PI / 180.0);
+    let z = x * x;
+    let p = (-1.9515295891e-4 * z + 8.3321608736e-3) * z - 1.6666654611e-1;
+    let s = p * (z * x) + x;
+    let p = (2.443315711809948e-5 * z - 1.388731625493765e-3) * z + 4.166664568298827e-2;
+    let c = p * (z * z) - 0.5 * z + 1.0;
+    match (q as i32).rem_euclid(4) {
+        1 => (c, -s),
+        2 => (-s, -c),
+        3 => (-c, s),
+        _ => (s, c),
     }
 }
 
@@ -1312,14 +1451,42 @@ fn vertex_stage(
         position[2] * u.mesh_scale,
     );
     let position = vec3(
-        position[0] + u.mesh_offset_x,
-        position[1] + u.mesh_offset_y,
-        position[2] + u.mesh_offset_z,
+        position[0] + u.offset[0],
+        position[1] + u.offset[1],
+        position[2] + u.offset[2],
     );
+    if let Some(view) = u.projection {
+        let [(sx, cx), (sy, cy), (sz, cz)] = u.rotation.map(mesh_sin_cos);
+        let rotate = |[x, y, z]: [f32; 3]| {
+            let y1 = y * cx - z * sx;
+            let z1 = y * sx + z * cx;
+            let x2 = x * cy + z1 * sy;
+            [x2 * cz - y1 * sz, x2 * sz + y1 * cz, z1 * cy - x * sy]
+        };
+        let mut position = rotate(position);
+        for (p, translation) in position.iter_mut().zip(u.translation) {
+            *p += translation;
+        }
+        let [x, y, z] = position;
+        let h = view.ortho_height.max(0.0001);
+        let [clip_x, clip_y] = view.image_to_clip(
+            2.0 * x / (h * view.aspect) * u.view_scale,
+            2.0 * y / h * u.view_scale,
+        );
+        let z_gl = (-2.0 * (z - view.distance) - (view.far + view.near))
+            / (view.far - view.near).max(0.0001);
+        return MeshVertex {
+            px: ((clip_x + 1.0) * 0.5) * width as f32,
+            py: ((clip_y + 1.0) * 0.5) * height as f32,
+            z: (z_gl + 1.0) * 0.5,
+            normal: rotate(normal),
+            position,
+        };
+    }
     let deg2rad: f32 = 3.141_592_65 / 180.0;
-    let rx = u.rotate_x * deg2rad;
-    let ry = u.rotate_y * deg2rad;
-    let rz = u.rotate_z * deg2rad;
+    let rx = u.rotation[0] * deg2rad;
+    let ry = u.rotation[1] * deg2rad;
+    let rz = u.rotation[2] * deg2rad;
     // Math.cos / Math.sin evaluate in f64 on the f32 operand (JavaScript
     // semantics), then round back to f32.
     let cx = (f64::from(rx).cos()) as f32;
@@ -1337,8 +1504,8 @@ fn vertex_stage(
     let rotated_pos = apply_mat3(&rotation, &position);
     let rotated_normal = apply_mat3(&rotation, &normal);
     let rotated_pos = vec3(
-        rotated_pos[0] + u.pos_x,
-        rotated_pos[1] + u.pos_y,
+        rotated_pos[0] + u.translation[0],
+        rotated_pos[1] + u.translation[1],
         rotated_pos[2],
     );
     let mut clip_x = rotated_pos[0] * u.view_scale;
@@ -1369,7 +1536,13 @@ fn fragment_stage(
     d_fdy_normal: [f32; 3],
 ) -> Option<[f32; 3]> {
     let normal = vec3_normalize(v_normal);
-    let light_dir = vec3_normalize(u.light_direction);
+    let current = u.projection.is_some();
+    let length_squared = |v: [f32; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    let light_dir = if current && length_squared(u.light_direction) <= 1e-6 {
+        [0., 1., 0.]
+    } else {
+        vec3_normalize(u.light_direction)
+    };
     let view_dir = [0.0_f32, 0.0, 1.0];
     let mesh_color = u.mesh_color;
     let ambient = [
@@ -1384,15 +1557,20 @@ fn fragment_stage(
         (u.diffuse_color[1] * diffuse_factor) * mesh_color[1] * u.diffuse_intensity,
         (u.diffuse_color[2] * diffuse_factor) * mesh_color[2] * u.diffuse_intensity,
     ];
-    let half_dir = vec3_normalize([
+    let half = [
         light_dir[0] + view_dir[0],
         light_dir[1] + view_dir[1],
         light_dir[2] + view_dir[2],
-    ]);
+    ];
+    let half_dir = if current && length_squared(half) <= 1e-6 {
+        [0.; 3]
+    } else {
+        vec3_normalize(half)
+    };
     let spec_angle =
         (half_dir[0] * normal[0] + half_dir[1] * normal[1] + half_dir[2] * normal[2]).max(0.0);
-    let specular_factor = if spec_angle == 0.0 && u.shininess == 0.0 {
-        1.0
+    let specular_factor = if current && spec_angle <= 0.0 {
+        0.0
     } else {
         // Math.pow evaluates in f64 on the f32 operands (JavaScript semantics).
         f64::from(spec_angle).powf(f64::from(u.shininess)) as f32
@@ -1404,8 +1582,8 @@ fn fragment_stage(
     ];
     let rim_base = 1.0
         - (normal[0] * view_dir[0] + normal[1] * view_dir[1] + normal[2] * view_dir[2]).max(0.0);
-    let rim = if rim_base == 0.0 && u.rim_power == 0.0 {
-        1.0
+    let rim = if current && rim_base <= 0.0 {
+        0.0
     } else {
         f64::from(rim_base).powf(f64::from(u.rim_power)) as f32
     };
@@ -1431,6 +1609,9 @@ fn fragment_stage(
             return None; // discard: interior pixel
         }
         color = mesh_color;
+    }
+    if current {
+        color = color.map(|c| c.max(0.));
     }
     // Gamma correction: pow(color, 1/2.2)
     let gamma: f32 = 1.0 / 2.2;

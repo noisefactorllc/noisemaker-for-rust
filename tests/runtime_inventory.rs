@@ -40,7 +40,7 @@ fn every_locked_ir_builtin_signature_dispatches_with_its_annotated_type() {
             .map(|(name, _, _)| name)
             .collect::<BTreeSet<_>>()
             .len(),
-        54
+        53
     );
 
     let mut runtime = Runtime::new();
@@ -120,7 +120,7 @@ fn every_locked_ir_binary_signature_dispatches_with_its_annotated_type() {
     }
     assert_eq!(
         unary,
-        BTreeSet::from(["!".into(), "+".into(), "++".into(), "-".into(), "~".into()])
+        BTreeSet::from(["!".into(), "++".into(), "-".into(), "~".into()])
     );
     assert_eq!(
         assignment,
@@ -158,7 +158,7 @@ fn every_locked_ir_binary_signature_dispatches_with_its_annotated_type() {
             &format!("{left_type} {operator} {right_type}"),
         );
     }
-    assert_eq!(cpu_binary_count, 8);
+    assert_eq!(cpu_binary_count, 7);
     assert_eq!(cpu_compound.len(), 2);
     for (operator, left_type, right_type, return_type) in cpu_compound {
         assert_cpu_signature(&operator, &left_type, &right_type, &return_type, true);

@@ -19,6 +19,21 @@ def declarations(ir):
     }
 
 
+class VectorAssignmentTests(unittest.TestCase):
+    def test_vector_condition_assigns_either_arm_in_current_shaders(self):
+        source = """
+uniform bool live;
+out vec4 fragColor;
+void main() { vec4 slots[2]; slots[1] = live ? vec4(1.) : vec4(0.); fragColor = slots[1]; }
+"""
+        for current in (True, False):
+            ir = emit_typed_ir(source, adapt_canonical=current)
+            assignments = [node for node in walk(ir) if isinstance(node, dict)
+                           and node.get("kind") == "assignment" and node["lvalue"]["kind"] == "index"]
+            self.assertEqual(len(assignments), 1)
+            self.assertEqual(assignments[0]["value"]["kind"], "conditional" if current else "construct")
+
+
 class CpuDivisionTests(unittest.TestCase):
     def expression(self, expression, *, prefix="", defines=None):
         source = """

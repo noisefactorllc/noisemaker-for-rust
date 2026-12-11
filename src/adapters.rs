@@ -99,6 +99,9 @@ pub(crate) fn execute_fragment_adapter_with_shaders(
         }
         "synth/julia:julia" => render_julia(uniforms, &mut output)?,
         "filter/crt:crt" => render_crt(
+            CrtMath {
+                legacy: shaders.is_some_and(|bundle| bundle.provenance.source == "legacy-1x"),
+            },
             uniforms,
             semantic_input(pass, resources, "inputTex")?,
             &mut output,
@@ -120,6 +123,7 @@ pub(crate) fn execute_semantic_fragment_adapter(
     resources: &BTreeMap<String, Surface>,
     width: u32,
     height: u32,
+    legacy: bool,
 ) -> Result<Option<(String, Surface)>, RenderError> {
     if !matches!(
         key,
@@ -150,6 +154,11 @@ pub(crate) fn execute_semantic_fragment_adapter(
             render_snow(uniforms, input, &mut output)?;
         }
         "synth/navierStokes:nsSplat" => {
+            // Only the legacy shader uses the sine-based vortex initializer.
+            // Current shaders run the shared integer hash through the VM.
+            if !legacy {
+                return Ok(None);
+            }
             let buffer = semantic_input(pass, resources, "bufTex")?;
             let black = Surface::new(1, 1)?;
             let input = pass
@@ -1568,7 +1577,7 @@ fn render_median(
     Ok(())
 }
 
-// This adapter follows CPU crt.js's separate M2 reciprocal and sine model.
+// Both CRT editions use the same reciprocal. The legacy sine reduction is distinct.
 fn crt_div(a: f32, b: f32) -> f32 {
     fmul(a, (1.0 / f64::from(b)) as f32)
 }
@@ -1627,15 +1636,90 @@ fn crt_quadrant(r: f32) -> f32 {
 fn crt_sin_turns(turns: f32) -> f32 {
     crt_quadrant((4.0 * (f64::from(turns) - f64::from(turns).floor())) as f32)
 }
-fn crt_sin(x: f32) -> f32 {
-    crt_sin_turns(fmul(x, (1.0 / (2.0 * std::f64::consts::PI)) as f32))
+// Metal reduces to a quarter turn with successive f32 FMAs. Preserve the
+// product until the caller decides whether to fuse the cosine weight.
+fn metal_trig_product(x: f32, cosine: bool) -> f64 {
+    use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
+    const HI: f32 = FRAC_2_PI as f32;
+    const LO: f32 = (FRAC_2_PI - HI as f64) as f32;
+    const LO2: f32 = (FRAC_2_PI - HI as f64 - LO as f64) as f32;
+    const SCALE: f64 = 8388608.0;
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return if cosine { 1.0 } else { f64::from(x) };
+    }
+    let turns = f64::from(x) * FRAC_2_PI;
+    let q = turns.round();
+    let t = if q.abs() <= SCALE {
+        x.mul_add(LO2, x.mul_add(LO, x.mul_add(HI, -q as f32)))
+    } else {
+        (turns - q) as f32
+    };
+    let quadrant = (q.rem_euclid(4.0) as u8 + u8::from(cosine)) % 4;
+    let (y, negative) = if quadrant & 1 == 1 {
+        (1.0 - t.abs(), quadrant == 3)
+    } else {
+        (t.abs(), (quadrant == 2) != t.is_sign_negative())
+    };
+    let yq = (f64::from(y) * SCALE).floor() / SCALE;
+    let quotient = if yq == 0.0 {
+        FRAC_PI_2
+    } else {
+        (yq * FRAC_PI_2).sin() / yq
+    };
+    let product = f64::from(y) * f64::from((quotient - 2.0_f64.powi(-26)) as f32);
+    if negative { -product } else { product }
 }
-fn crt_cos_turns(turns: f32) -> f32 {
-    crt_sin_turns(fadd(turns, 0.25))
+
+#[derive(Clone, Copy)]
+struct CrtMath {
+    legacy: bool,
 }
-fn crt_periodic(time: f32, value: f32) -> f32 {
-    crt_sin_turns(fsub(time, value)).mul_add(0.5, 0.5)
+
+impl CrtMath {
+    fn sin(self, x: f32) -> f32 {
+        if self.legacy {
+            crt_sin_turns(fmul(x, (1.0 / std::f64::consts::TAU) as f32))
+        } else {
+            metal_trig_product(x, false) as f32
+        }
+    }
+
+    fn sin_turns(self, turns: f32) -> f32 {
+        if self.legacy {
+            crt_sin_turns(turns)
+        } else {
+            self.sin(turns * std::f32::consts::TAU)
+        }
+    }
+
+    fn cos_turns(self, turns: f32) -> f32 {
+        if self.legacy {
+            crt_sin_turns(fadd(turns, 0.25))
+        } else {
+            metal_trig_product(turns * std::f32::consts::TAU, true) as f32
+        }
+    }
+
+    fn periodic(self, time: f32, value: f32) -> f32 {
+        self.sin_turns(fsub(time, value)).mul_add(0.5, 0.5)
+    }
+
+    fn blend_cosine(self, a: f32, b: f32, value: f32) -> f32 {
+        if self.legacy {
+            let c = crt_sin_turns(crt_clamp01(value).mul_add(0.5, 0.25));
+            let weight = fmul(fsub(1.0, c), 0.5);
+            b.mul_add(weight, fmul(a, 0.5_f32.mul_add(c, 0.5)))
+        } else {
+            let angle = crt_clamp01(value) * std::f32::consts::PI;
+            let weight = (0.5 - 0.5 * metal_trig_product(angle, true)) as f32;
+            b.mul_add(weight, (-a).mul_add(weight, a))
+        }
+    }
 }
+
 fn crt_mod289(x: f32) -> f32 {
     fsub(x, fmul(fmul(x, (1.0 / 289.0) as f32).floor(), 289.0))
 }
@@ -1715,19 +1799,19 @@ fn crt_wrap(value: f32, limit: f32) -> f32 {
     }
     result
 }
-fn crt_noise_hash(c: [f32; 3], seed: f32) -> f32 {
+fn crt_noise_hash(math: CrtMath, c: [f32; 3], seed: f32) -> f32 {
     ffract(fmul(
-        crt_sin(seed.mul_add(0.001, crt_dot(c, [12.9898, 78.233, 37.719]))),
+        math.sin(seed.mul_add(0.001, crt_dot(c, [12.9898, 78.233, 37.719]))),
         43758.5453,
     ))
 }
 fn crt_fade(v: f32) -> f32 {
     fmul(fmul(v, v), (-2.0_f32).mul_add(v, 3.0))
 }
-fn crt_value_noise(v: [f32; 3], seed: f32) -> f32 {
+fn crt_value_noise(math: CrtMath, v: [f32; 3], seed: f32) -> f32 {
     let c = v.map(f32::floor);
     let t = std::array::from_fn::<_, 3, _>(|k| crt_fade(fsub(v[k], c[k])));
-    let h = |x, y, z| crt_noise_hash([c[0] + x, c[1] + y, c[2] + z], seed);
+    let h = |x, y, z| crt_noise_hash(math, [c[0] + x, c[1] + y, c[2] + z], seed);
     let lerp = |a, b, t| fsub(b, a).mul_add(t, a);
     let x00 = lerp(h(0.0, 0.0, 0.0), h(1.0, 0.0, 0.0), t[0]);
     let x10 = lerp(h(0.0, 1.0, 0.0), h(1.0, 1.0, 0.0), t[0]);
@@ -1796,6 +1880,7 @@ fn crt_saturation(c: [f32; 3], amount: f32) -> [f32; 3] {
 }
 
 struct CrtState {
+    math: CrtMath,
     width: f32,
     height: f32,
     freq: [f32; 2],
@@ -1823,8 +1908,8 @@ impl CrtState {
                 self.time_seed[2],
             ]);
             let t = crt_clamp01(n.mul_add(0.5, 0.5));
-            value = crt_clamp01(crt_periodic(
-                f32_from_js(f64::from(crt_periodic(self.time, t)) * self.speed),
+            value = crt_clamp01(self.math.periodic(
+                f32_from_js(f64::from(self.math.periodic(self.time, t)) * self.speed),
                 value,
             ));
         }
@@ -1851,8 +1936,8 @@ impl CrtState {
         }
         let distortion = fmul(noise.mul_add(2.0, -1.0), mask);
         [
-            fmul(fmul(crt_cos_turns(distortion), 0.0625), self.width),
-            fmul(fmul(crt_sin_turns(distortion), 0.0625), self.height),
+            fmul(fmul(self.math.cos_turns(distortion), 0.0625), self.width),
+            fmul(fmul(self.math.sin_turns(distortion), 0.0625), self.height),
         ]
     }
     fn scan(&self, x: f32, y: f32) -> f32 {
@@ -1874,15 +1959,11 @@ impl CrtState {
         crt_mix(crt_mix(a, a, tx), crt_mix(b, b, tx), ty)
     }
 }
-fn crt_blend_cosine(a: f32, b: f32, value: f32) -> f32 {
-    let c = crt_sin_turns(crt_clamp01(value).mul_add(0.5, 0.25));
-    let weight = fmul(fsub(1.0, c), 0.5);
-    b.mul_add(weight, fmul(a, 0.5_f32.mul_add(c, 0.5)))
-}
 fn crt_blend_scan(v: f32, scan: f32) -> f32 {
     crt_mix(v, fmul(fadd(v, scan), scan), 0.5)
 }
 fn render_crt(
+    math: CrtMath,
     uniforms: &BTreeMap<String, Value>,
     input: &Surface,
     output: &mut Surface,
@@ -1921,6 +2002,7 @@ fn render_crt(
     let scaled_time = fmul(f32_from_js(f64::from(time) * speed), 0.1);
     let noise_seed = seed.mul_add(31.0, 19.37);
     let state = CrtState {
+        math,
         width,
         height,
         freq,
@@ -1928,21 +2010,25 @@ fn render_crt(
         speed,
         base,
         time_seed,
-        z: f32_from_js(f64::from(crt_cos_turns(time)) * speed),
+        z: f32_from_js(f64::from(math.cos_turns(time)) * speed),
         aspect,
         max_radius: crt_length(fmul(aspect, 0.5), 0.5),
         scan: [
-            crt_value_noise([0.0, 0.0, scaled_time], noise_seed),
-            crt_value_noise([1.0, 0.0, scaled_time], noise_seed),
+            crt_value_noise(math, [0.0, 0.0, scaled_time], noise_seed),
+            crt_value_noise(math, [1.0, 0.0, scaled_time], noise_seed),
         ],
     };
     let hash = |offset: f32| {
         let inv = (1.0 / (2.0 * std::f64::consts::PI)) as f32;
         ffract(fmul(
-            crt_sin_turns(seed.mul_add(
-                (73.0 * f64::from(inv)) as f32,
-                fmul(fadd(17.0, offset), inv),
-            )),
+            if math.legacy {
+                crt_sin_turns(seed.mul_add(
+                    (73.0 * f64::from(inv)) as f32,
+                    fmul(fadd(17.0, offset), inv),
+                ))
+            } else {
+                math.sin(fadd(s, fadd(17.0, offset)))
+            },
             43758.5453123,
         ))
     };
@@ -1969,7 +2055,7 @@ fn render_crt(
             let singularity = crt_length(dx, dy);
             let mask = fmul(fmul(singularity, singularity), singularity);
             let gradient = crt_clamp01(crt_div(x, fsub(width, 1.0)));
-            let red_x = crt_blend_cosine(
+            let red_x = math.blend_cosine(
                 x,
                 crt_mix(
                     crt_min(fadd(x, displacement), fsub(width, 1.0)),
@@ -1985,7 +2071,7 @@ fn render_crt(
             );
             let lens = state.lens(red_x, y);
             let red_scan = state.scan(fadd(red_x, lens[0]), fadd(y, lens[1]));
-            let blue_x = crt_blend_cosine(
+            let blue_x = math.blend_cosine(
                 x,
                 crt_mix(x, crt_max(fsub(x, displacement), 0.0), gradient),
                 mask,

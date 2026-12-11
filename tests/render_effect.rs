@@ -50,7 +50,7 @@ fn billboard_pipeline_depth_orders_overlap_and_spreads_defocus() {
         ("density".into(), ParamValue::Float(100.0)),
         ("depositOpacity".into(), ParamValue::Float(100.0)),
         ("pointSize".into(), ParamValue::Float(3.0)),
-        ("rotateX".into(), ParamValue::Float(0.0)),
+        ("rotation".into(), ParamValue::Vector(vec![0.0; 3])),
         ("intensity".into(), ParamValue::Float(0.0)),
         ("inputIntensity".into(), ParamValue::Float(0.0)),
     ]);
@@ -81,10 +81,10 @@ fn billboard_pipeline_depth_orders_overlap_and_spreads_defocus() {
         ("density".into(), ParamValue::Float(100.0)),
         ("depositOpacity".into(), ParamValue::Float(100.0)),
         ("pointSize".into(), ParamValue::Float(2.0)),
-        ("rotateX".into(), ParamValue::Float(0.0)),
+        ("rotation".into(), ParamValue::Vector(vec![0.0; 3])),
         ("intensity".into(), ParamValue::Float(0.0)),
         ("inputIntensity".into(), ParamValue::Float(0.0)),
-        ("focalDistance".into(), ParamValue::Float(40.0)),
+        ("focalDistance".into(), ParamValue::Float(1.0)),
         ("aperture".into(), ParamValue::Float(0.0)),
     ]);
     let sharp = render_effect(
@@ -231,13 +231,14 @@ fn custom_struct_copy_constructor_executes_real_shapes3d_program() {
 
 #[test]
 fn classic_palette_defaults_match_javascript_cpu_oracle_pixels() {
-    let shapes = render_effect(
-        "classicNoisedeck/shapes",
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        &options(),
-    )
-    .unwrap();
+    let shapes = noisemaker_cpu::CpuRenderer::new()
+        .unwrap()
+        .render(
+            "search classicNoisedeck\nshaders 1\nshapes().write(o0)\nrender(o0)",
+            &options(),
+        )
+        .unwrap()
+        .surface;
     assert_eq!(
         &shapes.data()[..4],
         &[0.375, 0.327_880_86, 0.536_621_1, 1.0]
@@ -274,9 +275,8 @@ fn crt_native_adapter_matches_javascript_cpu_oracle_rgba8_pixel() {
     )
     .unwrap();
     let offset = ((3 * 8) * 4) as usize;
-    // CPU 4aeb3e1e crtFactory at fragCoord [0.5,4.5], alpha 0.5, speed 1;
-    // raw [0.3803921937942505,0.5960784554481506,0.8843137621879578,1], then rgba16f.
-    assert_eq!(&crt.to_rgba8()[offset..offset + 4], &[97, 152, 225, 255]);
+    // The current crtFactory pixel after rgba16f attachment conversion.
+    assert_eq!(&crt.to_rgba8()[offset..offset + 4], &[99, 154, 228, 255]);
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn snow_f32_semantic_adapter_matches_javascript_cpu_oracle_pixels() {
 }
 
 #[test]
-fn temporal_aberration_matches_javascript_factory_true_branch_assignment_bug() {
+fn temporal_aberration_uses_live_channels_for_unwritten_history() {
     let temporal = render_effect(
         "filter/temporalAberration",
         &BTreeMap::from([("iterationCount".into(), ParamValue::Int(4))]),
@@ -328,7 +328,7 @@ fn temporal_aberration_matches_javascript_factory_true_branch_assignment_bug() {
         &options(),
     )
     .unwrap();
-    assert_eq!(&temporal.to_rgba8()[..4], &[85, 0, 0, 255]);
+    assert_eq!(temporal.to_rgba8(), [85, 136, 204, 255].repeat(64));
 }
 
 #[test]

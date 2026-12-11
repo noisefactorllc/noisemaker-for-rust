@@ -43,6 +43,35 @@ fn billboard_pass(name: &str) -> RenderPass {
 }
 
 #[test]
+fn point_views_use_default_camera_vector_transforms_and_near_clipping() {
+    let mut view = BTreeMap::from([
+        ("viewMode".into(), Value::Int(0)),
+        ("rotation".into(), Value::Vec(vec![0.; 3])),
+        ("translation".into(), Value::Vec(vec![0.; 3])),
+        ("zoom".into(), Value::Float(1.)),
+    ]);
+    assert_eq!(
+        compute_clip_center(0.5, 0.25, 999., &view, 8, 4).unwrap(),
+        Some([0., -0.5, 0., 0., 1.])
+    );
+    view.insert("viewMode".into(), Value::Int(1));
+    let [x, y, depth, _, scale] = compute_clip_center(0.75, 0.75, 0., &view, 8, 4)
+        .unwrap()
+        .unwrap();
+    assert_eq!([x, y, depth, scale], [0.4375, 0.875, 5., 1.]);
+    view.insert("viewMode".into(), Value::Int(2));
+    view.insert("translation".into(), Value::Vec(vec![0., 0., 5.]));
+    assert_eq!(compute_clip_center(0., 0., 0., &view, 8, 4).unwrap(), None);
+    view.insert("translation".into(), Value::Vec(vec![0., 0., 3.]));
+    let [x, y, depth, _, scale] = compute_clip_center(40., 0., 0., &view, 8, 4)
+        .unwrap()
+        .unwrap();
+    assert!((x - 0.4330127).abs() < 1e-6);
+    assert_eq!([y, depth], [0., 2.]);
+    assert!((scale - 1.).abs() < 1e-6);
+}
+
+#[test]
 fn draw_registry_and_point_origin_rules_are_exact() {
     assert_eq!(
         draw_op_keys(),
@@ -550,7 +579,7 @@ fn billboard_hash_shapes_sprite_rotation_and_both_blends_are_exact() {
         BTreeMap::from([
             ("global_xyz".into(), state(1, 1, &[[0.5, 0.5, 0.0, 1.0]])),
             ("global_rgba".into(), state(1, 1, &[[0.5, 0.25, 1.0, 0.5]])),
-            ("tex".into(), state(1, 1, &[[0.2, 0.4, 0.6, 0.8]])),
+            ("spriteTex".into(), state(1, 1, &[[0.2, 0.4, 0.6, 0.8]])),
         ])
     };
     let formats = BTreeMap::from([("global_billboard_trail".into(), TextureFormat::Rgba32f)]);
@@ -645,7 +674,7 @@ fn billboard_alpha_uses_order_texture_for_overlapping_nonflat_particles() {
             "depthOrderA".into(),
             state(2, 1, &[[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]),
         ),
-        ("tex".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
+        ("spriteTex".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
     ]);
     let formats = BTreeMap::from([("global_billboard_trail".into(), TextureFormat::Rgba32f)]);
     execute_draw_pass(
@@ -709,7 +738,7 @@ fn billboard_additive_defocus_layer_uses_sprite_mean_and_blur_weight() {
     let mut resources = BTreeMap::from([
         ("global_xyz".into(), state(1, 1, &[[0.0, 0.0, 1.0, 1.0]])),
         ("global_rgba".into(), state(1, 1, &[[1.0, 0.0, 0.0, 1.0]])),
-        ("tex".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
+        ("spriteTex".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
         ("spriteMean".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
     ]);
     let formats = BTreeMap::from([("defocus".into(), TextureFormat::Rgba32f)]);

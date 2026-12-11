@@ -5,14 +5,14 @@ use noisemaker_cpu::catalog::{Expression, Statement, effect_catalog, shader_bund
 #[test]
 fn embedded_catalog_is_the_exact_cpu_inventory() {
     let catalog = effect_catalog().unwrap();
-    assert_eq!(catalog.effects.len(), 210);
+    assert_eq!(catalog.effects.len(), 203);
     assert_eq!(
         catalog.namespace_counts(),
         BTreeMap::from([
-            ("classicNoisedeck", 20),
-            ("filter", 113),
+            ("classicNoisedeck", 8),
+            ("filter", 116),
             ("filter3d", 2),
-            ("mixer", 15),
+            ("mixer", 17),
             ("points", 11),
             ("render", 12),
             ("synth", 29),
@@ -34,23 +34,29 @@ fn embedded_catalog_is_the_exact_cpu_inventory() {
 }
 
 #[test]
-fn catalog_retires_parameter_aliases_and_keeps_declaration_order() {
+fn catalog_mirrors_parameter_aliases_and_declaration_order() {
     let catalog = effect_catalog().unwrap();
     let noise = &catalog.effects["synth/noise"];
     assert_eq!(
         &noise.param_names[..5],
         &["type", "octaves", "scaleX", "scaleY", "seed"]
     );
-    let aliased_effects = catalog
-        .effects
-        .iter()
-        .filter_map(|(id, effect)| effect.param_aliases.as_ref().map(|_| id.as_str()))
-        .collect::<Vec<&str>>();
-    assert_eq!(
-        aliased_effects,
-        vec!["points/dla", "points/flow", "points/physarum"],
-        "parameter aliases only appear on the three pinned points effects"
-    );
+    let contract: serde_json::Value =
+        serde_json::from_str(include_str!("../scripts/upstream-param-contract.json")).unwrap();
+    let expected = contract["effects"].as_object().unwrap();
+    assert_eq!(expected.len(), catalog.effects.len());
+    for (id, effect) in &catalog.effects {
+        assert_eq!(
+            expected[id]["paramNames"],
+            serde_json::json!(effect.param_names),
+            "{id}"
+        );
+        assert_eq!(
+            expected[id]["paramAliases"],
+            serde_json::json!(effect.param_aliases),
+            "{id}"
+        );
+    }
     for id in ["points/dla", "points/flow", "points/physarum"] {
         assert_eq!(
             catalog.effects[id].param_aliases.as_ref(),
@@ -70,7 +76,7 @@ fn embedded_program_inventory_is_complete_and_structural() {
         .flat_map(|effect| effect.passes.iter())
         .filter_map(|pass| pass.key.as_deref())
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(shaders.programs.len(), 302);
+    assert_eq!(shaders.programs.len(), 295);
     assert_eq!(
         pass_keys,
         shaders.programs.keys().map(String::as_str).collect()

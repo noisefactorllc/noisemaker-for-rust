@@ -764,7 +764,7 @@ impl ShaderVm {
                         };
                         let selected = self.runtime.convert(&value_type.0, &selected)?;
                         if condition {
-                            // Match the current JavaScript CPU factory: its generated ternary
+                            // The legacy JavaScript factory's generated ternary
                             // evaluates the true branch but omits the surrounding assignment.
                             return Ok(selected);
                         }
@@ -1972,14 +1972,14 @@ mod tests {
 
     #[test]
     fn hash_uint_routing_is_absent_without_a_hash_uint_declaration() {
-        let program = &shader_bundle().unwrap().programs["classicNoisedeck/noise:noise"].ir;
+        let program = &crate::legacy_1x::edition("1").unwrap().shaders.programs["classicNoisedeck/noise:noise"].ir;
         let vm = ShaderVm::new(program, Runtime::new()).unwrap();
         assert!(!vm.javascript_lcg_hash_compatibility);
     }
 
     #[test]
     fn canonical_simplex_corner_defers_only_the_matched_vector_storage() {
-        let program = &shader_bundle().unwrap().programs["classicNoisedeck/noise:noise"].ir;
+        let program = &crate::legacy_1x::edition("1").unwrap().shaders.programs["classicNoisedeck/noise:noise"].ir;
         let function = program
             .functions
             .iter()
@@ -2018,7 +2018,7 @@ mod tests {
 
     #[test]
     fn moodscape_simplex_corner_has_the_same_number_precision_boundary() {
-        let program = &shader_bundle().unwrap().programs["classicNoisedeck/moodscape:moodscape"].ir;
+        let program = &crate::legacy_1x::edition("1").unwrap().shaders.programs["classicNoisedeck/moodscape:moodscape"].ir;
         let function = program
             .functions
             .iter()
@@ -2052,7 +2052,7 @@ mod tests {
 
     #[test]
     fn noise3d_simplex_corner_has_the_same_number_precision_boundary() {
-        let program = &shader_bundle().unwrap().programs["classicNoisedeck/noise3d:noise3d"].ir;
+        let program = &crate::legacy_1x::edition("1").unwrap().shaders.programs["classicNoisedeck/noise3d:noise3d"].ir;
         let function = program
             .functions
             .iter()
@@ -2069,7 +2069,7 @@ mod tests {
 
     #[test]
     fn noise3d_simplex_normal_sample_matches_cpu_number_result() {
-        let program = &shader_bundle().unwrap().programs["classicNoisedeck/noise3d:noise3d"].ir;
+        let program = &crate::legacy_1x::edition("1").unwrap().shaders.programs["classicNoisedeck/noise3d:noise3d"].ir;
         let mut vm = ShaderVm::new(program, Runtime::new()).unwrap();
         vm.set_javascript_simplex_corner_compatibility(true);
         vm.push();
@@ -2089,7 +2089,7 @@ mod tests {
 
     #[test]
     fn noise3d_get_dist_keeps_number_precision_until_simplex_input_store() {
-        let program = &shader_bundle().unwrap().programs["classicNoisedeck/noise3d:noise3d"].ir;
+        let program = &crate::legacy_1x::edition("1").unwrap().shaders.programs["classicNoisedeck/noise3d:noise3d"].ir;
         let mut vm = ShaderVm::new(program, Runtime::new()).unwrap();
         vm.set_javascript_simplex_corner_compatibility(true);
         vm.push();
@@ -2385,9 +2385,9 @@ mod tests {
     }
 
     #[test]
-    fn javascript_sine_hash_fingerprint_matches_exactly_two_of_nine_random_functions() {
+    fn javascript_sine_hash_fingerprint_matches_only_canonical_random_functions() {
         let functions = random_functions();
-        assert_eq!(functions.len(), 9);
+        assert_eq!(functions.len(), 5);
         let matches = functions
             .iter()
             .filter(|(_, function)| is_javascript_sine_hash_random(function))
@@ -2476,8 +2476,34 @@ mod tests {
     }
 
     #[test]
-    fn navier_hash_targets_remain_normal_ir_functions() {
+    fn navier_shared_hash_matches_the_integer_oracle() {
         let ir = &shader_bundle().unwrap().programs["synth/navierStokes:nsSplat"].ir;
+        let mut vm = ShaderVm::new(ir, Runtime::new()).unwrap();
+        vm.push();
+        for (index, hash, random) in [
+            (0, 1583546800, 0.3686981797218323),
+            (1, 2979142878, 0.6936357021331787),
+            (35, 1289598397, 0.30025798082351685),
+        ] {
+            let args = [Value::Uint(1), Value::Uint(index)];
+            assert_eq!(
+                vm.invoke("nm_rand_u32__uint_uint", &args, &[None, None])
+                    .unwrap(),
+                Value::Uint(hash)
+            );
+            assert_eq!(
+                vm.invoke("nm_rand_f32__uint_uint", &args, &[None, None])
+                    .unwrap(),
+                Value::Float(random)
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_navier_hash_targets_remain_normal_ir_functions() {
+        let ir =
+            &crate::legacy_1x::edition("1").unwrap().shaders.programs["synth/navierStokes:nsSplat"]
+                .ir;
         let mut vm = ShaderVm::new(ir, Runtime::new()).unwrap();
         vm.program
             .functions

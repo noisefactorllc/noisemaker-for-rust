@@ -59,7 +59,7 @@ fn run(
         ("input".into(), surface),
         ("buffer".into(), Surface::new(width, height).unwrap()),
     ]);
-    execute_semantic_fragment_adapter(key, &pass, u, &resources, width, height)
+    execute_semantic_fragment_adapter(key, &pass, u, &resources, width, height, true)
         .unwrap()
         .or_else(|| execute_fragment_adapter(key, &pass, u, &resources, width, height).unwrap())
         .expect("CPU adapter key registered")
@@ -77,10 +77,20 @@ fn exact(actual: &Surface, bytes: &[u8]) {
 }
 #[test]
 fn cpu_sync_crt_direct_and_tiled() {
+    let check_legacy = |u: &BTreeMap<String, Value>, expected: &[u8]| {
+        let mut out = Surface::new(8, 6).unwrap();
+        render_crt(CrtMath { legacy: true }, u, &input(8, 6, false), &mut out).unwrap();
+        exact(&out, expected);
+    };
     let mut u = uniforms(8, 6);
+    check_legacy(
+        &u,
+        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt.f32"),
+    );
+    // Raw outputs from the current oracle's crtFactory with the same inputs.
     exact(
         &run("filter/crt:crt", &u, input(8, 6, false), 8, 6),
-        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt.f32"),
+        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt-current.f32"),
     );
     u.insert("alpha".into(), Value::Float(0.7));
     u.insert("seed".into(), Value::Float(5.0));
@@ -89,13 +99,17 @@ fn cpu_sync_crt_direct_and_tiled() {
     u.insert("renderScale".into(), Value::Float(2.0));
     u.insert("fullResolution".into(), Value::Vec(vec![32.0, 18.0]));
     u.insert("tileOffset".into(), Value::Vec(vec![4.0, 2.0]));
-    exact(
-        &run("filter/crt:crt", &u, input(8, 6, false), 8, 6),
+    check_legacy(
+        &u,
         include_bytes!("../tests/fixtures/cpu-adapter-sync/crt-tiled.f32"),
     );
     exact(
+        &run("filter/crt:crt", &u, input(8, 6, false), 8, 6),
+        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt-tiled-current.f32"),
+    );
+    exact(
         &run("filter/crt:crt", &uniforms(8, 6), input(8, 6, false), 8, 6),
-        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt.f32"),
+        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt-current.f32"),
     );
 }
 #[test]
@@ -240,9 +254,21 @@ fn cpu_sync_fractional_scalar_boundaries() {
     u.insert("time".into(), Value::Float(f64::from(0.4_f32)));
     u.insert("seed".into(), Value::Int(7));
     u.insert("speed".into(), Value::Float(3.1));
+    let mut legacy = Surface::new(8, 6).unwrap();
+    render_crt(
+        CrtMath { legacy: true },
+        &u,
+        &input(8, 6, false),
+        &mut legacy,
+    )
+    .unwrap();
+    exact(
+        &legacy,
+        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt-fractional.f32"),
+    );
     exact(
         &run("filter/crt:crt", &u, input(8, 6, false), 8, 6),
-        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt-fractional.f32"),
+        include_bytes!("../tests/fixtures/cpu-adapter-sync/crt-fractional-current.f32"),
     );
     u.insert("density".into(), Value::Float(83.7));
     u.insert("pause".into(), Value::Bool(false));

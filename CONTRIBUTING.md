@@ -40,7 +40,7 @@ NOISEMAKER_JS_CPU_DIR=../noisemaker-for-cpu \
 ```
 
 `cargo test` skips the two catalog smoke tests that render every default
-program and all 460 non-null compile-time choices; they take several minutes.
+program and all non-null compile-time choices; they take several minutes.
 Run them, with the cross-port spine above, before changing generated shaders or
 the runtime:
 

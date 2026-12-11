@@ -22,7 +22,7 @@ const DEFAULT_SMOKE_BATCHES: &[(usize, usize)] = &[
     (137, 140),
     (140, 160),
     (160, 180),
-    (180, 210),
+    (180, 203),
 ];
 
 fn literal(value: &JsonValue) -> String {
@@ -191,8 +191,8 @@ fn smoke_options(effect: &EffectDefinition) -> RenderOptions {
 #[test]
 fn exact_smoke_inventory_and_registry_coverage_are_locked() {
     let catalog = effect_catalog().unwrap();
-    assert_eq!(catalog.effects.len(), 210);
-    assert_eq!(shader_bundle().unwrap().programs.len(), 302);
+    assert_eq!(catalog.effects.len(), 203);
+    assert_eq!(shader_bundle().unwrap().programs.len(), 295);
     assert_eq!(
         catalog
             .effects
@@ -236,8 +236,8 @@ fn exact_smoke_inventory_and_registry_coverage_are_locked() {
 }
 
 #[test]
-fn completed_default_smoke_batches_cover_210_exactly_once() {
-    let mut coverage = vec![0_u8; 210];
+fn completed_default_smoke_batches_cover_203_exactly_once() {
+    let mut coverage = vec![0_u8; 203];
     for &(start, end) in DEFAULT_SMOKE_BATCHES {
         assert!(
             start < end && end <= coverage.len(),
@@ -247,12 +247,12 @@ fn completed_default_smoke_batches_cover_210_exactly_once() {
             *count += 1;
         }
     }
-    assert_eq!(coverage, vec![1; 210]);
+    assert_eq!(coverage, vec![1; 203]);
 }
 
 #[test]
 #[ignore = "renders every catalog program; CI runs it weekly with --include-ignored"]
-fn all_210_default_programs_are_finite_deterministic_and_aggregated() {
+fn all_203_default_programs_are_finite_deterministic_and_aggregated() {
     let started = Instant::now();
     let catalog = effect_catalog().unwrap();
     let mut failures = Vec::new();
@@ -334,7 +334,7 @@ fn choice_values(spec: &ParameterSpec) -> Vec<&JsonValue> {
 
 #[test]
 #[ignore = "renders every catalog program; CI runs it weekly with --include-ignored"]
-fn all_460_non_null_compile_choices_execute_without_skips() {
+fn all_345_non_null_compile_choices_execute_without_skips() {
     let catalog = effect_catalog().unwrap();
     let mut failures = Vec::new();
     let mut executed = 0;
@@ -346,7 +346,7 @@ fn all_460_non_null_compile_choices_execute_without_skips() {
     let end = std::env::var("NM_CHOICE_END")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(460);
+        .unwrap_or(345);
     let only = std::env::var("NM_CHOICE_ONLY").ok();
     let mut catalog_index = 0;
     for (id, effect) in &catalog.effects {
@@ -401,15 +401,15 @@ fn all_460_non_null_compile_choices_execute_without_skips() {
             }
         }
     }
-    assert_eq!(catalog_index, 460);
+    assert_eq!(catalog_index, 345);
     let expected = if only.is_some() {
         executed
     } else {
-        end.min(460).saturating_sub(start.min(460))
+        end.min(345).saturating_sub(start.min(345))
     };
     assert_eq!(executed, expected);
-    if only.is_none() && start == 0 && end >= 460 {
-        assert_eq!(finite, 460);
+    if only.is_none() && start == 0 && end >= 345 {
+        assert_eq!(finite, 345);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -457,19 +457,10 @@ fn every_iterated_default_is_60_and_one_default_reaches_execution() {
 fn smoke_builder_wires_all_nine_mashup_surfaces() {
     let effect = &effect_catalog().unwrap().effects["mixer/mashup"];
     let source = smoke_program("mixer/mashup", effect, None);
-    for name in [
-        "source",
-        "layer0_tex",
-        "layer1_tex",
-        "layer2_tex",
-        "layer3_tex",
-        "layer4_tex",
-        "layer5_tex",
-        "layer6_tex",
-        "layer7_tex",
-    ] {
+    assert!(source.contains("baseTex:inputTex"), "{source}");
+    for layer in 0..8 {
         assert!(
-            source.contains(&format!("{name}:o")) || source.contains(&format!("{name}:inputTex")),
+            source.contains(&format!("layer{layer}Tex:o{layer}")),
             "{source}"
         );
     }

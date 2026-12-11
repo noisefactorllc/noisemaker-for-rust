@@ -83,7 +83,7 @@ class SweepValueTest(unittest.TestCase):
     def test_cost_scaling_iteration_parameters_capped_at_twice_the_default(self):
         self.assertEqual(
             parity._variant_candidates("synth/mandelbrot", parity._catalog()["synth/mandelbrot"]),
-            [("iterations", 1000), ("zoomSpeed", 5)],
+            [("iterations", 1000), ("zoomDepth", 14)],
         )
         candidates = dict(
             parity._variant_candidates("points/buddhabrot", parity._catalog()["points/buddhabrot"])
@@ -198,10 +198,7 @@ class SweepPlanTest(unittest.TestCase):
                     sum(case["kind"] == "frame" for case in plan[effect_id]),
                     parity.SWEEP_FRAMES, effect_id,
                 )
-        # The count follows the pinned CPU snapshot: mixer/mashup gains
-        # variants because the snapshot defines min/max for layers and
-        # smoothness where the earlier bundle metadata had none.
-        self.assertEqual(sum(map(len, plan.values())), 699)
+        self.assertEqual(sum(map(len, plan.values())), 678)
 
     def test_surface_arguments_equal_to_the_default_are_omitted(self):
         catalog = parity._catalog()
@@ -217,7 +214,7 @@ class SweepPlanTest(unittest.TestCase):
         self.assertIn("diffuseTex:o0", grid)
         self.assertIn("solid(color:#58c).write(o0); ", grid)
         mixer = parity._program("mixer/blendMode", catalog["mixer/blendMode"])
-        self.assertIn("tex:inputTex", mixer)
+        self.assertIn("blendTex:inputTex", mixer)
 
     def test_unknown_parameter_rejection_grows_the_omitted_set(self):
         message = (
