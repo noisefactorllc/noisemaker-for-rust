@@ -1695,7 +1695,7 @@ fn compiler_coerces_nonfinite_bool_arguments_with_value_not_zero() {
 }
 
 #[test]
-fn compiler_passes_nonfinite_member_numbers_and_let_bound_nulls_through() {
+fn compiler_passes_nonfinite_member_numbers_and_keeps_let_bound_ones() {
     for effect in ["channel", "osc2d", "palette", "palette3d"] {
         for (value, expected) in [
             ("1 / 0", f64::INFINITY),
@@ -1711,14 +1711,23 @@ fn compiler_passes_nonfinite_member_numbers_and_let_bound_nulls_through() {
                 assert_eq!(actual, expected, "{effect}: {value}");
             }
             let (bound_source, effect_id, param) = nonfinite_program(effect, true, value);
+            let ParamValue::NonFinite(actual) = nonfinite_param(&bound_source, &effect_id, &param)
+            else {
+                panic!("{effect}: let-bound {value} must pass validation, got {bound_source}");
+            };
             assert_eq!(
-                nonfinite_param(&bound_source, &effect_id, &param),
-                ParamValue::Null,
+                actual.is_nan(),
+                expected.is_nan(),
                 "{effect}: let x = {value}"
             );
+            if !expected.is_nan() {
+                assert_eq!(actual, expected, "{effect}: let x = {value}");
+            }
         }
     }
-    // A let-bound -0 resolves through the JSON clone to positive zero.
+    // A let-bound -0 is a finite integer for a member/palette parameter, so
+    // the port's published contract keeps it as the integer zero, the same
+    // value a direct -0 gives.
     for effect in ["channel", "palette"] {
         let (source, effect_id, param) = nonfinite_program(effect, true, "-0");
         assert_eq!(
@@ -1730,9 +1739,22 @@ fn compiler_passes_nonfinite_member_numbers_and_let_bound_nulls_through() {
 }
 
 #[test]
+fn compiler_keeps_let_bound_negative_zero_on_a_float_parameter() {
+    let source =
+        "search synth, filter\nlet x = -0\nnoise().channel(scale: x).write(o0)\nrender(o0)";
+    let ParamValue::Float(actual) = nonfinite_param(source, "filter/channel", "scale") else {
+        panic!("{source}: a float parameter must take the let-bound -0");
+    };
+    assert!(
+        actual == 0.0 && actual.is_sign_negative(),
+        "{source}: expected -0.0, got {actual}"
+    );
+}
+
+#[test]
 fn compiler_keeps_strict_validation_for_other_numeric_parameter_types() {
-    // A let-bound non-finite number resolves to null, which float and int
-    // parameters still reject; direct Infinity to an int parameter stays a
+    // A let-bound non-finite number is still a non-finite number, which float
+    // and int parameters reject; direct Infinity to an int parameter stays a
     // strict integer error.
     for source in [
         "search synth\nlet x = 1 / 0\nnoise(scaleX: x).write(o0)\nrender(o0)",

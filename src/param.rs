@@ -27,9 +27,8 @@ pub enum ParamValue {
     /// direct non-finite Number argument. Kept distinct from the numeric
     /// variants so the direct parameter path keeps its strict validation.
     NonFinite(f64),
-    /// A member/palette value the DSL compiler passes through validation: the
-    /// null a let-bound non-finite or -0 argument resolves to. Renders as 0,
-    /// as the oracle's numeric coercion of null does.
+    /// A member/palette null parameter value that this port still accepts and
+    /// that renders as 0, as the oracle's numeric coercion of null does.
     Null,
 }
 
@@ -535,12 +534,13 @@ fn coerce(
         }
         "int" | "enum" | "member" | "palette" => {
             // Only a compiled DSL plan's member/palette parameters carry the
-            // direct non-finite Number and the JSON-cloned null the compiler
-            // passes through enum validation, matching the pinned reference
-            // compiler's allowNonFiniteNumber option. The direct parameter
-            // path keeps strict validation for every parameter type. The
-            // null renders as 0, as JavaScript's numeric coercion of null
-            // does; the non-finite number keeps its special value.
+            // direct non-finite Number that the compiler passes through enum
+            // validation, matching the pinned reference compiler's
+            // allowNonFiniteNumber option. A null parameter value is still
+            // accepted on that path. The direct parameter path keeps strict
+            // validation for every parameter type. The null renders as 0, as
+            // JavaScript's numeric coercion of null does; the non-finite
+            // number keeps its special value.
             if allow_non_finite {
                 match (spec.parameter_type.as_str(), &value) {
                     ("member" | "palette", ParamValue::NonFinite(number)) => {

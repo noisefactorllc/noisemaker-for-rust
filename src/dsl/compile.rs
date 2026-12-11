@@ -106,9 +106,6 @@ enum Evaluated {
     Array(Vec<Evaluated>),
     Surface(SurfaceRef),
     Automation(AutomationValue),
-    // The null a let-bound non-finite or -0 numeric argument resolves to
-    // through the JSON clone, as upstream's resolveArgValue does.
-    Null,
     // Upstream's parser makes osc() an oscillator only when it has a `type:`
     // keyword, an oscKind member as its first positional, no arguments at all,
     // or keywords that are all oscillator fields. Any other osc() stays a call
@@ -1481,28 +1478,12 @@ fn resolve_args(
     Ok(resolved_args)
 }
 
-// Mirrors upstream's resolveArgValue: a let-bound numeric argument that is
-// non-finite or -0 resolves through the JSON clone, so a member/palette
-// parameter sees null and a bool sees the number's truth. Direct numbers keep
-// Infinity, -Infinity, NaN and -0.
-fn resolve_argument_value(node: &DslValue, scope: &CompileScope, value: Evaluated) -> Evaluated {
-    let DslValue::Identifier { name, .. } = node else {
-        return value;
-    };
-    if !matches!(scope.bindings.get(name), Some(Binding::Value { .. })) {
-        return value;
-    }
-    let Evaluated::Number(number) = value else {
-        return value;
-    };
-    if number.is_finite() && !(number == 0.0 && number.is_sign_negative()) {
-        return value;
-    }
-    if number.is_finite() {
-        Evaluated::Number(0.0)
-    } else {
-        Evaluated::Null
-    }
+// Mirrors upstream's resolveArgValue: a let-bound numeric argument is cloned
+// with a structural copy, and the structural copy of a number is the number
+// itself, so a let-bound -0, NaN or infinity keeps its exact value. A direct
+// argument keeps Infinity, -Infinity, NaN and -0 in the same way.
+fn resolve_argument_value(_node: &DslValue, _scope: &CompileScope, value: Evaluated) -> Evaluated {
+    value
 }
 
 // `resolving` threads the chain of binding names currently being resolved so a
@@ -2115,16 +2096,11 @@ fn apply_parameter(
         }
         "int" | "enum" | "member" | "palette" => {
             // A member/palette parameter passes a direct non-finite Number
-            // and the JSON-cloned null through enum validation, as the pinned
-            // reference compiler does; every other type keeps strict
-            // integer validation.
+            // through enum validation, as the pinned reference compiler does;
+            // every other type keeps strict integer validation.
             match (&value, spec.parameter_type.as_str()) {
                 (Evaluated::Number(number), "member" | "palette") if !number.is_finite() => {
                     params.insert(name.into(), ParamValue::NonFinite(*number));
-                    return Ok(());
-                }
-                (Evaluated::Null, "member" | "palette") => {
-                    params.insert(name.into(), ParamValue::Null);
                     return Ok(());
                 }
                 _ => {}
@@ -2136,13 +2112,12 @@ fn apply_parameter(
         }
         "bool" | "boolean" => {
             // The DSL compiler lets a Number argument (non-finite included)
-            // and the JSON-cloned null reach bool validation: any Number with
-            // value !== 0, and null, coerce true, as the pinned reference
-            // compiler does. Non-numeric values keep strict validation.
+            // reach bool validation: any Number with value !== 0 coerces true,
+            // as the pinned reference compiler does. Non-numeric values keep
+            // strict validation.
             let boolean = match value {
                 Evaluated::Bool(value) => value,
                 Evaluated::Number(value) => value != 0.0,
-                Evaluated::Null => true,
                 _ => return Err(fail("must be boolean".into())),
             };
             params.insert(name.into(), ParamValue::Bool(boolean));
@@ -2407,7 +2382,7 @@ fn osc_type_label(raw_type: &Evaluated, node: Option<&&DslValue>, scope: &Compil
             "[ArrayLiteral]".into()
         }
         Evaluated::Automation(_) => "[Oscillator]".into(),
-        Evaluated::Undefined | Evaluated::Surface(_) | Evaluated::Null => {
+        Evaluated::Undefined | Evaluated::Surface(_) => {
             let name = match node {
                 Some(DslValue::Call(call)) => Some(call.name.as_str()),
                 _ => None,
