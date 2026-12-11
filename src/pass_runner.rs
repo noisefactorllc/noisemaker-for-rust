@@ -542,16 +542,17 @@ fn size_component(
         return checked_dimension(number.round());
     }
     if let Some(text) = spec.as_str() {
-        if matches!(text, "input" | "screen" | "resolution" | "100%") {
+        if matches!(text, "input" | "screen" | "auto" | "resolution" | "100%") {
             return Ok(full);
         }
-        if let Some(percent) = text.strip_suffix('%') {
-            let percent = percent
-                .parse::<f64>()
-                .map_err(|_| RenderError::InvalidGraph {
-                    message: format!("invalid percentage dimension {text:?}"),
-                })?;
-            return checked_dimension((f64::from(full) * percent / 100.0).round());
+        if let Some(percent) = text
+            .strip_suffix('%')
+            .and_then(|text| text.parse::<f64>().ok())
+        {
+            let computed = f64::from(full) * percent / 100.0;
+            if computed.is_finite() {
+                return checked_dimension(computed.round());
+            }
         }
         return Ok(full);
     }
@@ -566,25 +567,65 @@ fn size_component(
             }
         }
         if let Some(name) = object.get("param").and_then(JsonValue::as_str) {
-            let mut value = params
-                .get(name)
-                .and_then(numeric_value)
-                .or_else(|| object.get("paramDefault").and_then(JsonValue::as_f64))
-                .or_else(|| object.get("default").and_then(JsonValue::as_f64))
-                .unwrap_or(f64::from(full));
-            if let Some(power) = object.get("power").and_then(JsonValue::as_f64) {
-                value = value.powf(power);
-            }
-            return checked_dimension(value.round());
+            let multiplier = object.get("multiply").and_then(JsonValue::as_f64);
+            let exponent = object.get("power").and_then(JsonValue::as_f64);
+            let compute = |value: f64| {
+                let scaled = value * multiplier.unwrap_or(1.0);
+                exponent.map_or(scaled, |power| scaled.powf(power))
+            };
+            let default = object.get("default").and_then(JsonValue::as_f64);
+            let param_default = object.get("paramDefault").and_then(JsonValue::as_f64);
+            let uniform = params.get(name).and_then(numeric_value);
+            let authored_dimension =
+                if uniform.is_some() || multiplier.is_some() || exponent.is_some() {
+                    default
+                } else {
+                    param_default.or(default)
+                };
+            let computed = uniform
+                .filter(|value| value.is_finite())
+                .map(compute)
+                .filter(|value| value.is_finite())
+                .or(authored_dimension)
+                .unwrap_or_else(|| compute(param_default.unwrap_or(64.0)));
+            return if computed.is_finite() {
+                checked_dimension(computed.round())
+            } else {
+                Ok(full)
+            };
         }
         if let Some(name) = object.get("screenDivide").and_then(JsonValue::as_str) {
+            let usable_divisor = |value: &f64| value.is_finite() && *value > 0.0;
             let divisor = params
                 .get(name)
                 .and_then(numeric_value)
-                .or_else(|| object.get("default").and_then(JsonValue::as_f64))
+                .filter(usable_divisor)
+                .or_else(|| {
+                    object
+                        .get("default")
+                        .and_then(JsonValue::as_f64)
+                        .filter(usable_divisor)
+                })
                 .unwrap_or(1.0)
                 .max(1.0);
             return checked_dimension((f64::from(full) / divisor).ceil());
+        }
+        if let Some(scale) = object.get("scale") {
+            let mut computed = scale
+                .as_f64()
+                .map(|scale| f64::from(full) * scale)
+                .filter(|value| value.is_finite())
+                .unwrap_or(f64::from(full))
+                .floor();
+            if let Some(clamp) = object.get("clamp") {
+                if let Some(min) = clamp.get("min").and_then(JsonValue::as_f64) {
+                    computed = computed.max(min);
+                }
+                if let Some(max) = clamp.get("max").and_then(JsonValue::as_f64) {
+                    computed = computed.min(max);
+                }
+            }
+            return checked_dimension(computed.floor());
         }
     }
     Ok(full)

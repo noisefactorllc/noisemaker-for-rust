@@ -348,6 +348,86 @@ fn conditions_repeats_and_resource_dimensions_are_deterministic() {
 }
 
 #[test]
+fn texture_dimensions_resolve_parameter_transforms_and_final_defaults() {
+    let spec = json!({
+        "width": {"param": "size", "multiply": 2, "power": 2, "default": 7},
+        "height": {"param": "unset", "paramDefault": 3, "multiply": 2, "power": 2}
+    });
+    let resources = BTreeMap::new();
+    for (params, expected) in [
+        (BTreeMap::from([("size".into(), Value::Int(3))]), (36, 36)),
+        (BTreeMap::new(), (7, 36)),
+        (
+            BTreeMap::from([("size".into(), Value::Float(f64::INFINITY))]),
+            (7, 36),
+        ),
+    ] {
+        assert_eq!(
+            texture_dimensions(&spec, &params, 80, 40, &resources).unwrap(),
+            expected
+        );
+    }
+
+    let spec = json!({"width": {"param": "size", "paramDefault": 3, "default": 7}});
+    let invalid = BTreeMap::from([("size".into(), Value::Float(f64::INFINITY))]);
+    assert_eq!(
+        texture_dimensions(&spec, &invalid, 80, 40, &resources).unwrap(),
+        (7, 40)
+    );
+    assert_eq!(
+        texture_dimensions(&spec, &BTreeMap::new(), 80, 40, &resources).unwrap(),
+        (3, 40)
+    );
+}
+
+#[test]
+fn texture_dimensions_fall_back_from_invalid_divisors_and_keep_cpu_rounding() {
+    let spec = json!({
+        "width": {"screenDivide": "zoom", "default": 4},
+        "height": {"screenDivide": "zoom", "default": 0}
+    });
+    let resources = BTreeMap::new();
+    for zoom in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let params = BTreeMap::from([("zoom".into(), Value::Float(zoom))]);
+        assert_eq!(
+            texture_dimensions(&spec, &params, 257, 513, &resources).unwrap(),
+            (65, 513),
+            "zoom {zoom}"
+        );
+    }
+    let params = BTreeMap::from([("zoom".into(), Value::Float(0.5))]);
+    assert_eq!(
+        texture_dimensions(&spec, &params, 257, 513, &resources).unwrap(),
+        (257, 513)
+    );
+}
+
+#[test]
+fn texture_dimensions_floor_scaled_clamps_and_fall_back_for_invalid_percentages() {
+    let params = BTreeMap::new();
+    let resources = BTreeMap::new();
+    let spec = json!({
+        "width": {"scale": 0.001, "clamp": {"min": 5.9, "max": 10.7}},
+        "height": {"scale": 10, "clamp": {"min": 1.5, "max": 10.7}}
+    });
+    assert_eq!(
+        texture_dimensions(&spec, &params, 100, 100, &resources).unwrap(),
+        (5, 10)
+    );
+    assert_eq!(
+        texture_dimensions(
+            &json!({"width": "1e309%", "height": "abc%"}),
+            &params,
+            100,
+            200,
+            &resources
+        )
+        .unwrap(),
+        (100, 200)
+    );
+}
+
+#[test]
 fn pass_conditions_compare_numeric_float_and_integer_uniforms_like_cpu() {
     let uniforms = BTreeMap::from([
         ("aperture".into(), Value::Float(0.0)),
