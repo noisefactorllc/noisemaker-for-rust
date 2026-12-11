@@ -92,7 +92,7 @@ def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
 
 
 _INCLUDE_DIRECTIVE = re.compile(r"^#\s*include\b")
-_VALID_INCLUDE = re.compile(r'^#\s*include\s+"(shared/[A-Za-z0-9_.-]+)"\s*$')
+_VALID_INCLUDE = re.compile(r'[ \t]*#include[ \t]+"(shared/[A-Za-z0-9_.-]+\.glsl)"[ \t]*')
 _VERSION_DIRECTIVE = re.compile(r"^\s*#\s*version\b", re.MULTILINE)
 
 
@@ -104,7 +104,7 @@ def _load_shared_include(inc_name: str) -> str | None:
         return None
     candidate = _SHARED_DIR / rel
     if candidate.is_file():
-        return candidate.read_text(encoding="utf-8")
+        return candidate.read_bytes().decode("utf-8")
     return None
 
 
@@ -166,17 +166,19 @@ def _expand_includes_with_resolved(
     masked_lines = _strip_comments_preserving_lines(source).split("\n")
     raw_lines = source.split("\n")
     out: list[str] = []
-    for raw, masked in zip(raw_lines, masked_lines):
-        ms = masked.strip()
-        if not _INCLUDE_DIRECTIVE.match(ms):
-            out.append(raw)
+    for index, (raw, masked) in enumerate(zip(raw_lines, masked_lines, strict=True)):
+        eol = "\n" if index < len(raw_lines) - 1 else ""
+        if not _INCLUDE_DIRECTIVE.match(masked.strip()):
+            out.append(raw + eol)
             continue
         # Validate against the raw line (so trailing // or /* comments on #include fail closed).
-        rs = raw.strip()
-        m = _VALID_INCLUDE.match(rs)
-        if not m or ".." in m.group(1):
-            raise ValueError(f"Invalid #include directive: {rs}")
-        inc_name = m.group(1)
+        if eol and raw.endswith("\r"):
+            raw = raw[:-1]
+            eol = "\r\n"
+        directive = _VALID_INCLUDE.fullmatch(raw)
+        if not directive or ".." in directive.group(1):
+            raise ValueError(f"Invalid #include directive: {raw.strip()}")
+        inc_name = directive.group(1)
         if inc_name in stack:
             cycle = " -> ".join([*stack, inc_name])
             raise ValueError(f"Cyclic #include detected: {cycle}")
@@ -192,8 +194,11 @@ def _expand_includes_with_resolved(
         expanded, _ = _expand_includes_with_resolved(
             resolved, includes, (*stack, inc_name), seen, resolved_map
         )
-        out.append(expanded)
-    return "\n".join(out), resolved_map
+        if expanded.endswith("\n"):
+            out.append(expanded)
+        else:
+            out.append(expanded + eol)
+    return "".join(out), resolved_map
 
 
 def _expand_includes(

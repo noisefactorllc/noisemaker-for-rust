@@ -2,10 +2,34 @@ import hashlib
 from pathlib import Path
 import unittest
 
-from scripts.transpiler.preprocess import compute_shader_digest, normalize
+from scripts.transpiler.preprocess import _expand_includes, compute_shader_digest, normalize
 
 
 class TestPreprocessIncludes(unittest.TestCase):
+    def test_glsl_includes_require_canonical_directives_and_glsl_names(self):
+        sources = {
+            "shared/hash.wgsl": "uint hash() { return 1u; }\n",
+            "shared/.glsl": "uint hash() { return 1u; }\n",
+            "shared/hash.glsl": "uint hash() { return 1u; }\n",
+        }
+        for directive in (
+            '#include "shared/hash.wgsl"',
+            '#include "shared/.glsl"',
+            '# include "shared/hash.glsl"',
+        ):
+            with self.subTest(directive=directive), self.assertRaises(ValueError):
+                compute_shader_digest(directive, includes=sources)
+
+    def test_include_expansion_preserves_source_line_endings(self):
+        for eol in ("\n", "\r\n"):
+            source = eol.join(("before", '#include "shared/hash.glsl"', "after", ""))
+            for dependency in ("include", f"include{eol}", ""):
+                with self.subTest(eol=eol, dependency=dependency):
+                    expected = eol.join(("before", dependency.removesuffix(eol), "after", ""))
+                    self.assertEqual(
+                        _expand_includes(source, {"shared/hash.glsl": dependency}), expected
+                    )
+
     def test_expands_tracked_hash_include_and_fails_closed(self):
         tracked = Path(__file__).resolve().parents[2] / "shaders" / "shared" / "hash.glsl"
         self.assertTrue(tracked.is_file(), f"missing tracked {tracked}")
