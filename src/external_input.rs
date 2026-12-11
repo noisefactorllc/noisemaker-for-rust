@@ -125,6 +125,9 @@ impl MidiChannelState {
     }
 
     pub fn note_on(&mut self, key: usize, velocity: u8) {
+        if key >= self.keys.len() || velocity > 127 {
+            return;
+        }
         self.key = key as u8;
         self.velocity = velocity;
         self.gate = 1;
@@ -133,6 +136,9 @@ impl MidiChannelState {
 
     /// `key == None` mirrors the upstream all-notes-off overload.
     pub fn note_off(&mut self, key: Option<usize>) {
+        if key.is_some_and(|key| key >= self.keys.len()) {
+            return;
+        }
         self.gate = 0;
         match key {
             None => self.keys = [0; 128],
@@ -302,19 +308,27 @@ impl Default for AudioState {
 
 impl AudioState {
     pub fn set_waveform(&mut self, values: &[f32]) -> Result<(), String> {
-        if values.len() != 128 {
-            return Err("audio waveform requires exactly 128 samples".into());
-        }
-        self.waveform.copy_from_slice(values);
+        let samples: &[f32; 128] = values
+            .try_into()
+            .map_err(|_| "audio waveform requires exactly 128 samples".to_string())?;
+        self.waveform = samples.map(|value| normalized_audio_sample(value, 0.5));
         Ok(())
     }
 
     pub fn set_spectrum(&mut self, values: &[f32]) -> Result<(), String> {
-        if values.len() != 128 {
-            return Err("audio spectrum requires exactly 128 bins".into());
-        }
-        self.spectrum.copy_from_slice(values);
+        let bins: &[f32; 128] = values
+            .try_into()
+            .map_err(|_| "audio spectrum requires exactly 128 bins".to_string())?;
+        self.spectrum = bins.map(|value| normalized_audio_sample(value, 0.0));
         Ok(())
+    }
+}
+
+fn normalized_audio_sample(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        fallback
     }
 }
 

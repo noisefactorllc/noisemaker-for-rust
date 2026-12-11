@@ -1,5 +1,6 @@
+use noisemaker_cpu::external_input::MidiChannelState;
 use noisemaker_cpu::{
-    CpuRenderer, RenderError, RenderOptions, pack_mesh_data_for_textures, parse_obj,
+    AudioState, CpuRenderer, RenderError, RenderOptions, pack_mesh_data_for_textures, parse_obj,
 };
 
 fn options() -> RenderOptions {
@@ -319,6 +320,54 @@ fn renderer_repeated_stateful_instances_render_like_their_flattened_per_instance
             .to_rgba8();
         assert_eq!(rendered, flattened, "{inline}");
     }
+}
+
+#[test]
+fn external_midi_invalid_events_leave_the_active_note_unchanged() {
+    let mut channel = MidiChannelState::new();
+    channel.note_on(60, 100);
+    channel.poly_pressure[60] = 57;
+    let snapshot = |channel: &MidiChannelState| {
+        (
+            channel.key,
+            channel.velocity,
+            channel.gate,
+            channel.keys,
+            channel.poly_pressure,
+        )
+    };
+    let original = snapshot(&channel);
+
+    channel.note_on(128, 95);
+    assert_eq!(snapshot(&channel), original);
+    channel.note_on(61, 128);
+    assert_eq!(snapshot(&channel), original);
+    channel.note_off(Some(128));
+    assert_eq!(snapshot(&channel), original);
+
+    channel.note_off(Some(60));
+    assert_eq!((channel.key, channel.velocity, channel.gate), (60, 100, 0));
+    assert_eq!(channel.keys[60], 0);
+    assert_eq!(channel.poly_pressure[60], 0);
+}
+
+#[test]
+fn external_audio_sanitizes_normalized_samples_and_rejects_wrong_lengths() {
+    let mut samples = [0.25; 128];
+    samples[..5].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.5, 1.5]);
+    let mut audio = AudioState::default();
+
+    audio.set_waveform(&samples).unwrap();
+    audio.set_spectrum(&samples).unwrap();
+    assert_eq!(audio.waveform[..6], [0.5, 0.5, 0.5, 0.0, 1.0, 0.25]);
+    assert_eq!(audio.spectrum[..6], [0.0, 0.0, 0.0, 0.0, 1.0, 0.25]);
+
+    let waveform = audio.waveform;
+    let spectrum = audio.spectrum;
+    assert!(audio.set_waveform(&[0.75; 127]).is_err());
+    assert!(audio.set_spectrum(&[0.75; 129]).is_err());
+    assert_eq!(audio.waveform, waveform);
+    assert_eq!(audio.spectrum, spectrum);
 }
 
 #[test]
