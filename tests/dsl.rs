@@ -516,6 +516,40 @@ fn finite_float_arguments_clamp_to_the_catalog_range_with_a_warning() {
     );
 }
 
+// The reference clamps an out-of-range float argument in edition 1 too and
+// reports the same S002 warning (lang/validator.js applies the same range
+// check under `shaders 1`).
+#[test]
+fn edition_1_float_arguments_clamp_to_the_catalog_range_with_a_warning() {
+    let source = "search synth; shaders 1; noise(scaleX: 500).write(o0)";
+    let plan = compile_dsl(source, "edition1-clamp.dsl").unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!()
+    };
+    assert_eq!(params["scaleX"], ParamValue::Float(100.0));
+    assert_eq!(plan.diagnostics.len(), 1);
+    assert_eq!(plan.diagnostics[0].code, "S002");
+    assert_eq!(plan.diagnostics[0].severity, "warning");
+    assert_eq!(
+        plan.diagnostics[0].message,
+        "Argument out of range for 'scaleX' in noise() (got 500, clamped to 100)"
+    );
+}
+
+#[test]
+fn edition_1_in_range_float_arguments_compile_without_a_diagnostic() {
+    let plan = compile_dsl(
+        "search synth; shaders 1; noise(scaleX: 100).write(o0)",
+        "edition1-in-range.dsl",
+    )
+    .unwrap();
+    assert!(plan.diagnostics.is_empty());
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!()
+    };
+    assert_eq!(params["scaleX"], ParamValue::Float(100.0));
+}
+
 #[test]
 fn compiler_rejects_finite_f64_that_overflows_the_f32_parameter_boundary() {
     let error = compile_dsl(

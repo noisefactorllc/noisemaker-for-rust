@@ -1422,16 +1422,16 @@ fn apply_parameter(
                 }
             };
             let mut bounded = value;
-            if !site.legacy_1x {
-                if let Some(minimum) = spec.metadata.get("min").and_then(JsonValue::as_f64) {
-                    bounded = bounded.max(minimum);
-                }
-                if let Some(maximum) = spec.metadata.get("max").and_then(JsonValue::as_f64) {
-                    bounded = bounded.min(maximum);
-                }
-                if bounded != value {
-                    reported.push(clamped_argument(site, name, value, bounded));
-                }
+            // The reference clamps to the catalog range in every edition and
+            // reports S002 when it moves an argument (lang/validator.js).
+            if let Some(minimum) = spec.metadata.get("min").and_then(JsonValue::as_f64) {
+                bounded = bounded.max(minimum);
+            }
+            if let Some(maximum) = spec.metadata.get("max").and_then(JsonValue::as_f64) {
+                bounded = bounded.min(maximum);
+            }
+            if bounded != value {
+                reported.push(clamped_argument(site, name, value, bounded));
             }
             let value = bounded;
             validate_parameter_number(name, spec, value, false)
