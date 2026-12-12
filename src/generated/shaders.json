@@ -848009,10 +848009,10 @@
   "provenance": {
     "base": "https://shaders.noisedeck.app",
     "lockSource": "https://shaders.noisedeck.app",
-    "lockVersion": "2.0.0-pre.22",
+    "lockVersion": "2.0.0-pre.23",
     "paramContractRevision": "74aae7c5dd3a641a74131651a82104897d57e2dc",
     "paramContractSource": "noisemaker-for-cpu upstream-snapshot.js",
     "source": "shaders.noisedeck.app CDN",
-    "version": "2.0.0-pre.22"
+    "version": "2.0.0-pre.23"
   }
 }
