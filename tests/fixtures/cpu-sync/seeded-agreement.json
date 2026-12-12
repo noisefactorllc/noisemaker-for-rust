@@ -1,0 +1,5687 @@
+{
+ "source": "noisemaker",
+ "branch": "2.x",
+ "commit": "74aae7c5dd3a641a74131651a82104897d57e2dc",
+ "programs": [
+  {
+   "name": "seed-directive-inherits",
+   "dsl": "search synth\nseed 9\nnoise().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 9,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 1129961430
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 31
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-directive-draws-from-zero",
+   "dsl": "search synth\nnoise(scaleX: rand(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 0,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 3736502576
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.959778308868408
+     }
+    }
+   ]
+  },
+  {
+   "name": "largest-seed",
+   "dsl": "search synth\nseed 4294967295\nnoise(scaleX: rand(1, 100), octaves: randInt(1, 8)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4294967295,
+     "key": "synth.noise@noise_1/octaves",
+     "u": 3343192513
+    },
+    {
+     "seed": 4294967295,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 3757571465
+    },
+    {
+     "seed": 4294967295,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 78546066
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "octaves": 2,
+      "scaleX": 87.612897336483,
+      "seed": 67
+     }
+    }
+   ]
+  },
+  {
+   "name": "rand-randInt-chance",
+   "dsl": "search synth\nseed 7\nnoise(scaleX: rand(1, 10), octaves: randInt(8, 1), ridges: chance(0.5), wrap: chance(1)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/octaves",
+     "u": 2545660040
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 2237534842
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/wrap",
+     "u": 1760469192
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/ridges",
+     "u": 2692368391
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 3207707207
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "octaves": 1,
+      "ridges": false,
+      "scaleX": 5.688699841499329,
+      "seed": 8,
+      "wrap": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "default-rand-scaled",
+   "dsl": "search synth\nseed 7\nnoise(scaleX: rand() * 99 + 1).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/scaleX/o0/o0",
+     "u": 2453441154
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 3207707207
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 57.55238902568817,
+      "seed": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "arithmetic-paths",
+   "dsl": "search synth\nseed 5\nnoise(scaleX: rand(1, 2) * 10 + randInt(0, 3), scaleY: 50 - rand(1, 20), speed: -randInt(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleX/o0/o0",
+     "u": 1024950266
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleX/o1",
+     "u": 861475503
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleY/o1",
+     "u": 1819202067
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/speed/o0",
+     "u": 322689385
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 15.38639771938324,
+      "scaleY": 40.95224630832672,
+      "seed": 84,
+      "speed": -2
+     }
+    }
+   ]
+  },
+  {
+   "name": "pick-items",
+   "dsl": "search synth\nseed 5\nnoise(octaves: pick(1, randInt(2, 4), 6), scaleX: pick(rand(1, 5), rand(50, 90))).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/octaves/a1",
+     "u": 1376037432
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/octaves",
+     "u": 3238105211
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleX/a0",
+     "u": 4108207927
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleX/a1",
+     "u": 626937251
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 3019502943
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "octaves": 6,
+      "scaleX": 55.83880662918091,
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "pick-choices",
+   "dsl": "search synth\nseed 2\nnoise(type: pick(choices(noise, type))).write(o0)\nnoise(type: pick(choices(noise, type)), colorMode: pick(choices(noise, colorMode))).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_1/type",
+     "u": 2041677881
+    },
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 482878500
+    },
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_2/type",
+     "u": 2893435088
+    },
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_2/colorMode",
+     "u": 1040585366
+    },
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 312441283
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1,
+      "type": 11
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "colorMode": 1,
+      "seed": 84,
+      "type": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "osc-arguments",
+   "dsl": "search synth\nseed 5\nnoise(scaleX: osc(min: rand(), max: 1, speed: randInt(1, 3)), scaleY: osc(oscKind.sine, rand(0, 0.5), rand(0.5, 1))).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleX/k:min",
+     "u": 3108270813
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleX/k:speed",
+     "u": 1415404488
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleY/k:min",
+     "u": 3142876783
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/scaleY/k:max",
+     "u": 3094314785
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": {
+       "type": "Oscillator",
+       "oscType": 0,
+       "min": 0.7237006425857544,
+       "max": 1,
+       "speed": 1,
+       "offset": 0,
+       "seed": 1
+      },
+      "scaleY": {
+       "type": "Oscillator",
+       "oscType": 0,
+       "min": 0.36587899923324585,
+       "max": 0.860225647687912,
+       "speed": 1,
+       "offset": 0,
+       "seed": 1
+      },
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "call-level-seed",
+   "dsl": "search synth\nseed 5\nnoise(scaleX: rand(1, 9, seed: 42), scaleY: rand(seed: 0) * 50 + 1, seed: 3).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 42,
+     "key": "pin",
+     "u": 1450778842
+    },
+    {
+     "seed": 0,
+     "key": "pin",
+     "u": 4200884750
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 3.7022857666015625,
+      "scaleY": 49.90473484992981
+     }
+    }
+   ]
+  },
+  {
+   "name": "explicit-seed-wins",
+   "dsl": "search synth\nseed 5\nnoise(seed: 17).write(o0)\nnoise(seed: randInt(1, 100)).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed",
+     "u": 1994458691
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 92
+     }
+    }
+   ]
+  },
+  {
+   "name": "occurrence-names",
+   "dsl": "search synth, filter\nseed 7\nnoise(scaleX: rand(1, 9)).tint(color: randColor(), alpha: rand()).write(o0)\nnoise(scaleX: rand(1, 9)).tint(alpha: rand()).write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 2237534842
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 3207707207
+    },
+    {
+     "seed": 7,
+     "key": "filter.tint@tint_1/color",
+     "u": 2307976869
+    },
+    {
+     "seed": 7,
+     "key": "filter.tint@tint_1/alpha",
+     "u": 3599349978
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_2/scaleX",
+     "u": 989059210
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 3700747921
+    },
+    {
+     "seed": 7,
+     "key": "filter.tint@tint_2/alpha",
+     "u": 445199932
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 3731916260
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 5.167733192443848,
+      "seed": 8
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.8380389213562012,
+      "color": [
+       0.2823529411764706,
+       0.12156862745098039,
+       0.043137254901960784,
+       1
+      ]
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.842266082763672,
+      "seed": 22
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.10365617275238037
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 61
+     }
+    }
+   ]
+  },
+  {
+   "name": "randColor-components",
+   "dsl": "search synth, filter\nseed 3\nsolid(color: randColor(h: 0.25)).tint(color: randColor(s: 1, v: 1)).write(o0)\nsolid(color: randColor(h: 2.75, s: 0.5, v: 0.5)).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.solid@solid_1/color",
+     "u": 492269862
+    },
+    {
+     "seed": 3,
+     "key": "filter.tint@tint_1/color",
+     "u": 2673781178
+    },
+    {
+     "seed": 3,
+     "key": "synth.solid@solid_2/color",
+     "u": 1438688129
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {
+      "color": [
+       0.12156862745098039,
+       0.1450980392156863,
+       0.09411764705882353,
+       1
+      ]
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "color": [
+       0,
+       0.7294117647058823,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "op": "synth.solid",
+     "values": {
+      "color": [
+       0.3764705882352941,
+       0.25098039215686274,
+       0.5019607843137255,
+       1
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "vector-components",
+   "dsl": "search synth, filter\nseed 5\nnoise().tint(color: [rand(), 0.5, rand(), 1]).write(o0)\nnoise().tint(color: [1, randInt(0, 1), rand(0.5, 1)]).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "filter.tint@tint_1/color/c0",
+     "u": 1038882407
+    },
+    {
+     "seed": 5,
+     "key": "filter.tint@tint_1/color/c2",
+     "u": 1990045193
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    },
+    {
+     "seed": 5,
+     "key": "filter.tint@tint_2/color/c1",
+     "u": 1251076867
+    },
+    {
+     "seed": 5,
+     "key": "filter.tint@tint_2/color/c2",
+     "u": 3533188270
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "color": [
+       0.24188363552093506,
+       0.5,
+       0.4633435010910034,
+       1
+      ]
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "color": [
+       1,
+       1,
+       0.9113172292709351
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "value-lets",
+   "dsl": "search synth\nseed 7\nlet s = rand(1, 5)\nlet s = rand(1, 5)\nlet unused = randInt(1, 100)\nnoise(scaleX: s, scaleY: s).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 7,
+     "key": "let:s",
+     "u": 2859602033
+    },
+    {
+     "seed": 7,
+     "key": "let:s#2",
+     "u": 2661058599
+    },
+    {
+     "seed": 7,
+     "key": "let:unused",
+     "u": 567276177
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 3207707207
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 3.478303909301758,
+      "scaleY": 3.478303909301758,
+      "seed": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-arithmetic",
+   "dsl": "search synth\nseed 4\nlet a = rand(1, 5) * 2 + 1\nnoise(scaleX: a).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "let:a/o0/o0",
+     "u": 1276872888
+    },
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 1403582698
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 5.378360748291016,
+      "seed": 99
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-partial",
+   "dsl": "search synth, filter\nseed 11\nlet n = noise(scaleX: 4)\nn(octaves: randInt(1, 3)).tint(alpha: rand()).write(o0)\nn().write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 11,
+     "key": "let:n/synth.noise@noise_1/octaves",
+     "u": 248366429
+    },
+    {
+     "seed": 11,
+     "key": "let:n/synth.noise@noise_1/seed/inherit",
+     "u": 2535522139
+    },
+    {
+     "seed": 11,
+     "key": "filter.tint@tint_1/alpha",
+     "u": 3998420832
+    },
+    {
+     "seed": 11,
+     "key": "let:n/synth.noise@noise_1/seed/inherit",
+     "u": 2535522139
+    },
+    {
+     "seed": 11,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 3416163684
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "octaves": 3,
+      "seed": 40
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.9309548735618591
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 40
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 85
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-kinds-counted-apart",
+   "dsl": "search synth\nseed 4\nlet a = noise(scaleX: 3)\nlet a = rand(1, 9)\nlet a = noise(scaleY: 5)\nlet b = rand(2, 3)\nlet b = rand(2, 3)\nnoise(scaleX: b).write(o0)\na().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "let:a",
+     "u": 3161276956
+    },
+    {
+     "seed": 4,
+     "key": "let:b",
+     "u": 1733463319
+    },
+    {
+     "seed": 4,
+     "key": "let:b#2",
+     "u": 3042112969
+    },
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 850758474
+    },
+    {
+     "seed": 4,
+     "key": "let:a#2/synth.noise@noise_2/seed/inherit",
+     "u": 3123608835
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.708297073841095,
+      "seed": 75
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 36
+     }
+    }
+   ]
+  },
+  {
+   "name": "alias",
+   "dsl": "search synth\nseed 4\nlet x = noise\nx(scaleX: rand(1, 9)).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 4185534732
+    },
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 1403582698
+    },
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 3121475603
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 8.796165943145752,
+      "seed": 99
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 4
+     }
+    }
+   ]
+  },
+  {
+   "name": "effect-values",
+   "dsl": "search synth, mixer\nseed 3\nsolid(color: randColor()).blendMode(tex: noise(scaleX: rand(1, 9)), mix: rand(-50, 50)).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.solid@solid_1/color",
+     "u": 492269862
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/scaleX",
+     "u": 1751506919
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 1702751371
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/mix",
+     "u": 2771293939
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {
+      "color": [
+       0.09411764705882353,
+       0.1450980392156863,
+       0.12549019607843137,
+       1
+      ]
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 4.262435436248779,
+      "seed": 72
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "mix": 14.52420949935913
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "nested-effect-values",
+   "dsl": "search synth, mixer\nseed 4\nsolid().blendMode(tex: solid().blendMode(tex: noise(scaleX: rand(1, 9))), mix: rand(0, 1)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex/e:mixer.blendMode/tex/e:synth.noise/scaleX",
+     "u": 4281169916
+    },
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex/e:mixer.blendMode/tex/e:synth.noise/seed/inherit",
+     "u": 775947095
+    },
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/mix",
+     "u": 3490307615
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 8.974299907684326,
+      "seed": 96
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "mix": 0.8126505613327026
+     }
+    }
+   ]
+  },
+  {
+   "name": "inherits-seed-field",
+   "dsl": "search synth, points, render\nseed 6\nnoise().pointsEmit().life().pointsRender().write(o0)\nnoise().pointsEmit().life(matrixSeed: 5).pointsRender().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 6,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 4143820871
+    },
+    {
+     "seed": 6,
+     "key": "render.pointsEmit@pointsEmit_1/seed/inherit",
+     "u": 1155640918
+    },
+    {
+     "seed": 6,
+     "key": "points.life@life_1/matrixSeed/inherit",
+     "u": 2852187514
+    },
+    {
+     "seed": 6,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 3736616138
+    },
+    {
+     "seed": 6,
+     "key": "render.pointsEmit@pointsEmit_2/seed/inherit",
+     "u": 2865131039
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 72
+     }
+    },
+    {
+     "op": "render.pointsEmit",
+     "values": {
+      "seed": 29
+     }
+    },
+    {
+     "op": "points.life",
+     "values": {
+      "matrixSeed": 176
+     }
+    },
+    {
+     "op": "render.pointsRender",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 39
+     }
+    },
+    {
+     "op": "render.pointsEmit",
+     "values": {
+      "seed": 5
+     }
+    },
+    {
+     "op": "points.life",
+     "values": {}
+    },
+    {
+     "op": "render.pointsRender",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "pick-effect-options",
+   "dsl": "search synth, mixer\nseed 3\nsolid().blendMode(tex: pick(noise(), solid())).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex",
+     "u": 2052234742
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 1702751371
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 72
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "blendTex": {
+       "kind": "temp",
+       "index": 1
+      }
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "pick-effect-option-left-out",
+   "dsl": "search synth, mixer\nseed 3\nsolid().blendMode(tex: pick(solid(), noise(scaleX: rand(1, 9)))).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex",
+     "u": 2052234742
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "blendTex": {
+       "kind": "temp",
+       "index": 1
+      }
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "value-let-chooses-effect",
+   "dsl": "search synth, mixer\nseed 3\nlet v = pick(noise(), solid())\nsolid().blendMode(tex: v).write(o0)\nsolid().blendMode(tex: v).write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 1702751371
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_2/tex/e:synth.noise/seed/inherit",
+     "u": 987286193
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 72
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 94
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "effect-let-values-counted-once",
+   "dsl": "search synth, mixer\nseed 3\nlet b = blendMode(tex: noise())\nsolid().b().write(o0)\nsolid().b().write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 3338504562
+    },
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 3338504562
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 63
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 63
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "effect-let-as-value",
+   "dsl": "search synth, mixer\nseed 3\nlet t = noise(scaleX: 3)\nsolid().blendMode(tex: t).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:t/synth.noise@noise_1/seed/inherit",
+     "u": 3288666147
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 48
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "choices-qualified",
+   "dsl": "search synth\nseed 2\nnoise(type: pick(choices(synth.noise, type))).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_1/type",
+     "u": 2041677881
+    },
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 482878500
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1,
+      "type": 11
+     }
+    }
+   ]
+  },
+  {
+   "name": "keyword-written-twice",
+   "dsl": "search synth\nseed 5\nnoise(scaleX: rand(1, 9), scaleX: 4).write(o0)\nnoise(scaleY: 4, scaleY: rand(1, 9)).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/scaleY",
+     "u": 738414131
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleY": 2.37540340423584,
+      "seed": 42
+     }
+    }
+   ]
+  },
+  {
+   "name": "midi-arguments",
+   "dsl": "search synth\nseed 5\nlet m = midi(1, randInt(0, 2), min: rand(1, 2), max: 50)\nnoise().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:m/k:mode",
+     "u": 2359430917
+    },
+    {
+     "seed": 5,
+     "key": "let:m/k:min",
+     "u": 179185645
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "pick-of-pick-effects",
+   "dsl": "search synth, mixer\nseed 4\nsolid().blendMode(tex: pick(pick(noise(), solid()), gradient())).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex/a0",
+     "u": 1566089424
+    },
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex",
+     "u": 2968924077
+    },
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.gradient/seed/inherit",
+     "u": 210040689
+    },
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 1403582698
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.gradient",
+     "values": {
+      "seed": 79
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "blendTex": {
+       "kind": "temp",
+       "index": 1
+      }
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 99
+     }
+    }
+   ]
+  },
+  {
+   "name": "pick-let-partial-option",
+   "dsl": "search synth, mixer\nseed 4\nlet t = noise(scaleX: 3)\nsolid().blendMode(tex: pick(t, solid())).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex",
+     "u": 2968924077
+    },
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 3121475603
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "blendTex": {
+       "kind": "temp",
+       "index": 1
+      }
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 4
+     }
+    }
+   ]
+  },
+  {
+   "name": "pick-value-let-option",
+   "dsl": "search synth, mixer\nseed 4\nlet v = pick(noise(), noise())\nsolid().blendMode(tex: pick(solid(), v)).write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "let:v",
+     "u": 2898419981
+    },
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex",
+     "u": 2968924077
+    },
+    {
+     "seed": 4,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 16037820
+    },
+    {
+     "seed": 4,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 1403582698
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 21
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "blendTex": {
+       "kind": "temp",
+       "index": 1
+      }
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 99
+     }
+    }
+   ]
+  },
+  {
+   "name": "value-let-picks-partials",
+   "dsl": "search synth, mixer\nseed 3\nlet t = noise(scaleX: 3)\nlet v = pick(t, t)\nsolid().blendMode(tex: v).write(o0)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:t/synth.noise@noise_1/seed/inherit",
+     "u": 3288666147
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 48
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "effect-let-keyword-twice",
+   "dsl": "search synth, mixer\nseed 3\nlet b = blendMode(tex: noise(scaleX: rand(1, 9)), tex: solid())\nsolid().b().write(o0)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "midi-positional-slots",
+   "dsl": "search synth\nseed 5\nlet m = midi(randInt(0, 2), channel: 1)\nlet n = midi(randInt(0, 2), rand(1, 2), channel: 1, mode: 0)\nlet a = audio(rand(0, 1), band: 0)\nlet k = midi(1, min: rand(1), min: 0.5)\nnoise().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:m/k:mode",
+     "u": 2359430917
+    },
+    {
+     "seed": 5,
+     "key": "let:n/k:min",
+     "u": 1750844762
+    },
+    {
+     "seed": 5,
+     "key": "let:n/k:max",
+     "u": 2478611628
+    },
+    {
+     "seed": 5,
+     "key": "let:a/k:min",
+     "u": 3074489106
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "picked-partial-keeps-its-binding",
+   "dsl": "search synth, mixer\nseed 3\nlet t = noise(scaleX: 3)\nlet v = pick(t, t)\nlet t = noise(scaleX: 5)\nsolid().blendMode(tex: v).write(o0)\nt().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:t/synth.noise@noise_1/seed/inherit",
+     "u": 3288666147
+    },
+    {
+     "seed": 3,
+     "key": "let:t#2/synth.noise@noise_2/seed/inherit",
+     "u": 3838363254
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 48
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 55
+     }
+    }
+   ]
+  },
+  {
+   "name": "nested-keyword-twice-in-effect-let",
+   "dsl": "search synth, mixer\nseed 3\nlet b = blendMode(tex: noise().blendMode(tex: noise(scaleX: rand(1, 2)), tex: solid()))\nsolid().b().write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 3338504562
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 63
+     }
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "midi-name-written-twice",
+   "dsl": "search synth\nseed 5\nlet m = midi(1, name: 3, name: \"x\", min: rand(0, 1))\nnoise().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:m/k:min",
+     "u": 179185645
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "picked-chain-element-keeps-binding",
+   "dsl": "search synth, mixer\nseed 3\nlet t = blendMode(tex: solid(), mix: 0.25)\nlet v = pick(noise().t(), solid().t())\nlet t = blendMode(tex: noise(), mix: 0.75)\nsolid().blendMode(tex: v).write(o0)\nnoise().t().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_3/tex/e:synth.noise/seed/inherit",
+     "u": 2402245746
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    },
+    {
+     "seed": 3,
+     "key": "let:t#2/mixer.blendMode@blendMode_2/tex/e:synth.noise/seed/inherit",
+     "u": 2312224676
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 47
+     }
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 77
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "picked-alias-keeps-binding",
+   "dsl": "search synth, mixer\nseed 3\nlet t = noise\nlet v = pick(t(scaleX: 2), t(scaleX: 3))\nlet t = solid\nsolid().blendMode(tex: v).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 1702751371
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 72
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "alias-in-effect-let",
+   "dsl": "search synth, mixer\nseed 3\nlet n = noise\nlet b = blendMode(tex: n(scaleX: rand(1, 2), scaleX: 3))\nsolid().b().write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 3338504562
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 63
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "effect-let-names-partial",
+   "dsl": "search synth, mixer\nseed 3\nlet u = noise(scaleX: 3)\nlet t = blendMode(tex: u)\nlet u = solid()\nnoise().t().write(o0)\nu().write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    },
+    {
+     "seed": 3,
+     "key": "let:u/synth.noise@noise_1/seed/inherit",
+     "u": 1718895119
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 1799847075
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 20
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 76
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-redeclares-own-alias",
+   "dsl": "search synth, mixer\nseed 3\nlet t = noise\nlet t = pick(t(scaleX: 2), solid())\nsolid().blendMode(tex: t).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:t",
+     "u": 1802387800
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 1702751371
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 72
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "let-redeclares-own-partial",
+   "dsl": "search synth, mixer\nseed 3\nlet t = noise(scaleX: 2)\nlet t = pick(t(), solid())\nsolid().blendMode(tex: t).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:t",
+     "u": 1802387800
+    },
+    {
+     "seed": 3,
+     "key": "let:t/synth.noise@noise_1/seed/inherit",
+     "u": 3288666147
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 48
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "element-seed-scopes",
+   "dsl": "search synth, mixer\nnoise(scaleX: rand(1, 9), _seed: 7).write(o0)\nsolid().blendMode(tex: noise(scaleX: rand(1, 9)), mix: rand(0, 1), _seed: 3).write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 7,
+     "key": "synth.noise/scaleX",
+     "u": 2432131928
+    },
+    {
+     "seed": 7,
+     "key": "synth.noise/seed/inherit",
+     "u": 3817018460
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode/tex/e:synth.noise/scaleX",
+     "u": 1129190316
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode/tex/e:synth.noise/seed/inherit",
+     "u": 933856408
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode/mix",
+     "u": 109092873
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 5.530198574066162,
+      "seed": 61
+     }
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 3.103280544281006,
+      "seed": 9
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "mix": 0.025400161743164062
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "element-seed-beside-directive",
+   "dsl": "search synth\nseed 5\nnoise(_seed: 7).write(o0)\nnoise(_seed: 7, seed: 4).write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 7,
+     "key": "synth.noise/seed/inherit",
+     "u": 3817018460
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 1149351468
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 61
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 69
+     }
+    }
+   ]
+  },
+  {
+   "name": "ids-and-clashes",
+   "dsl": "search synth, filter\nseed 5\nnoise(scaleX: rand(1, 9), _id: \"pond\").tint(alpha: rand(), _id: \"noise_2\").write(o0)\nnoise(scaleX: rand(1, 9)).write(o1)\nnoise(_id: \"pond\").write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@pond/scaleX",
+     "u": 3886715633
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@pond/seed/inherit",
+     "u": 715044608
+    },
+    {
+     "seed": 5,
+     "key": "filter.tint@noise_2/alpha",
+     "u": 3099109132
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2'/scaleX",
+     "u": 1517250333
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2'/seed/inherit",
+     "u": 830552130
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 1149351468
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 8.239571571350098,
+      "seed": 9
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.7215675711631775
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 3.826098918914795,
+      "seed": 31
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 69
+     }
+    }
+   ]
+  },
+  {
+   "name": "id-of-own-occurrence",
+   "dsl": "search synth\nseed 5\nnoise(_id: \"noise_1\").write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    }
+   ]
+  },
+  {
+   "name": "id-claimed-later",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nnoise(_id: \"noise_1\").write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1'/seed/inherit",
+     "u": 1113546063
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 1149351468
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 64
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 69
+     }
+    }
+   ]
+  },
+  {
+   "name": "id-on-effect-value",
+   "dsl": "search synth, mixer\nseed 5\nsolid().blendMode(tex: noise(scaleX: rand(1, 9), _id: \"inner\"), _id: \"mix\").write(o0)\nnoise(_id: \"inner\").write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "mixer.blendMode@mix/tex/e:synth.noise/scaleX",
+     "u": 1809695229
+    },
+    {
+     "seed": 5,
+     "key": "mixer.blendMode@mix/tex/e:synth.noise/seed/inherit",
+     "u": 3875441629
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 4.370819568634033,
+      "seed": 30
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-elements-with-ids",
+   "dsl": "search synth, mixer\nseed 5\nlet n = noise(scaleX: 3, _id: \"base\")\nn().write(o0)\nn(_id: \"other\").write(o1)\nnoise(_id: \"base\").write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:n/synth.noise@base/seed/inherit",
+     "u": 2567078582
+    },
+    {
+     "seed": 5,
+     "key": "let:n/synth.noise@other/seed/inherit",
+     "u": 163547700
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@base/seed/inherit",
+     "u": 782909581
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 83
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 82
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-element-with-seed",
+   "dsl": "search synth\nlet n = noise(_seed: 9)\nn(scaleX: rand(1, 9)).write(o0)\nn().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 9,
+     "key": "synth.noise/scaleX",
+     "u": 2208831088
+    },
+    {
+     "seed": 9,
+     "key": "synth.noise/seed/inherit",
+     "u": 2809781891
+    },
+    {
+     "seed": 9,
+     "key": "synth.noise/seed/inherit",
+     "u": 2809781891
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 5.1142683029174805,
+      "seed": 92
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 92
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-copies-chosen-effect",
+   "dsl": "search synth, mixer\nseed 3\nlet v = pick(noise(), solid())\nlet w = v\nsolid().blendMode(tex: w).write(o0)\nsolid().blendMode(tex: w).write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:w/synth.noise@noise_1/seed/inherit",
+     "u": 1331977800
+    },
+    {
+     "seed": 3,
+     "key": "let:w/synth.noise@noise_1/seed/inherit",
+     "u": 1331977800
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "effect-let-takes-chosen-effect",
+   "dsl": "search synth, mixer\nseed 3\nlet v = pick(noise(), solid())\nlet b = blendMode(tex: v)\nsolid().b().write(o0)\nsolid().b().write(o1)\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 3338504562
+    },
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 3338504562
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 63
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 63
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "value-let-kept-where-written",
+   "dsl": "search synth, mixer\nseed 3\nlet a = rand(1, 2)\nlet v = pick(noise(scaleX: a), solid())\nlet a = 9\nsolid().blendMode(tex: v).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:a",
+     "u": 3560878590
+    },
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 1702751371
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 1.8290815949440002,
+      "seed": 72
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "value-copy-kept-where-written",
+   "dsl": "search synth\nseed 3\nlet a = rand(1, 50)\nlet b = a\nlet a = 3\nnoise(scaleX: b).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:a",
+     "u": 3560878590
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 41.62499815225601,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "effect-let-value-kept",
+   "dsl": "search synth, mixer\nseed 3\nlet a = rand(0, 1)\nlet t = blendMode(tex: noise(), mix: a)\nlet a = 0.75\nsolid().t().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:a",
+     "u": 3560878590
+    },
+    {
+     "seed": 3,
+     "key": "let:t/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 2280198709
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 10
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "mix": 0.8290815949440002
+     }
+    }
+   ]
+  },
+  {
+   "name": "alias-follows-later-partial",
+   "dsl": "search synth, mixer\nseed 3\nlet n = noise\nlet noise = solid()\nsolid().blendMode(tex: n()).write(o0)\nrender(o0)",
+   "draws": [],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "alias-follows-later-partial-in-let",
+   "dsl": "search synth, mixer\nseed 3\nlet n = noise\nlet noise = noise(scaleX: 3)\nlet b = blendMode(tex: n())\nsolid().b().write(o0)\nsolid().b().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:noise/synth.noise@noise_1/seed/inherit",
+     "u": 3912106809
+    },
+    {
+     "seed": 3,
+     "key": "let:noise/synth.noise@noise_1/seed/inherit",
+     "u": 3912106809
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 10
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 10
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "statement-alias-keeps-effect",
+   "dsl": "search synth\nseed 5\nlet n = noise\nlet noise = noise(scaleX: 2)\nn().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    }
+   ]
+  },
+  {
+   "name": "statement-alias-keeps-effect-unseeded",
+   "dsl": "search synth\nlet n = noise\nlet noise = noise(scaleX: 7)\nn().write(o0)\nrender(o0)",
+   "draws": [],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "site-id-claimed-earlier",
+   "dsl": "search synth\nseed 5\nlet a = noise()\nnoise(_id: \"x\").write(o0)\na(_id: \"x\").write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@x/seed/inherit",
+     "u": 3871389758
+    },
+    {
+     "seed": 5,
+     "key": "let:a/synth.noise@noise_1/seed/inherit",
+     "u": 2872040356
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 59
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 57
+     }
+    }
+   ]
+  },
+  {
+   "name": "site-id-claims",
+   "dsl": "search synth\nseed 5\nlet a = noise()\na(_id: \"x\").write(o0)\nnoise(_id: \"x\").write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:a/synth.noise@x/seed/inherit",
+     "u": 4138090237
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 38
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    }
+   ]
+  },
+  {
+   "name": "site-id-inside-let-value",
+   "dsl": "search synth, mixer\nseed 5\nlet a = noise()\nlet b = blendMode(tex: a(_id: \"x\"))\nsolid().b().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:a/synth.noise@noise_1/seed/inherit",
+     "u": 2872040356
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 57
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "let-of-let-takes-own-id",
+   "dsl": "search synth\nseed 5\nlet a = noise(_id: \"x\")\nlet b = a(_id: \"y\")\nb().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:b/synth.noise@y/seed/inherit",
+     "u": 2545328550
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 51
+     }
+    }
+   ]
+  },
+  {
+   "name": "seed-written-twice",
+   "dsl": "search synth\nnoise(_seed: rand(0, 3), _seed: 4).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "synth.noise/seed/inherit",
+     "u": 2387955978
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 79
+     }
+    }
+   ]
+  },
+  {
+   "name": "seed-constant-expression",
+   "dsl": "search synth\nnoise(_seed: 2 + 1).write(o0)\nnoise(_seed: -0).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise/seed/inherit",
+     "u": 2962482192
+    },
+    {
+     "seed": 0,
+     "key": "synth.noise/seed/inherit",
+     "u": 1004395685
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 93
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 86
+     }
+    }
+   ]
+  },
+  {
+   "name": "copied-choice-of-partial",
+   "dsl": "search synth, mixer\nseed 3\nlet p = noise(scaleX: 2)\nlet v = pick(p(), p())\nlet w = v\nsolid().blendMode(tex: w).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:p/synth.noise@noise_1/seed/inherit",
+     "u": 1016674009
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 10
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "chosen-effect-nested-in-let",
+   "dsl": "search synth, mixer\nseed 3\nlet v = pick(noise(), noise())\nlet b = blendMode(tex: noise().blendMode(tex: v))\nsolid().b().write(o0)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:synth.noise/seed/inherit",
+     "u": 3338504562
+    },
+    {
+     "seed": 3,
+     "key": "let:b/mixer.blendMode@blendMode_1/tex/e:mixer.blendMode/tex/e:synth.noise/seed/inherit",
+     "u": 4224985869
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 1799847075
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 63
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 70
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 76
+     }
+    }
+   ]
+  },
+  {
+   "name": "site-id-use-inside-let-value",
+   "dsl": "search synth, mixer\nseed 3\nlet b = noise(_id: \"x\")\nlet a = blendMode(tex: b(_id: \"y\"))\nsolid().a().write(o0)\nb().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:b/synth.noise@x/seed/inherit",
+     "u": 3265502533
+    },
+    {
+     "seed": 3,
+     "key": "let:b/synth.noise@x/seed/inherit",
+     "u": 3265502533
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 34
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 34
+     }
+    }
+   ]
+  },
+  {
+   "name": "copied-partial-advances-let-count",
+   "dsl": "search synth, mixer\nseed 3\nlet p = noise(scaleX: 2)\nlet v = pick(p(), p())\nlet w = v\nlet w = noise()\nw().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:w#2/synth.noise@noise_2/seed/inherit",
+     "u": 2520995691
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 92
+     }
+    }
+   ]
+  },
+  {
+   "name": "let-partial-inside-unused-let",
+   "dsl": "search synth, mixer\nlet b = noise(_id: \"x\")\nlet a = blendMode(tex: b())\nb().write(o0)\nrender(o0)",
+   "draws": [],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "let-partial-inside-replaced-let",
+   "dsl": "search synth, mixer\nlet b = noise(_id: \"x\")\nlet a = blendMode(tex: b())\nlet a = noise()\nb().write(o0)\na().write(o1)\nrender(o0)",
+   "draws": [],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "bare-partial-inside-let-used-once",
+   "dsl": "search synth, mixer\nseed 3\nlet b = noise(_id: \"x\")\nlet a = blendMode(tex: b)\nsolid().a().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:b/synth.noise@x/seed/inherit",
+     "u": 3265502533
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 34
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "dropped-keyword-partial-not-a-use",
+   "dsl": "search synth, mixer\nlet b = noise(_id: \"x\")\nlet a = blendMode(tex: solid().blendMode(tex: b(), tex: noise()))\nb().write(o0)\nrender(o0)",
+   "draws": [],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-maybe-stmt",
+   "dsl": "search synth, filter\nseed 5\nmaybe(0.5) {\n  noise(scaleX: rand(1, 9)).write(o0)\n}\nmaybe(0.9) {\n  noise().write(o1)\n}\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "maybe_1/decide",
+     "u": 2314005053
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/synth.noise@noise_1/scaleX",
+     "u": 1886470227
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/synth.noise@noise_1/seed/inherit",
+     "u": 1542312585
+    },
+    {
+     "seed": 5,
+     "key": "maybe_2/decide",
+     "u": 3986857540
+    },
+    {
+     "seed": 5,
+     "key": "maybe_2/synth.noise@noise_2/seed/inherit",
+     "u": 1988594536
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 1149351468
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 69
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-maybe-tail",
+   "dsl": "search synth, filter\nseed 5\nnoise().maybe(0.5) { .tint(alpha: rand()) }.write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/decide",
+     "u": 2314005053
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/filter.tint@tint_1/alpha",
+     "u": 1253767197
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use",
+   "dsl": "search synth, filter\nseed 5\npart edge {\n  let a = rand(0, 1)\n  .tint(alpha: a)\n}\nnoise().use(edge).write(o0)\nnoise().use(edge).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/let:a",
+     "u": 3419865156
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    },
+    {
+     "seed": 5,
+     "key": "use@use_2/let:a",
+     "u": 71935194
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.7962493896484375
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.016748666763305664
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-statement",
+   "dsl": "search synth\nseed 5\npart base {\n  noise(scaleX: rand(1, 9)).write(o0)\n}\nuse(base)\nnoise().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "use@use_1/synth.noise@noise_1/scaleX",
+     "u": 355599226
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 35639509
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 1.6623549461364746,
+      "seed": 10
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-args",
+   "dsl": "search synth, filter\nseed 5\npart edge {\n  let a = 0.5\n  .tint(alpha: a)\n}\nnoise().use(edge, a: rand()).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/arg:a",
+     "u": 164686089
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.038343966007232666
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-pick",
+   "dsl": "search synth, filter\nseed 5\npart a1 {\n  .tint(alpha: rand())\n}\npart a2 {\n  .tint(alpha: 0.5)\n}\nnoise().use(pick(a1, a2)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/part",
+     "u": 3262950331
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-use-seed",
+   "dsl": "search synth, filter\npart edge {\n  .tint(alpha: rand())\n}\nnoise().use(edge, _seed: 3).write(o0)\nnoise().use(edge, _seed: 3).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "part:edge/filter.tint@tint_1/alpha",
+     "u": 2276389994
+    },
+    {
+     "seed": 3,
+     "key": "part:edge/filter.tint@tint_1/alpha",
+     "u": 2276389994
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {}
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.5300133228302002
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {}
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.5300133228302002
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-id",
+   "dsl": "search synth, filter\nseed 5\npart edge {\n  .tint(alpha: rand())\n}\nnoise().use(edge, _id: \"e\").write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@e/filter.tint@tint_1/alpha",
+     "u": 3885456655
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.9046533703804016
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-maybe-lets-and-nesting",
+   "dsl": "search synth, filter\nseed 6\nmaybe(0.7) {\n  let a = rand(0, 1)\n  noise().tint(alpha: a).write(o0)\n  maybe(0.4) {\n    noise(scaleX: rand(1, 9)).write(o1)\n  }\n}\nnoise().write(o2)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 6,
+     "key": "maybe_1/decide",
+     "u": 2229673045
+    },
+    {
+     "seed": 6,
+     "key": "maybe_1/let:a",
+     "u": 1591473748
+    },
+    {
+     "seed": 6,
+     "key": "maybe_1/synth.noise@noise_1/seed/inherit",
+     "u": 3740993742
+    },
+    {
+     "seed": 6,
+     "key": "maybe_1/maybe_2/decide",
+     "u": 113145008
+    },
+    {
+     "seed": 6,
+     "key": "maybe_1/maybe_2/synth.noise@noise_2/scaleX",
+     "u": 2687808455
+    },
+    {
+     "seed": 6,
+     "key": "maybe_1/maybe_2/synth.noise@noise_2/seed/inherit",
+     "u": 884597794
+    },
+    {
+     "seed": 6,
+     "key": "synth.noise@noise_3/seed/inherit",
+     "u": 840983197
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 43
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.37054383754730225
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 6.006433010101318,
+      "seed": 95
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 98
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-maybe-random-probability",
+   "dsl": "search synth, filter\nseed 6\nmaybe(rand(0, 1)) {\n  noise().write(o0)\n}\nnoise().maybe(rand()) { .tint() }.write(o1)\nrender(o1)",
+   "draws": [
+    {
+     "seed": 6,
+     "key": "maybe_1/p",
+     "u": 2683347308
+    },
+    {
+     "seed": 6,
+     "key": "maybe_1/decide",
+     "u": 2229673045
+    },
+    {
+     "seed": 6,
+     "key": "maybe_1/synth.noise@noise_1/seed/inherit",
+     "u": 3740993742
+    },
+    {
+     "seed": 6,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 3736616138
+    },
+    {
+     "seed": 6,
+     "key": "maybe_2/p",
+     "u": 3557763522
+    },
+    {
+     "seed": 6,
+     "key": "maybe_2/decide",
+     "u": 3909527294
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 43
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 39
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-maybe-tail-untaken-keeps-chain",
+   "dsl": "search synth, filter\nseed 2\nnoise().maybe(0) { .tint(alpha: rand()) }.tint(alpha: 0.5).write(o0)\nnoise().maybe(1) { .tint(alpha: rand()) }.write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 482878500
+    },
+    {
+     "seed": 2,
+     "key": "maybe_1/decide",
+     "u": 3873977114
+    },
+    {
+     "seed": 2,
+     "key": "maybe_1/filter.tint@tint_1/alpha",
+     "u": 430373231
+    },
+    {
+     "seed": 2,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 312441283
+    },
+    {
+     "seed": 2,
+     "key": "maybe_2/decide",
+     "u": 309086318
+    },
+    {
+     "seed": 2,
+     "key": "maybe_2/filter.tint@tint_3/alpha",
+     "u": 1165845794
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.2714446187019348
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-nested-parts",
+   "dsl": "search synth, filter\nseed 5\npart inner {\n  .tint(alpha: rand())\n}\npart outer {\n  .use(inner)\n  .tint(alpha: rand())\n}\nnoise().use(outer).use(inner).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/use@use_1/filter.tint@tint_1/alpha",
+     "u": 817534147
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/filter.tint@tint_1/alpha",
+     "u": 1340184271
+    },
+    {
+     "seed": 5,
+     "key": "use@use_2/filter.tint@tint_1/alpha",
+     "u": 176009928
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.19034695625305176
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.3120359182357788
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.04098045825958252
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-outer-let-in-part",
+   "dsl": "search synth, filter\nseed 5\nlet t = tint(alpha: 0.5)\npart p {\n  .t()\n}\nnoise().use(p).write(o0)\nnoise().t().write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-use-args-and-lets",
+   "dsl": "search synth, filter\nseed 5\npart edge {\n  let a = rand(0, 1)\n  let b = 0.25\n  .tint(alpha: a).tint(alpha: b)\n}\nnoise().use(edge, b: rand(0, 1)).write(o0)\nnoise().use(edge, a: 0.5, b: 0.75).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/arg:b",
+     "u": 165096227
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/let:a",
+     "u": 3419865156
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 86030841
+    },
+    {
+     "seed": 5,
+     "key": "use@use_2/let:a",
+     "u": 71935194
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.7962493896484375
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.03843945264816284
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 42
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.5
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.75
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-seed-and-id-inherit",
+   "dsl": "search synth, filter\nseed 5\npart gen {\n  noise(scaleX: rand(1, 9)).write(o0)\n}\nuse(gen, _seed: 9)\nuse(gen, _id: \"g\")\nuse(gen)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 9,
+     "key": "part:gen/synth.noise@noise_1/scaleX",
+     "u": 3732337474
+    },
+    {
+     "seed": 9,
+     "key": "part:gen/synth.noise@noise_1/seed/inherit",
+     "u": 2223621698
+    },
+    {
+     "seed": 5,
+     "key": "use@g/synth.noise@noise_1/scaleX",
+     "u": 3269185875
+    },
+    {
+     "seed": 5,
+     "key": "use@g/synth.noise@noise_1/seed/inherit",
+     "u": 2569768549
+    },
+    {
+     "seed": 5,
+     "key": "use@use_3/synth.noise@noise_1/scaleX",
+     "u": 3497823522
+    },
+    {
+     "seed": 5,
+     "key": "use@use_3/synth.noise@noise_1/seed/inherit",
+     "u": 999989509
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.952020168304443,
+      "seed": 99
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.0893330574035645,
+      "seed": 50
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.515203952789307,
+      "seed": 10
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-part-ids-naming-body",
+   "dsl": "search synth, filter\nseed 5\npart p {\n  .tint(alpha: rand(), _id: \"tint_1\")\n  .tint(alpha: rand())\n}\nnoise(_id: \"tint_1\").use(p, _id: \"u\").write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@tint_1/seed/inherit",
+     "u": 48925361
+    },
+    {
+     "seed": 5,
+     "key": "use@u/filter.tint@tint_1/alpha",
+     "u": 2083422399
+    },
+    {
+     "seed": 5,
+     "key": "use@u/filter.tint@tint_2/alpha",
+     "u": 1522608721
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 62
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.48508453369140625
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.35450994968414307
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-statement-part-with-maybe",
+   "dsl": "search synth, filter\nseed 8\npart scene {\n  let s = rand(1, 9)\n  noise(scaleX: s).write(o0)\n  maybe(0.5) {\n    noise(scaleY: s).write(o1)\n  }\n}\nuse(scene)\nuse(scene)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 8,
+     "key": "use@use_1/let:s",
+     "u": 3627871700
+    },
+    {
+     "seed": 8,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 1471720663
+    },
+    {
+     "seed": 8,
+     "key": "use@use_1/maybe_1/decide",
+     "u": 672935076
+    },
+    {
+     "seed": 8,
+     "key": "use@use_1/maybe_1/synth.noise@noise_2/seed/inherit",
+     "u": 1745004442
+    },
+    {
+     "seed": 8,
+     "key": "use@use_2/let:s",
+     "u": 3644208477
+    },
+    {
+     "seed": 8,
+     "key": "use@use_2/synth.noise@noise_1/seed/inherit",
+     "u": 3306374953
+    },
+    {
+     "seed": 8,
+     "key": "use@use_2/maybe_1/decide",
+     "u": 3131651236
+    },
+    {
+     "seed": 8,
+     "key": "use@use_2/maybe_1/synth.noise@noise_2/seed/inherit",
+     "u": 3490817858
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.757437229156494,
+      "seed": 64
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleY": 7.757437229156494,
+      "seed": 43
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.787867069244385,
+      "seed": 54
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-pick-statement",
+   "dsl": "search synth\nseed 4\npart a1 {\n  noise(scaleX: rand(1, 9)).write(o0)\n}\npart a2 {\n  noise(scaleY: rand(1, 9)).write(o0)\n}\nuse(pick(a1, a2))\nuse(pick(a1, a2))\nrender(o0)",
+   "draws": [
+    {
+     "seed": 4,
+     "key": "use@use_1/part",
+     "u": 2989255340
+    },
+    {
+     "seed": 4,
+     "key": "use@use_1/synth.noise@noise_1/scaleX",
+     "u": 266204877
+    },
+    {
+     "seed": 4,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 952385644
+    },
+    {
+     "seed": 4,
+     "key": "use@use_2/part",
+     "u": 2733814388
+    },
+    {
+     "seed": 4,
+     "key": "use@use_2/synth.noise@noise_1/scaleX",
+     "u": 3277774463
+    },
+    {
+     "seed": 4,
+     "key": "use@use_2/synth.noise@noise_1/seed/inherit",
+     "u": 58644814
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 1.495844841003418,
+      "seed": 45
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.105330467224121,
+      "seed": 15
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-arg-names-outer-let",
+   "dsl": "search synth, filter\nseed 5\nlet x = 0.3\npart p {\n  let x = 0.9\n  let a = 0.5\n  .tint(alpha: a)\n}\nnoise().use(p, a: x).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-arg-same-name",
+   "dsl": "search synth, filter\nseed 5\nlet a = 0.3\npart p {\n  let a = 0.5\n  .tint(alpha: a)\n}\nnoise().use(p, a: a).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.3
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-maybe-let-shadows-outer",
+   "dsl": "search synth, filter\nseed 5\nlet a = rand(0, 1)\nmaybe(1) {\n  let a = rand(0, 1)\n  noise().tint(alpha: a).write(o0)\n}\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "let:a",
+     "u": 1392260322
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/decide",
+     "u": 2314005053
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/let:a",
+     "u": 1443805040
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/synth.noise@noise_1/seed/inherit",
+     "u": 1542312585
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 86
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.3361620306968689
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-part-let-continues-across-dot",
+   "dsl": "search synth, filter\nseed 5\npart p {\n  let t = tint(alpha: 0.2)\n  .tint(alpha: 0.7)\n}\nnoise().use(p).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-chain-part-with-plain-chain",
+   "dsl": "search synth, filter\nseed 5\npart p {\n  tint(alpha: rand(0, 1))\n}\nnoise().use(p).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/filter.tint@tint_1/alpha",
+     "u": 1340184271
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.3120359182357788
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-chain-part-with-use-statement",
+   "dsl": "search synth, filter\nseed 5\npart q {\n  .tint(alpha: rand(0, 1))\n}\npart p {\n  use(q)\n}\nnoise().use(p).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/use@use_1/filter.tint@tint_1/alpha",
+     "u": 817534147
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.19034695625305176
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-nested-use-with-id",
+   "dsl": "search synth, filter\nseed 5\npart inner {\n  .tint(alpha: rand(0, 1))\n}\npart outer {\n  .use(inner, _id: \"x\")\n}\nnoise().use(outer).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/use@x/filter.tint@tint_1/alpha",
+     "u": 4240370942
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.987288236618042
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-unused-let-id-in-part",
+   "dsl": "search synth, filter\nseed 5\npart p {\n  let t = tint(_id: \"t\")\n  .tint()\n}\nnoise().use(p).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-use-supplies-generator",
+   "dsl": "search synth, filter\nseed 5\npart g {\n  .noise(scaleX: rand(1, 9))\n}\nuse(g).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "use@use_1/synth.noise@noise_1/scaleX",
+     "u": 355599226
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 35639509
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 1.6623549461364746,
+      "seed": 10
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-named-before-part",
+   "dsl": "search synth, filter\nseed 5\npart p {\n  let a = 1\n  .tint()\n}\nnoise().use(a: 1, p).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-unused-chain-let-shifts-names",
+   "dsl": "search synth, filter\nseed 3\nlet t = noise().tint()\nnoise().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-arg-names-effect-let",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet n = noise(scaleX: 2)\npart p {\n  let t = 1\n  noise().blendMode(tex: t).write(o0)\n}\nuse(p, t: n)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 3645161470
+    },
+    {
+     "seed": 3,
+     "key": "use@use_1/outer/let:n/synth.noise@noise_1/seed/inherit",
+     "u": 3451225161
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 71
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 62
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-read-id-in-part",
+   "dsl": "search synth, filter\nseed 3\npart q {\n  read(o1, _id: \"r\").tint(alpha: rand(0, 1)).write(o2)\n}\nnoise().write(o1)\nuse(q)\nrender(o2)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    },
+    {
+     "seed": 3,
+     "key": "use@use_1/filter.tint@tint_1/alpha",
+     "u": 3088011276
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.7189836502075195
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-osc-let-chain-unused",
+   "dsl": "search synth, filter\nseed 3\npart p {\n  let c = osc(type: sine, min: 0.1, max: 0.4)\n  .tint(alpha: 0.3)\n}\nnoise().use(p).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-osc-chain-let-unused-top",
+   "dsl": "search synth, filter\nseed 3\nlet c = osc().tint()\nnoise(scaleX: rand(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 936139365
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.7436952590942383,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-instances-rebind-use-args",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet n = noise(scaleX: 2)\nlet m = gradient()\npart p {\n  let t = 1\n  let w = blendMode(tex: t)\n  noise().w().write(o0)\n}\nuse(p, t: n)\nuse(p, t: m)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 3645161470
+    },
+    {
+     "seed": 3,
+     "key": "use@use_1/outer/let:n/synth.noise@noise_1/seed/inherit",
+     "u": 3451225161
+    },
+    {
+     "seed": 3,
+     "key": "use@use_2/synth.noise@noise_1/seed/inherit",
+     "u": 2962587196
+    },
+    {
+     "seed": 3,
+     "key": "use@use_2/outer/let:m/synth.gradient@gradient_1/seed/inherit",
+     "u": 1923501272
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 71
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 62
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 97
+     }
+    },
+    {
+     "op": "synth.gradient",
+     "values": {
+      "seed": 5
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-instances-rebind-values",
+   "dsl": "search synth\nseed 3\npart p {\n  let t = 1\n  let w = noise(scaleX: t)\n  w().write(o0)\n}\nuse(p, t: 2)\nuse(p, t: 3)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/let:w/synth.noise@noise_1/seed/inherit",
+     "u": 390189907
+    },
+    {
+     "seed": 3,
+     "key": "use@use_2/let:w/synth.noise@noise_1/seed/inherit",
+     "u": 2904096367
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2,
+      "seed": 8
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 3,
+      "seed": 68
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-instances-own-partials",
+   "dsl": "search synth, mixer\nseed 3\npart p {\n  let t = gradient()\n  let w = blendMode(tex: t)\n  noise().w().write(o0)\n}\nuse(p)\nuse(p)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 3645161470
+    },
+    {
+     "seed": 3,
+     "key": "use@use_1/let:t/synth.gradient@gradient_1/seed/inherit",
+     "u": 2525178966
+    },
+    {
+     "seed": 3,
+     "key": "use@use_2/synth.noise@noise_1/seed/inherit",
+     "u": 2962587196
+    },
+    {
+     "seed": 3,
+     "key": "use@use_2/let:t/synth.gradient@gradient_1/seed/inherit",
+     "u": 2476282439
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 71
+     }
+    },
+    {
+     "op": "synth.gradient",
+     "values": {
+      "seed": 95
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 97
+     }
+    },
+    {
+     "op": "synth.gradient",
+     "values": {
+      "seed": 92
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "part-chain-let-with-random-use",
+   "dsl": "search synth, filter\nseed 3\npart p {\n  let a = 1\n  .tint(alpha: a)\n}\nlet t = noise().use(p, a: rand(0, 1))\nnoise(scaleX: rand(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/scaleX",
+     "u": 2884694046
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 6.373161315917969,
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-use-arg-unread-chain-let",
+   "dsl": "search synth, filter\nseed 3\nlet n = noise().tint()\npart p {\n  let t = 1\n  noise().write(o0)\n}\nuse(p, t: n)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/synth.noise@noise_1/seed/inherit",
+     "u": 3645161470
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 71
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-read-chain-let-counted",
+   "dsl": "search synth, filter\nseed 3\nlet t = read(o1).tint()\nnoise().tint(alpha: rand(0, 1)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    },
+    {
+     "seed": 3,
+     "key": "filter.tint@tint_2/alpha",
+     "u": 3383292207
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.7877340912818909
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-read-chain-let-picked",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet t = read(o1).tint()\nnoise().blendMode(tex: pick(t, t)).tint(alpha: rand(0, 1)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    },
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex",
+     "u": 2052234742
+    },
+    {
+     "seed": 3,
+     "key": "filter.tint@tint_2/alpha",
+     "u": 3383292207
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "blendTex": {
+       "kind": "temp",
+       "index": 2
+      }
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.7877340912818909
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-chain-let-name-in-use-arg",
+   "dsl": "search synth, filter\nseed 3\npart p {\n  let x = 1\n  .tint()\n}\nlet a = 0.5\nlet a = noise().use(p, x: a)\nnoise(scaleX: rand(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/scaleX",
+     "u": 2884694046
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 6.373161315917969,
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-chain-let-name-in-subchain",
+   "dsl": "search synth, filter\nseed 3\nlet a = 0.5\nlet a = noise().subchain(name: \"s\") { .tint(alpha: a) }\nnoise(scaleX: rand(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/scaleX",
+     "u": 2884694046
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 6.373161315917969,
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-chain-let-name-in-array",
+   "dsl": "search synth, filter\nseed 3\nlet t = noise().tint(color: [t, 1, 1])\nnoise(scaleX: rand(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/scaleX",
+     "u": 2884694046
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 6.373161315917969,
+      "seed": 37
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-read-chain-let-subchain",
+   "dsl": "search synth, filter\nseed 3\nlet t = read(o1).subchain(name: \"a\") { .tint(alpha: rand(0, 1)) }\nnoise().tint(alpha: rand(0, 1)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    },
+    {
+     "seed": 3,
+     "key": "filter.tint@tint_1/alpha",
+     "u": 1393442263
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.3244360089302063
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-osc-chain-let-random-args",
+   "dsl": "search synth, filter\nseed 3\nlet c = osc(type: sine, min: rand(0, 1)).tint()\nnoise(scaleX: rand(1, 9)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 936139365
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.7436952590942383,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-chain-let-headed-by-use",
+   "dsl": "search synth, filter\nseed 3\npart p {\n  let a = 1\n  .tint(alpha: a)\n}\nlet t = use(p, a: rand(0, 1)).tint()\nnoise().tint(alpha: rand(0, 1)).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    },
+    {
+     "seed": 3,
+     "key": "filter.tint@tint_2/alpha",
+     "u": 3383292207
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.7877340912818909
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-bare-use-let-then-value-let",
+   "dsl": "search synth, filter\nseed 3\npart p {\n  .tint()\n}\nlet t = use(p)\nlet t = rand(1, 9)\nnoise(scaleX: t).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:t",
+     "u": 1802387800
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 4.357208728790283,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "part-read-chain-let-then-value-let",
+   "dsl": "search synth, filter\nseed 3\nlet t = read(o1).subchain(name: \"s\") { .tint(alpha: rand(0, 1)) }\nlet t = rand(1, 9)\nnoise(scaleX: t).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:t",
+     "u": 1802387800
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 4.357208728790283,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "if-branches-draw",
+   "dsl": "search synth, filter\nseed 5\nif (chance(0.5)) {\n  noise(scaleX: rand(1, 9)).write(o0)\n} elif (chance(rand())) {\n  noise(scaleY: rand(1, 9)).write(o0)\n} else {\n  noise().tint(alpha: rand()).write(o0)\n}\nnoise().write(o1)\nrender(o1)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "if_1/cond0",
+     "u": 3298966832
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/scaleX",
+     "u": 1955101967
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/seed/inherit",
+     "u": 442765804
+    },
+    {
+     "seed": 5,
+     "key": "if_1/cond1/k:p",
+     "u": 2881049884
+    },
+    {
+     "seed": 5,
+     "key": "if_1/cond1",
+     "u": 3457826180
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b1/synth.noise@noise_2/scaleY",
+     "u": 1628831357
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b1/synth.noise@noise_2/seed/inherit",
+     "u": 2707280032
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b2/synth.noise@noise_3/seed/inherit",
+     "u": 2561741743
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b2/filter.tint@tint_1/alpha",
+     "u": 2067480784
+    },
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_4/seed/inherit",
+     "u": 3337761400
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 4.641661167144775,
+      "seed": 5
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleY": 4.033934593200684,
+      "seed": 33
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 44
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {
+      "alpha": 0.4813728332519531
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "if-plain-condition",
+   "dsl": "search synth\nseed 5\nif (true) {\n  noise(scaleX: rand(1, 9)).write(o0)\n}\nif (false) {\n  noise().write(o1)\n}\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/scaleX",
+     "u": 1955101967
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/seed/inherit",
+     "u": 442765804
+    },
+    {
+     "seed": 5,
+     "key": "if_2/b0/synth.noise@noise_2/seed/inherit",
+     "u": 4071354967
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 4.641661167144775,
+      "seed": 5
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 68
+     }
+    }
+   ]
+  },
+  {
+   "name": "if-nested-and-in-maybe",
+   "dsl": "search synth\nseed 5\nmaybe(0.5) {\n  if (chance(0.3)) {\n    if (true) {\n      noise(scaleX: rand(1, 9)).write(o0)\n    }\n  }\n}\nif (randInt(0, 1)) {\n  noise().write(o1)\n}\nrender(o1)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "maybe_1/decide",
+     "u": 2314005053
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/if_1/cond0",
+     "u": 1359905345
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/if_1/b0/if_2/b0/synth.noise@noise_1/scaleX",
+     "u": 490910591
+    },
+    {
+     "seed": 5,
+     "key": "maybe_1/if_1/b0/if_2/b0/synth.noise@noise_1/seed/inherit",
+     "u": 3016340183
+    },
+    {
+     "seed": 5,
+     "key": "if_3/cond0",
+     "u": 441292969
+    },
+    {
+     "seed": 5,
+     "key": "if_3/b0/synth.noise@noise_2/seed/inherit",
+     "u": 2738643920
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 21
+     }
+    }
+   ]
+  },
+  {
+   "name": "if-in-part-instances",
+   "dsl": "search synth\nseed 5\npart scene {\n  if (chance(0.5)) {\n    noise(scaleX: rand(1, 9)).write(o0)\n  }\n}\nuse(scene)\nuse(scene)\nif (true) {\n  noise().write(o1)\n}\nrender(o1)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "use@use_1/if_1/cond0",
+     "u": 4204938744
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/if_1/b0/synth.noise@noise_1/scaleX",
+     "u": 712997331
+    },
+    {
+     "seed": 5,
+     "key": "use@use_1/if_1/b0/synth.noise@noise_1/seed/inherit",
+     "u": 1593218089
+    },
+    {
+     "seed": 5,
+     "key": "use@use_2/if_1/cond0",
+     "u": 1308706949
+    },
+    {
+     "seed": 5,
+     "key": "use@use_2/if_1/b0/synth.noise@noise_1/scaleX",
+     "u": 1176845570
+    },
+    {
+     "seed": 5,
+     "key": "use@use_2/if_1/b0/synth.noise@noise_1/seed/inherit",
+     "u": 2655545963
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/seed/inherit",
+     "u": 442765804
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.3280606269836426,
+      "seed": 90
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 3.1920456886291504,
+      "seed": 64
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "if-break-continue-return",
+   "dsl": "search synth\nseed 5\nif (true) {\n  noise(scaleX: rand(1, 9)).write(o0)\n  break\n}\ncontinue\nreturn\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/scaleX",
+     "u": 1955101967
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/seed/inherit",
+     "u": 442765804
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 4.641661167144775,
+      "seed": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "if-only-writes-in-branch",
+   "dsl": "search synth\nseed 5\nif (true) {\n  noise().write(o0)\n}",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_1/seed/inherit",
+     "u": 442765804
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 5
+     }
+    }
+   ]
+  },
+  {
+   "name": "return-true",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nreturn true",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "return-parenthesized",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nreturn (1)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "return-then-if",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nreturn\nif (true) {\n  noise().write(o1)\n}\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_2/seed/inherit",
+     "u": 3128439175
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 76
+     }
+    }
+   ]
+  },
+  {
+   "name": "condition-reads-state",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nif (time) {\n  noise(scaleX: rand(1, 9)).write(o1)\n}\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_2/scaleX",
+     "u": 3236937862
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_2/seed/inherit",
+     "u": 3128439175
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.029266357421875,
+      "seed": 76
+     }
+    }
+   ]
+  },
+  {
+   "name": "return-unknown-name",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nreturn foo\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "nested-unknown-names",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nif (vec2(foo, 1)) {\n  noise(scaleX: rand(1, 9)).write(o1)\n}\nreturn [foo]\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_2/scaleX",
+     "u": 3236937862
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_2/seed/inherit",
+     "u": 3128439175
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.029266357421875,
+      "seed": 76
+     }
+    }
+   ]
+  },
+  {
+   "name": "condition-reference-names",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nif (vol0) {\n  noise(scaleX: rand(1, 9)).write(o1)\n}\nif (s5) {\n  noise().write(o2)\n}\nreturn mesh0\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_2/scaleX",
+     "u": 3236937862
+    },
+    {
+     "seed": 5,
+     "key": "if_1/b0/synth.noise@noise_2/seed/inherit",
+     "u": 3128439175
+    },
+    {
+     "seed": 5,
+     "key": "if_2/b0/synth.noise@noise_3/seed/inherit",
+     "u": 3080936826
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 7.029266357421875,
+      "seed": 76
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 27
+     }
+    }
+   ]
+  },
+  {
+   "name": "return-boolean-with-random",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nreturn [rand(0, 1) + true]\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "return-member-output-ref",
+   "dsl": "search synth\nseed 5\nnoise().write(o0)\nreturn foo.o1\nrender(o0)",
+   "draws": [
+    {
+     "seed": 5,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 2245215583
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 84
+     }
+    }
+   ]
+  },
+  {
+   "name": "if-unary-plus-chance",
+   "dsl": "search synth, filter\nseed 3\nnoise().write(o0)\nif (+chance(0.5)) {\n  noise().write(o1)\n}\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    },
+    {
+     "seed": 3,
+     "key": "if_1/cond0",
+     "u": 145157069
+    },
+    {
+     "seed": 3,
+     "key": "if_1/b0/synth.noise@noise_2/seed/inherit",
+     "u": 2807768556
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 12
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 57
+     }
+    }
+   ]
+  },
+  {
+   "name": "GAP-051-compound-effect-let-as-texture",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet t = noise().tint()\nnoise(scaleX: rand(1, 9)).blendMode(tex: t).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/scaleX",
+     "u": 2884694046
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_2/seed/inherit",
+     "u": 1816131536
+    },
+    {
+     "seed": 3,
+     "key": "let:t/synth.noise@noise_1/seed/inherit",
+     "u": 3288666147
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 6.373161315917969,
+      "seed": 37
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 48
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "GAP-051-copy-let-with-use-as-texture",
+   "dsl": "search synth, filter, mixer\nseed 3\npart p {\n  .tint()\n}\nlet t = noise().use(p)\nlet u = t\nsolid().blendMode(tex: pick(u, noise())).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "mixer.blendMode@blendMode_1/tex",
+     "u": 2052234742
+    },
+    {
+     "seed": 3,
+     "key": "let:t/synth.noise@noise_1/seed/inherit",
+     "u": 3288666147
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 48
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {
+      "blendTex": {
+       "kind": "temp",
+       "index": 2
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "GAP-051-copy-chosen-chain-as-texture",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet v = pick(noise(scaleX: 3).tint(), solid())\nlet w = v\nsolid().blendMode(tex: w).write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "let:w/synth.noise@noise_1/seed/inherit",
+     "u": 1331977800
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 1
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "GAP-052-literal-effect-use-override",
+   "dsl": "search synth, filter\nseed 3\npart p {\n  let e = noise()\n  e().write(o0)\n}\nuse(p, e: noise(scaleX: 3))\nnoise(scaleX: rand(1, 9)).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/let:e/synth.noise@noise_1/seed/inherit",
+     "u": 180264044
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 936139365
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 45
+     }
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.7436952590942383,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "GAP-052-chain-use-override-as-texture",
+   "dsl": "search synth, filter, mixer\nseed 3\npart p {\n  let e = noise()\n  solid().blendMode(tex: e).write(o0)\n}\nuse(p, e: noise(scaleX: 3).tint())\nnoise(scaleX: rand(1, 9)).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/let:e/synth.noise@noise_1/seed/inherit",
+     "u": 180264044
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 936139365
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 45
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.7436952590942383,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "GAP-053-call-chosen-effect",
+   "dsl": "search synth, filter\nseed 3\nlet v = pick(noise(scaleX: 3), solid())\nv().tint().write(o0)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise/seed/inherit",
+     "u": 3239126817
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 18
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "GAP-054-chosen-effect-use-override-inherits-seed",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet v = pick(noise(scaleX: 3), solid())\npart p {\n  let t = 1\n  solid().blendMode(tex: t).write(o0)\n}\nuse(p, t: v)\nnoise(scaleX: rand(1, 9)).write(o1)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "use@use_1/let:t/synth.noise@noise_1/seed/inherit",
+     "u": 3405289972
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/scaleX",
+     "u": 936139365
+    },
+    {
+     "seed": 3,
+     "key": "synth.noise@noise_1/seed/inherit",
+     "u": 221463811
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 73
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleX": 2.7436952590942383,
+      "seed": 12
+     }
+    }
+   ]
+  },
+  {
+   "name": "GAP-054-outer-partial-override-chosen-as-texture",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet a = noise()\nlet v = pick(a, solid())\npart p {\n  let t = 1\n  solid().blendMode(tex: t).write(o0)\n}\nuse(p, t: v)\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "let:v",
+     "u": 832950976
+    },
+    {
+     "seed": 3,
+     "key": "use@use_1/outer/let:a/synth.noise@noise_1/seed/inherit",
+     "u": 3113536675
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 76
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "GAP-052-outer-partial-override-call",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet a = noise()\npart p {\n  let e = noise()\n  e().write(o0)\n}\nuse(p, e: a())\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/outer/let:a/synth.noise@noise_1/seed/inherit",
+     "u": 3113536675
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 76
+     }
+    }
+   ]
+  },
+  {
+   "name": "GAP-052-outer-partial-override-merged-argument",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet a = noise()\npart p {\n  let e = 1\n  solid().blendMode(tex: e).write(o0)\n}\nuse(p, e: a(scaleY: rand(1, 9)))\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/outer/let:a/synth.noise@noise_1/scaleY",
+     "u": 516594538
+    },
+    {
+     "seed": 3,
+     "key": "use@use_1/outer/let:a/synth.noise@noise_1/seed/inherit",
+     "u": 3113536675
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "scaleY": 1.9622321128845215,
+      "seed": 76
+     }
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "GAP-052-outer-partial-override-compound-texture",
+   "dsl": "search synth, filter, mixer\nseed 3\nlet a = noise()\npart p {\n  let e = 1\n  solid().blendMode(tex: e).write(o0)\n}\nuse(p, e: a().tint())\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/outer/let:a/synth.noise@noise_1/seed/inherit",
+     "u": 3113536675
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.solid",
+     "values": {}
+    },
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 76
+     }
+    },
+    {
+     "op": "filter.tint",
+     "values": {}
+    },
+    {
+     "op": "mixer.blendMode",
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "GAP-052-outer-effect-alias-override-call",
+   "dsl": "search synth\nseed 3\nlet a = noise\npart p {\n  let e = noise()\n  e().write(o0)\n}\nuse(p, e: a())\nrender(o0)",
+   "draws": [
+    {
+     "seed": 3,
+     "key": "use@use_1/let:e/synth.noise@noise_1/seed/inherit",
+     "u": 180264044
+    }
+   ],
+   "elements": [
+    {
+     "op": "synth.noise",
+     "values": {
+      "seed": 45
+     }
+    }
+   ]
+  }
+ ]
+}

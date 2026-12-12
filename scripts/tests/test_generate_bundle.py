@@ -258,6 +258,48 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(effect["paramNames"], ["offset", "gain"])
             self.assertNotIn("paramAliases", effect)
 
+    def test_choice_order_preserves_menu_order_and_rejects_non_permutations(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = fixture_source(root)
+            metadata = json.loads((source / "metadata.json").read_text())
+            metadata["effects"]["synth/test"]["params"]["gain"]["choices"] = {
+                "more:": None, "z": 0, "a": 1
+            }
+            (source / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+            path = source / "param-contract.json"
+            contract = json.loads(path.read_text())
+            order = {"gain": ["z", "a"]}
+            contract["effects"]["synth/test"]["choiceOrder"] = order
+            path.write_text(json.dumps(contract), encoding="utf-8")
+            generate_bundle(source, root / "out")
+            effect = json.loads((root / "out/catalog.json").read_text())["effects"]["synth/test"]
+            self.assertEqual(effect["params"]["gain"]["choiceOrder"], ["z", "a"])
+            for bad in [["z"], ["a", "a"], ["z", "a", "more:"], ["z", "unknown"]]:
+                order["gain"] = bad
+                path.write_text(json.dumps(contract), encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "choice order"):
+                    generate_bundle(source, root / "out")
+
+    def test_migration_draw_keys_require_known_parameters_and_a_valid_origin(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = fixture_source(root)
+            path = source / "param-contract.json"
+            contract = json.loads(path.read_text())
+            entry = {"operation": "synth.old", "split": False, "parameters": {"gain": "level"}}
+            keys = {"default": entry}
+            contract["effects"]["synth/test"]["drawKeys"] = keys
+            path.write_text(json.dumps(contract), encoding="utf-8")
+            generate_bundle(source, root / "out")
+            effect = json.loads((root / "out/catalog.json").read_text())["effects"]["synth/test"]
+            self.assertEqual(effect["drawKeys"], keys)
+            for field, invalid in [("parameters", {"lost": "level"}), ("split", True), ("operation", "old")]:
+                keys["default"] = {**entry, field: invalid}
+                path.write_text(json.dumps(contract), encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "invalid draw key"):
+                    generate_bundle(source, root / "out")
+
     def test_parameter_contract_rejects_retired_parameter_aliases(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

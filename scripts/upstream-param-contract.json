@@ -1,6 +1,36 @@
 {
   "effects": {
     "classicNoisedeck/bitEffects": {
+      "choiceOrder": {
+        "colorScheme": [
+          "blue",
+          "cyan",
+          "green",
+          "magenta",
+          "red",
+          "white",
+          "yellow",
+          "blueAndGreen",
+          "blueAndRed",
+          "blueAndYellow",
+          "greenAndMagenta",
+          "greenAndRed",
+          "redAndCyan",
+          "redGreenAndBlue"
+        ],
+        "maskColorScheme": [
+          "blackWhite",
+          "justHue",
+          "hueSaturation",
+          "hsv"
+        ],
+        "maskFormula": [
+          "invaders",
+          "wideInvaders",
+          "glyphs",
+          "areciboNumber"
+        ]
+      },
       "paramNames": [
         "mode",
         "speed",
@@ -21,6 +51,85 @@
       ]
     },
     "classicNoisedeck/colorLab": {
+      "choiceOrder": {
+        "colorMode": [
+          "mono",
+          "linearRgb",
+          "srgbDefault",
+          "oklab",
+          "palette"
+        ],
+        "cyclePalette": [
+          "off",
+          "forward",
+          "backward"
+        ],
+        "dither": [
+          "none",
+          "threshold",
+          "random",
+          "randomTime",
+          "bayer"
+        ],
+        "palette": [
+          "none",
+          "seventiesShirt",
+          "fiveG",
+          "afterimage",
+          "barstow",
+          "bloob",
+          "blueSkies",
+          "brushedMetal",
+          "burningSky",
+          "california",
+          "columbia",
+          "cottonCandy",
+          "darkSatin",
+          "dealerHat",
+          "dreamy",
+          "eventHorizon",
+          "ghostly",
+          "grayscale",
+          "hazySunset",
+          "heatmap",
+          "hypercolor",
+          "jester",
+          "justBlue",
+          "justCyan",
+          "justGreen",
+          "justPurple",
+          "justRed",
+          "justYellow",
+          "mars",
+          "modesto",
+          "moss",
+          "neptune",
+          "netOfGems",
+          "organic",
+          "papaya",
+          "radioactive",
+          "royal",
+          "santaCruz",
+          "sherbet",
+          "sherbetDouble",
+          "silvermane",
+          "skykissed",
+          "solaris",
+          "spooky",
+          "springtime",
+          "sproingtime",
+          "sulphur",
+          "summoning",
+          "superhero",
+          "toxic",
+          "tropicalia",
+          "tungsten",
+          "vaporwave",
+          "vibrant",
+          "vintage",
+          "vintagePhoto"
+        ]
+      },
       "paramNames": [
         "colorMode",
         "palette",
@@ -43,6 +152,43 @@
       ]
     },
     "classicNoisedeck/effects": {
+      "choiceOrder": {
+        "effect": [
+          "none",
+          "bloom",
+          "blur",
+          "blurSharpen",
+          "cga",
+          "derivatives",
+          "derivDivide",
+          "edge",
+          "emboss",
+          "litEdge",
+          "outline",
+          "pixels",
+          "posterize",
+          "shadow",
+          "sharpen",
+          "smoothEdge",
+          "sobel",
+          "subpixel",
+          "zoomBlur"
+        ],
+        "flip": [
+          "none",
+          "all",
+          "horizontal",
+          "vertical",
+          "leftToRight",
+          "rightToLeft",
+          "upToDown",
+          "downToUp",
+          "lrUd",
+          "lrDu",
+          "rlUd",
+          "rlDu"
+        ]
+      },
       "paramNames": [
         "effect",
         "effectAmt",
@@ -56,6 +202,76 @@
       ]
     },
     "classicNoisedeck/fractal": {
+      "choiceOrder": {
+        "colorMode": [
+          "mono",
+          "palette",
+          "hsv"
+        ],
+        "cyclePalette": [
+          "off",
+          "forward",
+          "backward"
+        ],
+        "palette": [
+          "none",
+          "seventiesShirt",
+          "fiveG",
+          "afterimage",
+          "barstow",
+          "bloob",
+          "blueSkies",
+          "brushedMetal",
+          "burningSky",
+          "california",
+          "columbia",
+          "cottonCandy",
+          "darkSatin",
+          "dealerHat",
+          "dreamy",
+          "eventHorizon",
+          "ghostly",
+          "grayscale",
+          "hazySunset",
+          "heatmap",
+          "hypercolor",
+          "jester",
+          "justBlue",
+          "justCyan",
+          "justGreen",
+          "justPurple",
+          "justRed",
+          "justYellow",
+          "mars",
+          "modesto",
+          "moss",
+          "neptune",
+          "netOfGems",
+          "organic",
+          "papaya",
+          "radioactive",
+          "royal",
+          "santaCruz",
+          "sherbet",
+          "sherbetDouble",
+          "silvermane",
+          "skykissed",
+          "solaris",
+          "spooky",
+          "springtime",
+          "sproingtime",
+          "sulphur",
+          "summoning",
+          "superhero",
+          "toxic",
+          "tropicalia",
+          "tungsten",
+          "vaporwave",
+          "vibrant",
+          "vintage",
+          "vintagePhoto"
+        ]
+      },
       "paramNames": [
         "type",
         "symmetry",
@@ -120,6 +336,97 @@
       ]
     },
     "classicNoisedeck/shapeMixer": {
+      "choiceOrder": {
+        "animate": [
+          "off",
+          "forward",
+          "backward"
+        ],
+        "cyclePalette": [
+          "off",
+          "forward",
+          "backward"
+        ],
+        "loopOffset": [
+          "none",
+          "circle",
+          "triangle",
+          "diamond",
+          "square",
+          "pentagon",
+          "hexagon",
+          "heptagon",
+          "octagon",
+          "horizontalScan",
+          "verticalScan",
+          "noiseConstant",
+          "noiseLinear",
+          "noiseHermite",
+          "noiseBSpline3x3",
+          "noiseSimplex",
+          "noiseSine",
+          "rings",
+          "sine"
+        ],
+        "palette": [
+          "none",
+          "seventiesShirt",
+          "fiveG",
+          "afterimage",
+          "barstow",
+          "bloob",
+          "blueSkies",
+          "brushedMetal",
+          "burningSky",
+          "california",
+          "columbia",
+          "cottonCandy",
+          "darkSatin",
+          "dealerHat",
+          "dreamy",
+          "eventHorizon",
+          "ghostly",
+          "grayscale",
+          "hazySunset",
+          "heatmap",
+          "hypercolor",
+          "jester",
+          "justBlue",
+          "justCyan",
+          "justGreen",
+          "justPurple",
+          "justRed",
+          "justYellow",
+          "mars",
+          "modesto",
+          "moss",
+          "neptune",
+          "netOfGems",
+          "organic",
+          "papaya",
+          "radioactive",
+          "royal",
+          "santaCruz",
+          "sherbet",
+          "sherbetDouble",
+          "silvermane",
+          "skykissed",
+          "solaris",
+          "spooky",
+          "springtime",
+          "sproingtime",
+          "sulphur",
+          "summoning",
+          "superhero",
+          "toxic",
+          "tropicalia",
+          "tungsten",
+          "vaporwave",
+          "vibrant",
+          "vintage",
+          "vintagePhoto"
+        ]
+      },
       "paramNames": [
         "tex",
         "blendMode",
@@ -141,6 +448,81 @@
       ]
     },
     "classicNoisedeck/shapes3d": {
+      "choiceOrder": {
+        "blendMode": [
+          "intersect",
+          "union",
+          "smoothIntersect",
+          "smoothUnion",
+          "aMinusB",
+          "bMinusA",
+          "smoothAMinusB",
+          "smoothBMinusA"
+        ],
+        "cyclePalette": [
+          "off",
+          "forward",
+          "backward"
+        ],
+        "palette": [
+          "none",
+          "seventiesShirt",
+          "fiveG",
+          "afterimage",
+          "barstow",
+          "bloob",
+          "blueSkies",
+          "brushedMetal",
+          "burningSky",
+          "california",
+          "columbia",
+          "cottonCandy",
+          "darkSatin",
+          "dealerHat",
+          "dreamy",
+          "eventHorizon",
+          "ghostly",
+          "grayscale",
+          "hazySunset",
+          "heatmap",
+          "hypercolor",
+          "jester",
+          "justBlue",
+          "justCyan",
+          "justGreen",
+          "justPurple",
+          "justRed",
+          "justYellow",
+          "mars",
+          "modesto",
+          "moss",
+          "neptune",
+          "netOfGems",
+          "organic",
+          "papaya",
+          "radioactive",
+          "royal",
+          "santaCruz",
+          "sherbet",
+          "sherbetDouble",
+          "silvermane",
+          "skykissed",
+          "solaris",
+          "spooky",
+          "springtime",
+          "sproingtime",
+          "sulphur",
+          "summoning",
+          "superhero",
+          "toxic",
+          "tropicalia",
+          "tungsten",
+          "vaporwave",
+          "vibrant",
+          "vintage",
+          "vintagePhoto"
+        ]
+      },
       "paramNames": [
         "shapeA",
         "shapeB",
@@ -176,6 +558,14 @@
       ]
     },
     "filter/adjust": {
+      "choiceOrder": {
+        "mode": [
+          "rgb",
+          "hsv",
+          "oklab",
+          "oklch"
+        ]
+      },
       "paramNames": [
         "mode",
         "rotation",
@@ -202,6 +592,13 @@
       ]
     },
     "filter/bulge": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "strength",
         "aspectLens",
@@ -224,6 +621,35 @@
       ]
     },
     "filter/cellRefract": {
+      "choiceOrder": {
+        "kernel": [
+          "none",
+          "blur",
+          "derivatives",
+          "derivDivide",
+          "edge",
+          "emboss",
+          "litEdge",
+          "outline",
+          "pixels",
+          "posterize",
+          "shadow",
+          "sharpen",
+          "sobel"
+        ]
+      },
+      "drawKeys": {
+        "classicNoisedeck.cellRefract": {
+          "operation": "classicNoisedeck.cellRefract",
+          "parameters": {},
+          "split": false
+        },
+        "default": {
+          "operation": "classicNoisedeck.cellRefract",
+          "parameters": {},
+          "split": false
+        }
+      },
       "paramNames": [
         "amount",
         "direction",
@@ -240,6 +666,14 @@
       ]
     },
     "filter/channel": {
+      "choiceOrder": {
+        "channel": [
+          "r",
+          "g",
+          "b",
+          "a"
+        ]
+      },
       "paramNames": [
         "channel",
         "scale",
@@ -344,6 +778,30 @@
       ]
     },
     "filter/dither": {
+      "choiceOrder": {
+        "palette": [
+          "input",
+          "monochrome",
+          "dotMatrixGreen",
+          "amberMonitor",
+          "pico8",
+          "commodore64",
+          "cgaPalette1",
+          "zxSpectrum",
+          "appleII",
+          "ega"
+        ],
+        "type": [
+          "bayer2x2",
+          "bayer4x4",
+          "bayer8x8",
+          "dot",
+          "line",
+          "crosshatch",
+          "noise",
+          "errorDiffusion"
+        ]
+      },
       "paramNames": [
         "type",
         "matrixScale",
@@ -354,6 +812,13 @@
       ]
     },
     "filter/edge": {
+      "choiceOrder": {
+        "kernel": [
+          "fine",
+          "bold",
+          "contour"
+        ]
+      },
       "paramNames": [
         "kernel",
         "level",
@@ -411,6 +876,22 @@
       ]
     },
     "filter/flipMirror": {
+      "choiceOrder": {
+        "mode": [
+          "none",
+          "all",
+          "horizontal",
+          "vertical",
+          "mirrorLtoR",
+          "mirrorRtoL",
+          "mirrorUtoD",
+          "mirrorDtoU",
+          "mirrorLtoRUtoD",
+          "mirrorLtoRDtoU",
+          "mirrorRtoLUtoD",
+          "mirrorRtoLDtoU"
+        ]
+      },
       "paramNames": [
         "mode"
       ]
@@ -437,6 +918,32 @@
       ]
     },
     "filter/grade": {
+      "choiceOrder": {
+        "preset": [
+          "none",
+          "bleachBypass",
+          "cinematic",
+          "coolShadows",
+          "crossProcess",
+          "dayForNight",
+          "hardLight",
+          "infrared",
+          "matrix",
+          "monochrome",
+          "neon",
+          "noir",
+          "posterize",
+          "psychedelic",
+          "sepia",
+          "solarize",
+          "sunset",
+          "tealOrange",
+          "technicolor",
+          "underwater",
+          "vintage",
+          "warmFilm"
+        ]
+      },
       "paramNames": [
         "preset",
         "alpha",
@@ -492,6 +999,13 @@
       ]
     },
     "filter/halftone": {
+      "choiceOrder": {
+        "pattern": [
+          "dot",
+          "line",
+          "circle"
+        ]
+      },
       "paramNames": [
         "mode",
         "pattern",
@@ -507,6 +1021,22 @@
       ]
     },
     "filter/hatch": {
+      "choiceOrder": {
+        "direction": [
+          "rightDiag",
+          "horizontal",
+          "leftDiag",
+          "vertical"
+        ],
+        "mode": [
+          "pen",
+          "charcoal",
+          "chalkCharcoal",
+          "conte",
+          "crosshatch",
+          "coloredPencil"
+        ]
+      },
       "paramNames": [
         "mode",
         "strokeLength",
@@ -524,6 +1054,13 @@
       ]
     },
     "filter/historicPalette": {
+      "choiceOrder": {
+        "rotation": [
+          "none",
+          "fwd",
+          "back"
+        ]
+      },
       "paramNames": [
         "index",
         "rotation",
@@ -534,11 +1071,80 @@
       ]
     },
     "filter/invert": {
+      "drawKeys": {
+        "classicNoisedeck.cellNoise": {
+          "operation": "classicNoisedeck.cellNoise",
+          "parameters": {},
+          "split": true
+        }
+      },
       "paramNames": [
         "mode"
       ]
     },
     "filter/kaleido": {
+      "choiceOrder": {
+        "kernel": [
+          "none",
+          "blur",
+          "derivatives",
+          "derivDivide",
+          "edge",
+          "emboss",
+          "outline",
+          "pixels",
+          "posterize",
+          "shadow",
+          "sharpen",
+          "sobel"
+        ],
+        "loopOffset": [
+          "circle",
+          "triangle",
+          "diamond",
+          "square",
+          "pentagon",
+          "hexagon",
+          "heptagon",
+          "octagon",
+          "nonagon",
+          "decagon",
+          "hendecagon",
+          "dodecagon",
+          "horizontalScan",
+          "verticalScan",
+          "noiseConstant",
+          "noiseLinear",
+          "noiseHermite",
+          "noiseCatmullRom3x3",
+          "noiseCatmullRom4x4",
+          "noiseBSpline3x3",
+          "noiseBSpline4x4",
+          "noiseSimplex",
+          "noiseSine",
+          "rings",
+          "sine"
+        ]
+      },
+      "drawKeys": {
+        "classicNoisedeck.kaleido": {
+          "operation": "classicNoisedeck.kaleido",
+          "parameters": {},
+          "split": false
+        },
+        "classicNoisedeck.noise": {
+          "operation": "classicNoisedeck.noise",
+          "parameters": {
+            "sides": "kaleido"
+          },
+          "split": true
+        },
+        "default": {
+          "operation": "classicNoisedeck.kaleido",
+          "parameters": {},
+          "split": false
+        }
+      },
       "paramNames": [
         "sides",
         "metric",
@@ -560,6 +1166,14 @@
       ]
     },
     "filter/lensFlare": {
+      "choiceOrder": {
+        "lensType": [
+          "zoom50_300",
+          "prime35",
+          "prime105",
+          "moviePrime"
+        ]
+      },
       "paramNames": [
         "brightness",
         "centerX",
@@ -583,6 +1197,15 @@
       ]
     },
     "filter/lighting": {
+      "drawKeys": {
+        "default": {
+          "operation": "filter.lighting",
+          "parameters": {
+            "heightTex": "heightMap"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "heightMap": "heightTex"
       },
@@ -602,6 +1225,14 @@
       ]
     },
     "filter/lowPoly": {
+      "choiceOrder": {
+        "mode": [
+          "flat",
+          "edges",
+          "distance2",
+          "distance3"
+        ]
+      },
       "paramNames": [
         "scale",
         "seed",
@@ -621,6 +1252,12 @@
       ]
     },
     "filter/morphology": {
+      "choiceOrder": {
+        "shape": [
+          "square",
+          "round"
+        ]
+      },
       "paramNames": [
         "mode",
         "radius",
@@ -653,6 +1290,13 @@
       "paramNames": []
     },
     "filter/octaveWarp": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "freq",
         "octaves",
@@ -664,6 +1308,16 @@
       ]
     },
     "filter/oilPaint": {
+      "choiceOrder": {
+        "mode": [
+          "facet",
+          "daubs",
+          "dryBrush",
+          "fresco",
+          "knife",
+          "sponge"
+        ]
+      },
       "paramNames": [
         "mode",
         "size",
@@ -673,6 +1327,14 @@
       ]
     },
     "filter/osd": {
+      "choiceOrder": {
+        "corner": [
+          "topLeft",
+          "topRight",
+          "bottomLeft",
+          "bottomRight"
+        ]
+      },
       "paramNames": [
         "alpha",
         "seed",
@@ -681,6 +1343,14 @@
       ]
     },
     "filter/outline": {
+      "choiceOrder": {
+        "shape": [
+          "circle",
+          "diamond",
+          "square",
+          "octagon"
+        ]
+      },
       "paramNames": [
         "shape",
         "thickness",
@@ -688,6 +1358,103 @@
       ]
     },
     "filter/palette": {
+      "choiceOrder": {
+        "index": [
+          "none",
+          "seventiesShirt",
+          "fiveG",
+          "afterimage",
+          "barstow",
+          "bloob",
+          "blueSkies",
+          "brushedMetal",
+          "burningSky",
+          "california",
+          "columbia",
+          "cottonCandy",
+          "darkSatin",
+          "dealerHat",
+          "dreamy",
+          "eventHorizon",
+          "ghostly",
+          "grayscale",
+          "hazySunset",
+          "heatmap",
+          "hypercolor",
+          "jester",
+          "justBlue",
+          "justCyan",
+          "justGreen",
+          "justPurple",
+          "justRed",
+          "justYellow",
+          "mars",
+          "modesto",
+          "moss",
+          "neptune",
+          "netOfGems",
+          "organic",
+          "papaya",
+          "radioactive",
+          "royal",
+          "santaCruz",
+          "sherbet",
+          "sherbetDouble",
+          "silvermane",
+          "skykissed",
+          "solaris",
+          "spooky",
+          "springtime",
+          "sproingtime",
+          "sulphur",
+          "summoning",
+          "superhero",
+          "toxic",
+          "tropicalia",
+          "tungsten",
+          "vaporwave",
+          "vibrant",
+          "vintage",
+          "vintagePhoto"
+        ],
+        "rotation": [
+          "none",
+          "fwd",
+          "back"
+        ]
+      },
+      "drawKeys": {
+        "classicNoisedeck.cellNoise": {
+          "operation": "classicNoisedeck.cellNoise",
+          "parameters": {
+            "index": "palette",
+            "offset": "rotatePalette",
+            "repeat": "repeatPalette",
+            "rotation": "cyclePalette"
+          },
+          "split": true
+        },
+        "classicNoisedeck.noise": {
+          "operation": "classicNoisedeck.noise",
+          "parameters": {
+            "index": "palette",
+            "offset": "rotatePalette",
+            "repeat": "repeatPalette",
+            "rotation": "cyclePalette"
+          },
+          "split": true
+        },
+        "classicNoisedeck.shapes": {
+          "operation": "classicNoisedeck.shapes",
+          "parameters": {
+            "index": "palette",
+            "offset": "rotatePalette",
+            "repeat": "repeatPalette",
+            "rotation": "cyclePalette"
+          },
+          "split": true
+        }
+      },
       "paramNames": [
         "index",
         "rotation",
@@ -697,6 +1464,15 @@
       ]
     },
     "filter/parallax": {
+      "drawKeys": {
+        "default": {
+          "operation": "filter.parallax",
+          "parameters": {
+            "heightTex": "heightMap"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "heightMap": "heightTex"
       },
@@ -722,6 +1498,13 @@
       ]
     },
     "filter/pinch": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "strength",
         "aspectLens",
@@ -731,6 +1514,13 @@
       ]
     },
     "filter/pixelSort": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "angled",
         "darkest",
@@ -762,6 +1552,13 @@
       ]
     },
     "filter/pondRipples": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "amount",
         "ridges",
@@ -789,6 +1586,31 @@
       ]
     },
     "filter/refract": {
+      "choiceOrder": {
+        "mode": [
+          "refract",
+          "reflect"
+        ]
+      },
+      "drawKeys": {
+        "classicNoisedeck.noise": {
+          "operation": "classicNoisedeck.noise",
+          "parameters": {
+            "amount": "refractAmt"
+          },
+          "split": true
+        },
+        "classicNoisedeck.refract": {
+          "operation": "classicNoisedeck.refract",
+          "parameters": {},
+          "split": false
+        },
+        "default": {
+          "operation": "classicNoisedeck.refract",
+          "parameters": {},
+          "split": false
+        }
+      },
       "paramNames": [
         "blendMode",
         "mix",
@@ -804,6 +1626,13 @@
       ]
     },
     "filter/relief": {
+      "choiceOrder": {
+        "mode": [
+          "basRelief",
+          "plaster",
+          "notePaper"
+        ]
+      },
       "paramNames": [
         "mode",
         "smoothness",
@@ -816,6 +1645,13 @@
       ]
     },
     "filter/repeat": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "x",
         "y",
@@ -825,6 +1661,13 @@
       ]
     },
     "filter/reverb": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "iterations",
         "ridges",
@@ -838,6 +1681,13 @@
       ]
     },
     "filter/rotate": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "rotation",
         "wrap",
@@ -845,6 +1695,13 @@
       ]
     },
     "filter/scale": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "x",
         "y",
@@ -863,6 +1720,15 @@
       ]
     },
     "filter/scatter": {
+      "choiceOrder": {
+        "mode": [
+          "normal",
+          "darkenOnly",
+          "lightenOnly",
+          "anisotropic",
+          "clumped"
+        ]
+      },
       "paramNames": [
         "radius",
         "mode",
@@ -878,6 +1744,13 @@
       ]
     },
     "filter/scroll": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "x",
         "y",
@@ -887,6 +1760,13 @@
       ]
     },
     "filter/seamless": {
+      "choiceOrder": {
+        "curve": [
+          "linear",
+          "smooth",
+          "sharp"
+        ]
+      },
       "paramNames": [
         "blend",
         "repeat",
@@ -917,6 +1797,13 @@
       ]
     },
     "filter/smooth": {
+      "choiceOrder": {
+        "type": [
+          "msaa",
+          "smaa",
+          "blur"
+        ]
+      },
       "paramNames": [
         "type",
         "strength",
@@ -961,6 +1848,13 @@
       ]
     },
     "filter/spiral": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "strength",
         "speed",
@@ -994,6 +1888,15 @@
       ]
     },
     "filter/stipple": {
+      "choiceOrder": {
+        "mode": [
+          "pointillize",
+          "mezzoDots",
+          "mezzoLines",
+          "mezzoStrokes",
+          "reticulation"
+        ]
+      },
       "paramNames": [
         "mode",
         "cellSize",
@@ -1011,6 +1914,15 @@
       ]
     },
     "filter/strokes": {
+      "choiceOrder": {
+        "mode": [
+          "angled",
+          "sprayed",
+          "dark",
+          "sumiE",
+          "smudge"
+        ]
+      },
       "paramNames": [
         "mode",
         "length",
@@ -1028,6 +1940,19 @@
       ]
     },
     "filter/tetraColorArray": {
+      "choiceOrder": {
+        "colorMode": [
+          "rgb",
+          "hsv",
+          "oklab",
+          "oklch"
+        ],
+        "rotation": [
+          "none",
+          "fwd",
+          "back"
+        ]
+      },
       "paramNames": [
         "colorMode",
         "colorCount",
@@ -1056,6 +1981,19 @@
       ]
     },
     "filter/tetraCosine": {
+      "choiceOrder": {
+        "colorMode": [
+          "rgb",
+          "hsv",
+          "oklab",
+          "oklch"
+        ],
+        "rotation": [
+          "none",
+          "fwd",
+          "back"
+        ]
+      },
       "paramNames": [
         "colorMode",
         "offsetR",
@@ -1077,6 +2015,21 @@
       ]
     },
     "filter/text": {
+      "choiceOrder": {
+        "font": [
+          "nunito",
+          "sansSerif",
+          "serif",
+          "monospace",
+          "cursive",
+          "fantasy"
+        ],
+        "justify": [
+          "left",
+          "center",
+          "right"
+        ]
+      },
       "paramNames": [
         "text",
         "font",
@@ -1092,6 +2045,25 @@
       ]
     },
     "filter/texture": {
+      "choiceOrder": {
+        "mode": [
+          "canvas",
+          "crosshatch",
+          "halftone",
+          "paper",
+          "stucco",
+          "regular",
+          "soft",
+          "sprinkles",
+          "clumped",
+          "contrasty",
+          "enlarged",
+          "stippled",
+          "horizontal",
+          "vertical",
+          "speckle"
+        ]
+      },
       "paramNames": [
         "mode",
         "alpha",
@@ -1119,6 +2091,13 @@
       ]
     },
     "filter/tint": {
+      "choiceOrder": {
+        "mode": [
+          "overlay",
+          "multiply",
+          "recolor"
+        ]
+      },
       "paramNames": [
         "color",
         "alpha",
@@ -1126,6 +2105,13 @@
       ]
     },
     "filter/translate": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "x",
         "y",
@@ -1133,6 +2119,16 @@
       ]
     },
     "filter/tunnel": {
+      "choiceOrder": {
+        "shape": [
+          "circle",
+          "triangle",
+          "roundedRect",
+          "square",
+          "hexagon",
+          "octagon"
+        ]
+      },
       "paramNames": [
         "shape",
         "scale",
@@ -1162,6 +2158,13 @@
       ]
     },
     "filter/warp": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "strength",
         "scale",
@@ -1179,6 +2182,13 @@
       ]
     },
     "filter/waves": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "strength",
         "scale",
@@ -1189,6 +2199,13 @@
       ]
     },
     "filter/wind": {
+      "choiceOrder": {
+        "method": [
+          "wind",
+          "blast",
+          "stagger"
+        ]
+      },
       "paramNames": [
         "method",
         "direction",
@@ -1197,6 +2214,13 @@
       ]
     },
     "filter/wobble": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "speed",
         "range",
@@ -1204,6 +2228,13 @@
       ]
     },
     "filter/wormhole": {
+      "choiceOrder": {
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
       "paramNames": [
         "kink",
         "stride",
@@ -1218,6 +2249,23 @@
       ]
     },
     "filter3d/flow3d": {
+      "choiceOrder": {
+        "behavior": [
+          "none",
+          "obedient",
+          "crosshatch",
+          "unruly",
+          "chaotic",
+          "randomMix",
+          "meandering"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "behavior",
@@ -1232,6 +2280,77 @@
       ]
     },
     "filter3d/palette3d": {
+      "choiceOrder": {
+        "index": [
+          "none",
+          "seventiesShirt",
+          "fiveG",
+          "afterimage",
+          "barstow",
+          "bloob",
+          "blueSkies",
+          "brushedMetal",
+          "burningSky",
+          "california",
+          "columbia",
+          "cottonCandy",
+          "darkSatin",
+          "dealerHat",
+          "dreamy",
+          "eventHorizon",
+          "ghostly",
+          "grayscale",
+          "hazySunset",
+          "heatmap",
+          "hypercolor",
+          "jester",
+          "justBlue",
+          "justCyan",
+          "justGreen",
+          "justPurple",
+          "justRed",
+          "justYellow",
+          "mars",
+          "modesto",
+          "moss",
+          "neptune",
+          "netOfGems",
+          "organic",
+          "papaya",
+          "radioactive",
+          "royal",
+          "santaCruz",
+          "sherbet",
+          "sherbetDouble",
+          "silvermane",
+          "skykissed",
+          "solaris",
+          "spooky",
+          "springtime",
+          "sproingtime",
+          "sulphur",
+          "summoning",
+          "superhero",
+          "toxic",
+          "tropicalia",
+          "tungsten",
+          "vaporwave",
+          "vibrant",
+          "vintage",
+          "vintagePhoto"
+        ],
+        "rotation": [
+          "none",
+          "fwd",
+          "back"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "index",
@@ -1242,6 +2361,15 @@
       ]
     },
     "mixer/alphaMask": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.alphaMask",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1253,6 +2381,15 @@
       ]
     },
     "mixer/applyMode": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.applyMode",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1263,6 +2400,15 @@
       ]
     },
     "mixer/blendMode": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.blendMode",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1273,6 +2419,15 @@
       ]
     },
     "mixer/cellSplit": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.cellSplit",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1287,6 +2442,15 @@
       ]
     },
     "mixer/centerMask": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.centerMask",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1309,6 +2473,20 @@
       ]
     },
     "mixer/coalesce": {
+      "drawKeys": {
+        "classicNoisedeck.coalesce": {
+          "operation": "classicNoisedeck.coalesce",
+          "parameters": {},
+          "split": false
+        },
+        "default": {
+          "operation": "classicNoisedeck.coalesce",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1323,6 +2501,40 @@
       ]
     },
     "mixer/composite": {
+      "choiceOrder": {
+        "blendMode": [
+          "colorSplash",
+          "greenscreenAB",
+          "greenscreenBA",
+          "aBBlack",
+          "aBColorBlack",
+          "aBHue",
+          "aBSaturation",
+          "aBValue",
+          "bABlack",
+          "bAColorBlack",
+          "bAHue",
+          "bASaturation",
+          "bAValue",
+          "mix",
+          "psychedelic",
+          "psychedelic2"
+        ]
+      },
+      "drawKeys": {
+        "classicNoisedeck.composite": {
+          "operation": "classicNoisedeck.composite",
+          "parameters": {},
+          "split": false
+        },
+        "default": {
+          "operation": "classicNoisedeck.composite",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1335,6 +2547,22 @@
       ]
     },
     "mixer/distortion": {
+      "choiceOrder": {
+        "mode": [
+          "displace",
+          "refract",
+          "reflect"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.distortion",
+          "parameters": {
+            "displacementTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "displacementTex"
       },
@@ -1350,6 +2578,15 @@
       ]
     },
     "mixer/focusBlur": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.focusBlur",
+          "parameters": {
+            "depthTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "depthTex"
       },
@@ -1362,6 +2599,23 @@
       ]
     },
     "mixer/mashup": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.mashup",
+          "parameters": {
+            "baseTex": "source",
+            "layer0Tex": "layer0_tex",
+            "layer1Tex": "layer1_tex",
+            "layer2Tex": "layer2_tex",
+            "layer3Tex": "layer3_tex",
+            "layer4Tex": "layer4_tex",
+            "layer5Tex": "layer5_tex",
+            "layer6Tex": "layer6_tex",
+            "layer7Tex": "layer7_tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "layer0_tex": "layer0Tex",
         "layer1_tex": "layer1Tex",
@@ -1388,6 +2642,15 @@
       ]
     },
     "mixer/patternMix": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.patternMix",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1402,6 +2665,29 @@
       ]
     },
     "mixer/shadow": {
+      "choiceOrder": {
+        "sourceChannel": [
+          "red",
+          "green",
+          "blue",
+          "alpha"
+        ],
+        "wrap": [
+          "hide",
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.shadow",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1419,6 +2705,27 @@
       ]
     },
     "mixer/shapeMask": {
+      "choiceOrder": {
+        "shape": [
+          "circle",
+          "triangle",
+          "square",
+          "pentagon",
+          "hexagon",
+          "flower",
+          "ring",
+          "star"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.shapeMask",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1435,6 +2742,15 @@
       ]
     },
     "mixer/split": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.split",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1448,6 +2764,15 @@
       ]
     },
     "mixer/thresholdMix": {
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.thresholdMix",
+          "parameters": {
+            "blendTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "blendTex"
       },
@@ -1467,6 +2792,22 @@
       ]
     },
     "mixer/uvRemap": {
+      "choiceOrder": {
+        "channel": [
+          "redGreen",
+          "redBlue",
+          "greenBlue"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "mixer.uvRemap",
+          "parameters": {
+            "uvTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "uvTex"
       },
@@ -1480,6 +2821,17 @@
       ]
     },
     "points/attractor": {
+      "choiceOrder": {
+        "attractor": [
+          "lorenz",
+          "rossler",
+          "aizawa",
+          "thomas",
+          "halvorsen",
+          "chen",
+          "dadras"
+        ]
+      },
       "paramNames": [
         "diffuseTex",
         "stateSize",
@@ -1521,6 +2873,12 @@
       ]
     },
     "points/flock": {
+      "choiceOrder": {
+        "boundaryMode": [
+          "wrap",
+          "softWall"
+        ]
+      },
       "paramNames": [
         "diffuseTex",
         "separation",
@@ -1538,6 +2896,17 @@
       ]
     },
     "points/flow": {
+      "choiceOrder": {
+        "behavior": [
+          "none",
+          "obedient",
+          "crosshatch",
+          "unruly",
+          "chaotic",
+          "randomMix",
+          "meandering"
+        ]
+      },
       "paramAliases": {
         "fieldTex": "heightTex"
       },
@@ -1592,6 +2961,12 @@
       ]
     },
     "points/life": {
+      "choiceOrder": {
+        "boundaryMode": [
+          "wrap",
+          "bounce"
+        ]
+      },
       "paramNames": [
         "diffuseTex",
         "stateSize",
@@ -1677,6 +3052,27 @@
       ]
     },
     "render/pointsBillboardRender": {
+      "choiceOrder": {
+        "shapeMode": [
+          "texture",
+          "circle",
+          "ring",
+          "square",
+          "diamond",
+          "triangle",
+          "star",
+          "soft"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "render.pointsBillboardRender",
+          "parameters": {
+            "spriteTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "spriteTex"
       },
@@ -1705,6 +3101,24 @@
       ]
     },
     "render/pointsEmit": {
+      "choiceOrder": {
+        "layout": [
+          "random",
+          "grid",
+          "center",
+          "ring",
+          "clusters",
+          "spiral"
+        ],
+        "stateSize": [
+          "x64",
+          "x128",
+          "x256",
+          "x512",
+          "x1024",
+          "x2048"
+        ]
+      },
       "paramNames": [
         "stateSize",
         "layout",
@@ -1731,6 +3145,14 @@
       ]
     },
     "render/render3d": {
+      "choiceOrder": {
+        "volumeSize": [
+          "v16",
+          "v32",
+          "v64",
+          "v128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "filtering",
@@ -1742,6 +3164,14 @@
       ]
     },
     "render/renderCubemap3d": {
+      "choiceOrder": {
+        "volumeSize": [
+          "v16",
+          "v32",
+          "v64",
+          "v128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "filtering",
@@ -1753,6 +3183,14 @@
       ]
     },
     "render/renderCubemapSurface": {
+      "choiceOrder": {
+        "volumeSize": [
+          "v16",
+          "v32",
+          "v64",
+          "v128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "density",
@@ -1784,6 +3222,14 @@
       ]
     },
     "render/renderLit3d": {
+      "choiceOrder": {
+        "volumeSize": [
+          "v16",
+          "v32",
+          "v64",
+          "v128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "shape",
@@ -1807,6 +3253,33 @@
       ]
     },
     "synth/bitwise": {
+      "choiceOrder": {
+        "colorMode": [
+          "mono",
+          "rgb",
+          "hsv"
+        ],
+        "mask": [
+          "bit8",
+          "bit7",
+          "bit6",
+          "bit5",
+          "bit4",
+          "bit3",
+          "bit2",
+          "bit1"
+        ],
+        "operation": [
+          "xor",
+          "and",
+          "or",
+          "nand",
+          "xnor",
+          "mul",
+          "add",
+          "sub"
+        ]
+      },
       "paramNames": [
         "operation",
         "mask",
@@ -1821,6 +3294,20 @@
       ]
     },
     "synth/cell": {
+      "drawKeys": {
+        "classicNoisedeck.cellNoise": {
+          "operation": "classicNoisedeck.cellNoise",
+          "parameters": {
+            "cellSmooth": "smooth"
+          },
+          "split": false
+        },
+        "synth.cell": {
+          "operation": "synth.cell",
+          "parameters": {},
+          "split": false
+        }
+      },
       "paramNames": [
         "shape",
         "scale",
@@ -1832,6 +3319,55 @@
       ]
     },
     "synth/cellularAutomata": {
+      "choiceOrder": {
+        "ruleIndex": [
+          "classicLife",
+          "highlife",
+          "seeds",
+          "coral",
+          "dayNight",
+          "lifeWithoutDeath",
+          "replicator",
+          "amoeba",
+          "maze",
+          "gliderWalk",
+          "diamoeba",
+          "size2x2",
+          "morley",
+          "anneal",
+          "size34Life",
+          "simpleReplicator",
+          "waffles",
+          "pondLife"
+        ],
+        "smoothing": [
+          "constant",
+          "linear",
+          "hermite",
+          "catmullRom3x3",
+          "catmullRom4x4",
+          "bSpline3x3",
+          "bSpline4x4"
+        ],
+        "zoom": [
+          "x1",
+          "x2",
+          "x4",
+          "x8",
+          "x16",
+          "x32",
+          "x64"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth.cellularAutomata",
+          "parameters": {
+            "seedTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "seedTex"
       },
@@ -1886,6 +3422,27 @@
       ]
     },
     "synth/julia": {
+      "choiceOrder": {
+        "cPath": [
+          "none",
+          "bulb",
+          "cardioid",
+          "circle"
+        ],
+        "poi": [
+          "manual",
+          "basilica",
+          "dendrite",
+          "douadyRabbit",
+          "doubleSpiral",
+          "dragonCurve",
+          "galaxy",
+          "lightning",
+          "sanMarco",
+          "siegel",
+          "starfish"
+        ]
+      },
       "paramNames": [
         "poi",
         "outputMode",
@@ -1907,6 +3464,17 @@
       ]
     },
     "synth/mandala": {
+      "choiceOrder": {
+        "animation": [
+          "none",
+          "counterRotate",
+          "differential",
+          "pulse",
+          "ripple",
+          "rotate",
+          "spiralWave"
+        ]
+      },
       "paramNames": [
         "scale",
         "rotation",
@@ -1927,6 +3495,19 @@
       ]
     },
     "synth/mandelbrot": {
+      "choiceOrder": {
+        "poi": [
+          "manual",
+          "birdOfParadise",
+          "doubleSpiral",
+          "elephantValley",
+          "feigenbaum",
+          "miniBrot",
+          "scepterValley",
+          "seahorseValley",
+          "spiralGalaxy"
+        ]
+      },
       "paramNames": [
         "poi",
         "outputMode",
@@ -1943,6 +3524,39 @@
       ]
     },
     "synth/media": {
+      "choiceOrder": {
+        "flip": [
+          "none",
+          "all",
+          "horizontal",
+          "vertical",
+          "mirrorLtoR",
+          "mirrorRtoL",
+          "mirrorUtoD",
+          "mirrorDtoU",
+          "mirrorLtoRUtoD",
+          "mirrorLtoRDtoU",
+          "mirrorRtoLUtoD",
+          "mirrorRtoLDtoU"
+        ],
+        "position": [
+          "topLeft",
+          "topCenter",
+          "topRight",
+          "midLeft",
+          "midCenter",
+          "midRight",
+          "bottomLeft",
+          "bottomCenter",
+          "bottomRight"
+        ],
+        "tiling": [
+          "none",
+          "horizAndVert",
+          "horizOnly",
+          "vertOnly"
+        ]
+      },
       "paramNames": [
         "position",
         "tiling",
@@ -1957,6 +3571,35 @@
       ]
     },
     "synth/mnca": {
+      "choiceOrder": {
+        "smoothing": [
+          "constant",
+          "linear",
+          "hermite",
+          "catmullRom3x3",
+          "catmullRom4x4",
+          "bSpline3x3",
+          "bSpline4x4"
+        ],
+        "zoom": [
+          "x1",
+          "x2",
+          "x4",
+          "x8",
+          "x16",
+          "x32",
+          "x64"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth.mnca",
+          "parameters": {
+            "seedTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "seedTex"
       },
@@ -1985,6 +3628,28 @@
       ]
     },
     "synth/modPattern": {
+      "choiceOrder": {
+        "animMode": [
+          "shift",
+          "pan",
+          "phase"
+        ],
+        "shape1": [
+          "plus",
+          "square",
+          "diamond"
+        ],
+        "shape2": [
+          "plus",
+          "square",
+          "diamond"
+        ],
+        "shape3": [
+          "plus",
+          "square",
+          "diamond"
+        ]
+      },
       "paramNames": [
         "shape1",
         "scale1",
@@ -2002,6 +3667,34 @@
       ]
     },
     "synth/navierStokes": {
+      "choiceOrder": {
+        "smoothing": [
+          "constant",
+          "linear",
+          "hermite",
+          "catmullRom3x3",
+          "catmullRom4x4",
+          "bSpline3x3",
+          "bSpline4x4"
+        ],
+        "zoom": [
+          "x1",
+          "x2",
+          "x4",
+          "x8",
+          "x16",
+          "x32"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth.navierStokes",
+          "parameters": {
+            "forceTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "forceTex"
       },
@@ -2022,6 +3715,17 @@
       ]
     },
     "synth/newton": {
+      "choiceOrder": {
+        "poi": [
+          "manual",
+          "hexWeb6",
+          "octoFlower8",
+          "pentaSpiral5",
+          "spiralJunction3",
+          "starCenter5",
+          "triplePoint3"
+        ]
+      },
       "paramNames": [
         "poi",
         "outputMode",
@@ -2042,6 +3746,60 @@
       ]
     },
     "synth/noise": {
+      "choiceOrder": {
+        "colorMode": [
+          "mono",
+          "rgb",
+          "srgb",
+          "oklab",
+          "hsv"
+        ],
+        "loopOffset": [
+          "circle",
+          "triangle",
+          "diamond",
+          "square",
+          "pentagon",
+          "hexagon",
+          "heptagon",
+          "octagon",
+          "nonagon",
+          "decagon",
+          "hendecagon",
+          "dodecagon",
+          "horizontalScan",
+          "verticalScan",
+          "noise",
+          "rings",
+          "sine"
+        ],
+        "type": [
+          "constant",
+          "linear",
+          "hermite",
+          "catmullRom3x3",
+          "catmullRom4x4",
+          "bSpline3x3",
+          "bSpline4x4",
+          "simplex",
+          "sine"
+        ]
+      },
+      "drawKeys": {
+        "classicNoisedeck.noise": {
+          "operation": "classicNoisedeck.noise",
+          "parameters": {
+            "scaleX": "xScale",
+            "scaleY": "yScale"
+          },
+          "split": false
+        },
+        "synth.noise": {
+          "operation": "synth.noise",
+          "parameters": {},
+          "split": false
+        }
+      },
       "paramNames": [
         "type",
         "octaves",
@@ -2059,6 +3817,17 @@
       ]
     },
     "synth/osc2d": {
+      "choiceOrder": {
+        "oscType": [
+          "sine",
+          "linear",
+          "sawtooth",
+          "sawtoothInv",
+          "square",
+          "noise1d",
+          "noise2d"
+        ]
+      },
       "paramNames": [
         "oscType",
         "freq",
@@ -2108,6 +3877,71 @@
       ]
     },
     "synth/reactionDiffusion": {
+      "choiceOrder": {
+        "smoothing": [
+          "constant",
+          "linear",
+          "hermite",
+          "catmullRom3x3",
+          "catmullRom4x4",
+          "bSpline3x3",
+          "bSpline4x4"
+        ],
+        "sourceF": [
+          "slider",
+          "sliderInput",
+          "brightness",
+          "darkness",
+          "red",
+          "green",
+          "blue"
+        ],
+        "sourceK": [
+          "slider",
+          "sliderInput",
+          "brightness",
+          "darkness",
+          "red",
+          "green",
+          "blue"
+        ],
+        "sourceR1": [
+          "slider",
+          "sliderInput",
+          "brightness",
+          "darkness",
+          "red",
+          "green",
+          "blue"
+        ],
+        "sourceR2": [
+          "slider",
+          "sliderInput",
+          "brightness",
+          "darkness",
+          "red",
+          "green",
+          "blue"
+        ],
+        "zoom": [
+          "x1",
+          "x2",
+          "x4",
+          "x8",
+          "x16",
+          "x32",
+          "x64"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth.reactionDiffusion",
+          "parameters": {
+            "seedTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "seedTex"
       },
@@ -2133,6 +3967,22 @@
       ]
     },
     "synth/remap": {
+      "drawKeys": {
+        "default": {
+          "operation": "synth.remap",
+          "parameters": {
+            "zone0Tex": "zone0_tex",
+            "zone1Tex": "zone1_tex",
+            "zone2Tex": "zone2_tex",
+            "zone3Tex": "zone3_tex",
+            "zone4Tex": "zone4_tex",
+            "zone5Tex": "zone5_tex",
+            "zone6Tex": "zone6_tex",
+            "zone7Tex": "zone7_tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "zone0_tex": "zone0Tex",
         "zone1_tex": "zone1Tex",
@@ -2469,6 +4319,74 @@
       ]
     },
     "synth/shape": {
+      "choiceOrder": {
+        "loopAOffset": [
+          "circle",
+          "triangle",
+          "diamond",
+          "square",
+          "pentagon",
+          "hexagon",
+          "heptagon",
+          "octagon",
+          "nonagon",
+          "decagon",
+          "hendecagon",
+          "dodecagon",
+          "horizontalScan",
+          "verticalScan",
+          "noiseConstant",
+          "noiseLinear",
+          "noiseHermite",
+          "noiseCatmullRom3x3",
+          "noiseCatmullRom4x4",
+          "noiseBSpline3x3",
+          "noiseBSpline4x4",
+          "noiseSimplex",
+          "noiseSine",
+          "rings",
+          "sine"
+        ],
+        "loopBOffset": [
+          "circle",
+          "triangle",
+          "diamond",
+          "square",
+          "pentagon",
+          "hexagon",
+          "heptagon",
+          "octagon",
+          "nonagon",
+          "decagon",
+          "hendecagon",
+          "dodecagon",
+          "horizontalScan",
+          "verticalScan",
+          "noiseConstant",
+          "noiseLinear",
+          "noiseHermite",
+          "noiseCatmullRom3x3",
+          "noiseCatmullRom4x4",
+          "noiseBSpline3x3",
+          "noiseBSpline4x4",
+          "noiseSimplex",
+          "noiseSine",
+          "rings",
+          "sine"
+        ]
+      },
+      "drawKeys": {
+        "classicNoisedeck.shapes": {
+          "operation": "classicNoisedeck.shapes",
+          "parameters": {},
+          "split": false
+        },
+        "synth.shape": {
+          "operation": "synth.shape",
+          "parameters": {},
+          "split": false
+        }
+      },
       "paramNames": [
         "loopAOffset",
         "loopBOffset",
@@ -2494,6 +4412,30 @@
       ]
     },
     "synth/subdivide": {
+      "choiceOrder": {
+        "fill": [
+          "solid",
+          "circle",
+          "diamond",
+          "square",
+          "arc",
+          "mixed"
+        ],
+        "wrap": [
+          "mirror",
+          "repeat",
+          "clamp"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth.subdivide",
+          "parameters": {
+            "colorTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "colorTex"
       },
@@ -2511,12 +4453,36 @@
       ]
     },
     "synth/testPattern": {
+      "choiceOrder": {
+        "pattern": [
+          "checkerboard",
+          "colorBars",
+          "gradient",
+          "uvMap",
+          "gridLines",
+          "colorGrid",
+          "dotGrid"
+        ]
+      },
       "paramNames": [
         "pattern",
         "gridSize"
       ]
     },
     "synth3d/cell3d": {
+      "choiceOrder": {
+        "metric": [
+          "sphere",
+          "octahedron",
+          "cube"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "metric",
@@ -2527,6 +4493,41 @@
       ]
     },
     "synth3d/cellularAutomata3d": {
+      "choiceOrder": {
+        "colorMode": [
+          "mono",
+          "age"
+        ],
+        "ruleIndex": [
+          "rule445M",
+          "rule678",
+          "amoeba",
+          "builder1",
+          "builder2",
+          "clouds",
+          "crystalGrowth",
+          "diamoeba",
+          "pyroclastic",
+          "slowDecay",
+          "spikeyGrowth"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth3d.cellularAutomata3d",
+          "parameters": {
+            "seedGeo": "geoSource",
+            "seedVol": "source"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "geoSource": "seedGeo",
         "source": "seedVol"
@@ -2547,6 +4548,18 @@
       ]
     },
     "synth3d/flythrough3d": {
+      "choiceOrder": {
+        "type": [
+          "mandelbulb",
+          "mandelbox"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "type",
@@ -2559,6 +4572,25 @@
       ]
     },
     "synth3d/fractal3d": {
+      "choiceOrder": {
+        "colorMode": [
+          "mono",
+          "orbitTrap",
+          "iteration"
+        ],
+        "type": [
+          "mandelbulb",
+          "mandelcube",
+          "juliaBulb",
+          "juliaCube"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "type",
@@ -2572,6 +4604,23 @@
       ]
     },
     "synth3d/heightmap3d": {
+      "choiceOrder": {
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth3d.heightmap3d",
+          "parameters": {
+            "colorTex": "tex"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "tex": "colorTex"
       },
@@ -2584,6 +4633,14 @@
       ]
     },
     "synth3d/noise3d": {
+      "choiceOrder": {
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "scale",
@@ -2595,6 +4652,28 @@
       ]
     },
     "synth3d/reactionDiffusion3d": {
+      "choiceOrder": {
+        "colorMode": [
+          "mono",
+          "gradient"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
+      "drawKeys": {
+        "default": {
+          "operation": "synth3d.reactionDiffusion3d",
+          "parameters": {
+            "seedGeo": "geoSource",
+            "seedVol": "source"
+          },
+          "split": false
+        }
+      },
       "paramAliases": {
         "geoSource": "seedGeo",
         "source": "seedVol"
@@ -2617,6 +4696,38 @@
       ]
     },
     "synth3d/shape3d": {
+      "choiceOrder": {
+        "loopAOffset": [
+          "tetrahedron",
+          "cube",
+          "octahedron",
+          "dodecahedron",
+          "icosahedron",
+          "sphere",
+          "torus",
+          "cylinder",
+          "cone",
+          "capsule"
+        ],
+        "loopBOffset": [
+          "tetrahedron",
+          "cube",
+          "octahedron",
+          "dodecahedron",
+          "icosahedron",
+          "sphere",
+          "torus",
+          "cylinder",
+          "cone",
+          "capsule"
+        ],
+        "volumeSize": [
+          "x16",
+          "x32",
+          "x64",
+          "x128"
+        ]
+      },
       "paramNames": [
         "volumeSize",
         "colorMode",

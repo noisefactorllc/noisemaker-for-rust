@@ -1,11 +1,15 @@
+mod held;
+mod parts;
+mod random;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::draws;
+use super::{DslChainElement, draws};
 use serde_json::Value as JsonValue;
 
 use super::{
-    DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslError, DslProgram, DslValue,
-    Location, ShadersPragma, SurfaceRef, parse_dsl,
+    DslArgument, DslBinding, DslCall, DslChain, DslError, DslProgram, DslValue, Location,
+    ShadersPragma, SurfaceRef, parse_dsl,
 };
 use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
@@ -83,6 +87,7 @@ pub struct DslDiagnostic {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderPlan {
+    pub control_flow: Vec<&'static str>,
     pub search: Vec<String>,
     pub shaders: Option<ShadersPragma>,
     pub edition: Option<String>,
@@ -145,6 +150,7 @@ struct ResolvedArgument {
 struct Partial {
     call: DslCall,
     key: Option<PartialKey>,
+    saved: std::rc::Rc<held::Captures>,
 }
 
 #[derive(Clone, Debug)]
@@ -182,6 +188,8 @@ enum Binding {
     // something resolvable at declaration, as upstream's declareVar requires.
     Value {
         expr: DslValue,
+        key: String,
+        seed: Option<u32>,
         resolved: bool,
         value: Option<Evaluated>,
     },
@@ -189,13 +197,18 @@ enum Binding {
     // `let y = x` copies a partial or an alias.
     Alias(String),
     Partial(Partial),
+    Chain(held::Chain),
 }
 
 // The `let` bindings of a program, plus the compiler of chain arguments.
 struct CompileScope {
+    control_flow: Vec<&'static str>,
     catalog: &'static EffectCatalog,
     seed: Option<u32>,
     names: draws::Names,
+    parts: parts::Parts,
+    expanding: BTreeSet<String>,
+    saved: Vec<std::rc::Rc<held::Captures>>,
     value_key: Option<String>,
     search: Vec<String>,
     legacy_1x: bool,
@@ -245,9 +258,13 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         (catalog, false, None)
     };
     let mut scope = CompileScope {
+        control_flow: Vec::new(),
         catalog,
         seed: ast.seed,
         names: draws::Names::for_program(&ast),
+        parts: parts::Parts::new(&ast.parts)?,
+        expanding: BTreeSet::new(),
+        saved: Vec::new(),
         value_key: None,
         search: ast.search.clone(),
         legacy_1x,
@@ -264,6 +281,7 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
     let mut next_binding = 0usize;
     let mut chains = Vec::new();
     for (chain_index, chain) in ast.chains.iter().enumerate() {
+        scope.parts.statement = chain_index;
         declare_through(chain_index, &ast.bindings, &mut next_binding, &mut scope)?;
         // pendingNames covers the whole chain compile, including inline
         // chains: every argument position reports a pending read, as upstream
@@ -274,9 +292,8 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
                 .map(|binding| binding.name.clone())
                 .collect(),
         );
-        let compiled = compile_chain(chain, &mut scope, false);
+        parts::statement(chain, &mut scope, &mut chains)?;
         scope.pending_names = None;
-        chains.push(compiled?);
     }
     declare_through(usize::MAX, &ast.bindings, &mut next_binding, &mut scope)?;
     let last_written = chains
@@ -291,6 +308,7 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         .as_ref()
         .map(|surface| surface.name.clone())
         .or(last_written)
+        .or_else(|| (!scope.control_flow.is_empty()).then(String::new))
         .ok_or_else(|| {
             DslError::new(
                 "No render surface specified and no write() found - add render(oN) or write(oN)",
@@ -308,6 +326,7 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         return Err(DslError::new(error.message.clone(), &error.loc));
     }
     Ok(RenderPlan {
+        control_flow: scope.control_flow,
         search: ast.search.clone(),
         shaders: ast.shaders.clone(),
         edition,
@@ -338,31 +357,30 @@ fn declare_through(
 // error. A bare identifier value must name something resolvable now (an
 // earlier binding, an alias, or an effect), as upstream's declareVar requires.
 fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(), DslError> {
+    if let DslValue::Chain(chain) = &binding.value {
+        let stored = held::chain(chain, scope, Some(&binding.name))?;
+        scope.bindings.insert(binding.name.clone(), stored);
+        return Ok(());
+    }
     if let DslValue::Call(call) = &binding.value {
-        if !matches!(call.name.as_str(), "osc" | "midi" | "audio") {
-            // A partial keeps its call unresolved. Its arguments resolve where
-            // it is called, as upstream's validator substitutes a symbol at
-            // each use.
-            let key = call_definition(call, scope).map(|definition| {
-                let occurrence = scope.names.occurrence(&definition.func);
-                let label = element_id(call).unwrap_or(&occurrence);
-                let prefix = scope.names.let_key(&binding.name);
-                PartialKey {
-                    prefix: format!("{prefix}/{}", draws::operation(definition)),
-                    own_name: label.to_owned(),
-                }
-            });
-            scope.bindings.insert(
-                binding.name.clone(),
-                Binding::Partial(Partial {
-                    call: (**call).clone(),
-                    key,
-                }),
-            );
+        if !matches!(call.name.as_str(), "osc" | "midi" | "audio") && !draws::is_random(&call.name)
+        {
+            if draws::contains_random(&binding.value) {
+                return Err(DslError::new(
+                    format!(
+                        "S013: Random calls in an effect held by a let are not supported yet: '{}'",
+                        binding.name
+                    ),
+                    &binding.loc,
+                ));
+            }
+            let value = held::partial(&binding.name, call, scope)?;
+            scope.bindings.insert(binding.name.clone(), value);
             return Ok(());
         }
     }
     if let Some(alias) = alias_binding(&binding.value, scope) {
+        let alias = held::copy(binding, &alias, scope)?;
         scope.bindings.insert(binding.name.clone(), alias);
         return Ok(());
     }
@@ -379,12 +397,47 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
             ));
         }
     }
+    let key = scope.names.let_key(&binding.name, false);
+    // Draw value lets while their defining scope is active, even if a later
+    // declaration shadows the value before a call uses it.
+    let value = if draws::contains_random(&binding.value) {
+        let previous = scope.value_key.replace(key.clone());
+        let result = match &binding.value {
+            DslValue::Call(call) if call.name == "pick" => {
+                match random::select(call, scope, 0, &[])? {
+                    random::Selection::Chain(expr) => {
+                        let chosen = held::chosen(expr, scope)?;
+                        scope.value_key = previous;
+                        scope.bindings.insert(binding.name.clone(), chosen);
+                        return Ok(());
+                    }
+                    random::Selection::Scalar(value) => Ok(value),
+                }
+            }
+            _ => evaluate_value(&binding.value, scope, 0, &[]),
+        };
+        scope.value_key = previous;
+        Some(result?)
+    } else if let DslValue::Identifier { name, .. } = &binding.value {
+        match scope.bindings.get(name) {
+            Some(Binding::Value {
+                resolved: true,
+                value,
+                ..
+            }) => value.clone(),
+            _ => None,
+        }
+    } else {
+        None
+    };
     scope.bindings.insert(
         binding.name.clone(),
         Binding::Value {
             expr: binding.value.clone(),
-            resolved: false,
-            value: None,
+            key,
+            seed: scope.seed,
+            resolved: value.is_some(),
+            value,
         },
     );
     Ok(())
@@ -413,6 +466,7 @@ fn alias_binding(value: &DslValue, scope: &CompileScope) -> Option<Binding> {
     }
     match scope.bindings.get(name) {
         Some(Binding::Partial(partial)) => Some(Binding::Partial(partial.clone())),
+        Some(Binding::Chain(chain)) => Some(Binding::Chain(chain.clone())),
         Some(Binding::Alias(alias)) => Some(Binding::Alias(alias.clone())),
         Some(Binding::Value { .. }) => None,
         None => scope
@@ -479,17 +533,24 @@ fn local_seed(value: &DslValue) -> Option<f64> {
 
 fn draw_key(
     call: &DslCall,
-    definition: &EffectDefinition,
+    op: String,
     scope: &mut CompileScope,
     held: Option<String>,
     inline: bool,
     pinned: bool,
 ) -> String {
-    let op = draws::operation(definition);
     if let Some(key) = held {
         return if pinned { op } else { key };
     }
-    let occurrence = scope.names.occurrence(&definition.func);
+    if inline && scope.counted(call) {
+        if pinned {
+            return op;
+        }
+        if let Some(prefix) = &scope.value_key {
+            return format!("{prefix}/e:{op}");
+        }
+    }
+    let occurrence = scope.names.occurrence(op.rsplit('.').next().unwrap_or(&op));
     let (label, collision) = scope.names.assign(&occurrence, element_id(call));
     if collision {
         scope.diagnostics.push(DslDiagnostic {
@@ -509,7 +570,7 @@ fn draw_key(
             return format!("{prefix}/e:{op}");
         }
     }
-    format!("{op}@{label}")
+    scope.names.scoped(&format!("{op}@{label}"))
 }
 
 fn inherit_seeds(
@@ -517,6 +578,7 @@ fn inherit_seeds(
     args: &mut NormalizedArguments,
     seed: Option<u32>,
     key: Option<&str>,
+    origin: Option<&str>,
 ) -> Vec<String> {
     let mut inherited = Vec::new();
     let (Some(seed), Some(key)) = (seed, key) else {
@@ -539,7 +601,8 @@ fn inherit_seeds(
         ) else {
             continue;
         };
-        let draw = draws::draw(seed, &format!("{key}/{name}/inherit"));
+        let param = draws::parameter(def, name, origin);
+        let draw = draws::draw(seed, &format!("{key}/{param}/inherit"));
         let n = draws::integer(draw, min.ceil() as i32, max.floor() as i32);
         let value = if spec.parameter_type == "int" {
             ParamValue::Int(n)
@@ -566,26 +629,73 @@ fn compile_chain(
     let mut has_volume = false;
     let mut starts_with_generator = false;
     let mut open_loop: Option<Location> = None;
-    // A subchain block contributes its body calls in place. Upstream's
-    // validator wraps them in `_subchain_begin`/`_subchain_end` markers, which
-    // its expander passes through without a render pass.
-    let calls = chain
-        .calls
-        .iter()
-        .flat_map(|element| match element {
-            DslChainElement::Call(call) => vec![call.clone()],
-            DslChainElement::Subchain(subchain) => subchain.body.clone(),
-        })
-        .collect::<Vec<_>>();
-    for (index, source_call) in calls.iter().enumerate() {
-        let mut call = source_call.clone();
-        let bound = scope.bindings.get(&call.name).cloned();
-        let mut held_key = None;
+    let mut split_origins = BTreeMap::new();
+    let mut calls = parts::Calls::new(chain);
+    let mut maybe_states = Vec::new();
+    while let Some(event) = calls.next(scope)? {
+        let mut call = match event {
+            parts::Event::Call(call) => call,
+            parts::Event::BeginMaybe(taken) => {
+                maybe_states.push((!taken).then(|| {
+                    (
+                        steps.len(),
+                        has_image,
+                        has_volume,
+                        starts_with_generator,
+                        open_loop.clone(),
+                        scope.seen_ids.clone(),
+                    )
+                }));
+                continue;
+            }
+            parts::Event::EndMaybe => {
+                if let Some((length, image, volume, generator, loop_start, ids)) =
+                    maybe_states.pop().expect("balanced maybe")
+                {
+                    steps.truncate(length);
+                    has_image = image;
+                    has_volume = volume;
+                    starts_with_generator = generator;
+                    open_loop = loop_start;
+                    scope.seen_ids = ids;
+                }
+                continue;
+            }
+        };
+        let index = steps.len();
+        let bound = if inline {
+            scope.call_binding(&call)
+        } else {
+            scope.bound(&call.name, &call.loc).cloned()
+        };
+        let mut held_key = scope.saved_key(&call);
+        let saved_depth = scope.saved.len();
         let mut value_binding_call = false;
         match bound {
             Some(Binding::Alias(alias)) => call.name = alias,
+            Some(Binding::Chain(chosen)) => {
+                let [DslChainElement::Call(stored)] = chosen.chain.calls.as_slice() else {
+                    return Err(DslError::new(
+                        "A compound chain cannot be called as one effect",
+                        &call.loc,
+                    ));
+                };
+                scope.saved.push(chosen.saved);
+                call = merge_partial(stored, &call)?;
+                if let Some(def) = call_definition(&call, scope) {
+                    let op = draws::operation(def, draws::origin(&call, def)?);
+                    held_key = Some(scope.names.scoped(&format!("{op}@{}", call.name)));
+                }
+            }
             Some(Binding::Partial(partial)) => {
-                held_key = partial.key.map(|key| key.at_call(&call, scope));
+                held_key = partial.key.map(|key| {
+                    if scope.counted(&call) {
+                        format!("{}@{}", key.prefix, key.own_name)
+                    } else {
+                        key.at_call(&call, scope)
+                    }
+                });
+                scope.saved.push(partial.saved);
                 call = merge_partial(&partial.call, &call)?;
             }
             Some(Binding::Value { .. }) => {
@@ -593,13 +703,27 @@ fn compile_chain(
             }
             None => {}
         }
+        scope.parts.check_id(&call)?;
         let definition = call_definition(&call, scope);
+        if call.name == "read" {
+            call.args
+                .retain(|a| !matches!(a.name.as_deref(), Some("_id" | "_skip")));
+        }
+        if definition.is_some() {
+            call.args = draws::last_args(&call).cloned().collect();
+        }
         let pinned = call
             .args
             .iter()
             .rev()
             .find(|arg| arg.name.as_deref() == Some("_seed"))
             .map(|arg| {
+                if draws::contains_random(&arg.value) {
+                    return Err(DslError::new(
+                        "S013: A random call cannot set _seed: it must be a literal",
+                        &call.loc,
+                    ));
+                }
                 local_seed(&arg.value)
                     .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n))
                     .map(|n| n as u32)
@@ -612,16 +736,46 @@ fn compile_chain(
             })
             .transpose()?;
         call.args.retain(|arg| arg.name.as_deref() != Some("_seed"));
-        let key =
-            definition.map(|def| draw_key(&call, def, scope, held_key, inline, pinned.is_some()));
         let enclosing_seed = scope.seed;
-        let seed = pinned.or(enclosing_seed);
+        let origin = match definition {
+            Some(def) if !scope.legacy_1x => draws::origin(&call, def)?,
+            _ => None,
+        };
+        let split = if let (Some(name), Some(def)) = (origin, definition) {
+            call.args
+                .retain(|arg| arg.name.as_deref() != Some("_drawOp"));
+            def.draw_keys[name].split
+        } else {
+            false
+        };
+        let parent = origin
+            .filter(|_| split)
+            .and_then(|name| split_origins.get(name))
+            .cloned();
+        let inherited_parent = parent.is_some();
+        let (key, seed) = parent.unwrap_or_else(|| {
+            let key = definition.map(|def| {
+                draw_key(
+                    &call,
+                    draws::operation(def, origin),
+                    scope,
+                    held_key,
+                    inline,
+                    pinned.is_some(),
+                )
+            });
+            (key, pinned.or(enclosing_seed))
+        });
+        if let Some(name) = origin.filter(|_| !split) {
+            split_origins.insert(name, (key.clone(), seed));
+        }
         scope.seed = seed;
         // Chain arguments compile while the arguments resolve; they belong to
         // this call.
         let outer_pending = scope.pending.take();
         scope.pending = Some(Vec::new());
-        let resolved = resolve_args(&call.args, scope, definition, key.as_deref());
+        let resolved = resolve_args(&call.args, scope, definition, key.as_deref(), origin);
+        scope.saved.truncate(saved_depth);
         scope.seed = enclosing_seed;
         let inline_chains = scope.pending.take().unwrap_or_default();
         scope.pending = outer_pending;
@@ -841,7 +995,11 @@ fn compile_chain(
             scope.legacy_1x,
             &call_loc,
         )?;
-        let inherited_seeds = inherit_seeds(definition, &mut normalized, seed, key.as_deref());
+        let inherited_seeds = if inherited_parent {
+            Vec::new()
+        } else {
+            inherit_seeds(definition, &mut normalized, seed, key.as_deref(), origin)
+        };
         if inline_starter {
             if received_image {
                 if let Some(target_input) = definition.param_names.iter().find(|pname| {
@@ -928,6 +1086,7 @@ fn resolve_args(
     scope: &mut CompileScope,
     definition: Option<&EffectDefinition>,
     key: Option<&str>,
+    origin: Option<&str>,
 ) -> Result<Vec<ResolvedArgument>, DslError> {
     let mut positional = 0;
     arguments
@@ -945,7 +1104,8 @@ fn resolve_args(
                     name
                 });
                 if let Some(name) = name {
-                    scope.value_key = Some(format!("{key}/{}", draws::parameter(def, name)));
+                    scope.value_key =
+                        Some(format!("{key}/{}", draws::parameter(def, name, origin)));
                 }
             }
             let value = evaluate_value(&argument.value, scope, 0, &[]);
@@ -977,15 +1137,53 @@ fn evaluate_value(
         DslValue::Surface(surface) => Ok(Evaluated::Surface(surface.clone())),
         DslValue::Array { values, .. } => values
             .iter()
-            .map(|value| evaluate_value(value, scope, osc_depth, resolving))
+            .enumerate()
+            .map(|(index, value)| {
+                random::child(value, scope, osc_depth, resolving, &format!("c{index}"))
+            })
             .collect::<Result<Vec<_>, _>>()
             .map(Evaluated::Array),
-        DslValue::Identifier { name, loc } => match scope.bindings.get(name) {
+        DslValue::Identifier { name, loc } => match scope.bound(name, loc) {
             Some(Binding::Value {
                 resolved,
                 value: bound,
                 ..
             }) if *resolved => Ok(bound.clone().expect("resolved bindings hold a value")),
+            Some(Binding::Chain(stored)) => {
+                let stored = stored.clone();
+                if scope.pending.is_none() || !scope.expanding.insert(name.clone()) {
+                    return Err(DslError::new(
+                        format!("Cannot expand effect chain '{name}' here"),
+                        loc,
+                    ));
+                }
+                scope.saved.push(stored.saved);
+                let result = scope.compile_inline_chain(&stored.chain);
+                scope.saved.pop();
+                scope.expanding.remove(name);
+                result
+            }
+            Some(Binding::Partial(_)) if scope.pending.is_some() => {
+                if !scope.expanding.insert(name.clone()) {
+                    return Err(DslError::new(
+                        format!("Circular effect binding '{name}'"),
+                        loc,
+                    ));
+                }
+                let call = DslCall {
+                    name: name.clone(),
+                    args: Vec::new(),
+                    arg_mode: None,
+                    namespace: None,
+                    loc: loc.clone(),
+                };
+                let result = scope.compile_inline_chain(&DslChain {
+                    calls: vec![DslChainElement::Call(call)],
+                    loc: loc.clone(),
+                });
+                scope.expanding.remove(name);
+                result
+            }
             Some(Binding::Partial(_)) => Err(DslError::new(
                 format!("Effect partial {name:?} cannot be used as a value"),
                 loc,
@@ -1004,13 +1202,20 @@ fn evaluate_value(
                         loc,
                     ));
                 }
-                let expr = match scope.bindings.get(name) {
-                    Some(Binding::Value { expr, .. }) => expr.clone(),
+                let (expr, key, seed) = match scope.bound(name, loc) {
+                    Some(Binding::Value {
+                        expr, key, seed, ..
+                    }) => (expr.clone(), key.clone(), *seed),
                     _ => unreachable!("only value bindings reach lazy resolution"),
                 };
                 let mut next_resolving = resolving.to_vec();
                 next_resolving.push(name.clone());
-                let value = evaluate_value(&expr, scope, osc_depth, &next_resolving)?;
+                let previous = scope.value_key.replace(key);
+                let previous_seed = std::mem::replace(&mut scope.seed, seed);
+                let value = evaluate_value(&expr, scope, osc_depth, &next_resolving);
+                scope.seed = previous_seed;
+                scope.value_key = previous;
+                let value = value?;
                 if let Some(Binding::Value {
                     resolved,
                     value: bound,
@@ -1039,7 +1244,10 @@ fn evaluate_value(
         DslValue::Vector { width, values, loc } => {
             let values = values
                 .iter()
-                .map(|value| evaluate_value(value, scope, 0, resolving))
+                .enumerate()
+                .map(|(index, value)| {
+                    random::child(value, scope, 0, resolving, &format!("c{index}"))
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             if values.len() != *width
                 || values
@@ -1058,7 +1266,8 @@ fn evaluate_value(
             argument,
             loc,
         } => {
-            let Evaluated::Number(value) = evaluate_value(argument, scope, 0, resolving)? else {
+            let Evaluated::Number(value) = random::child(argument, scope, 0, resolving, "o0")?
+            else {
                 return Err(DslError::new("Unary arithmetic requires a number", loc));
             };
             Ok(Evaluated::Number(if operator == "-" {
@@ -1074,8 +1283,8 @@ fn evaluate_value(
             loc,
         } => {
             let (Evaluated::Number(left), Evaluated::Number(right)) = (
-                evaluate_value(left, scope, 0, resolving)?,
-                evaluate_value(right, scope, 0, resolving)?,
+                random::child(left, scope, 0, resolving, "o0")?,
+                random::child(right, scope, 0, resolving, "o1")?,
             ) else {
                 return Err(DslError::new("Arithmetic requires numeric values", loc));
             };
@@ -1092,6 +1301,9 @@ fn evaluate_value(
         // place.
         DslValue::Call(call) if matches!(call.name.as_str(), "osc" | "midi" | "audio") => {
             compile_automation_call(call, scope, osc_depth, resolving)
+        }
+        DslValue::Call(call) if draws::is_random(&call.name) => {
+            random::resolve(call, scope, osc_depth, resolving)
         }
         DslValue::Call(call) => Err(DslError::new(
             "Effect call cannot be used as a value",
@@ -2015,7 +2227,7 @@ fn compile_oscillator(
     }
 
     let raw_type = match fields.get("type") {
-        Some(node) => evaluate_value(node, scope, depth + 1, resolving)?,
+        Some(node) => random::child(node, scope, depth + 1, resolving, "k:type")?,
         None => Evaluated::Number(0.0),
     };
     let osc_type = match raw_type {
@@ -2066,7 +2278,7 @@ fn compile_oscillator(
         let Some(node) = node else {
             return Ok(AutomationField::Number(fallback));
         };
-        let value = evaluate_value(node, scope, depth + 1, resolving)?;
+        let value = random::child(node, scope, depth + 1, resolving, &format!("k:{name}"))?;
         match value {
             Evaluated::Undefined => Ok(AutomationField::Number(fallback)),
             Evaluated::Automation(descriptor) => Ok(AutomationField::Ref(Box::new(descriptor))),
@@ -2103,6 +2315,43 @@ fn compile_automation_call(
     resolving: &[String],
 ) -> Result<Evaluated, DslError> {
     if call.name != "osc" {
+        // Offline inputs keep the default, but their random fields are
+        // validated and drawn at the slots left free by keyword arguments.
+        let (order, extra): (&[&str], &[&str]) = if call.name == "midi" {
+            (
+                &["channel", "mode", "min", "max", "sensitivity"],
+                &["cc", "nrpn", "zone", "members"],
+            )
+        } else {
+            (&["band", "min", "max"], &[])
+        };
+        let mut slots = order
+            .iter()
+            .copied()
+            .filter(|name| !call.args.iter().any(|a| a.name.as_deref() == Some(*name)));
+        for arg in draws::last_args(call) {
+            let field = arg
+                .name
+                .as_deref()
+                .or_else(|| slots.next())
+                .ok_or_else(|| {
+                    DslError::new(
+                        format!("{}() has an excess positional argument", call.name),
+                        &call.loc,
+                    )
+                })?;
+            if (order.contains(&field) || extra.contains(&field))
+                && draws::contains_random(&arg.value)
+            {
+                random::child(
+                    &arg.value,
+                    scope,
+                    depth + 1,
+                    resolving,
+                    &format!("k:{field}"),
+                )?;
+            }
+        }
         eprintln!(
             "Warning: {}() is unsupported in CPU ports; real-time input is unavailable. Ignoring this unsupported input value.",
             call.name
@@ -2141,6 +2390,7 @@ mod tests {
             output_tex3d: None,
             output_geo: None,
             loop_role: None,
+            draw_keys: BTreeMap::new(),
             param_aliases: Some(BTreeMap::from([(
                 "alias".to_string(),
                 "canonical".to_string(),

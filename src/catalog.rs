@@ -56,6 +56,13 @@ pub struct Provenance {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+pub struct DrawKey {
+    pub operation: String,
+    pub parameters: BTreeMap<String, String>,
+    pub split: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectDefinition {
     pub namespace: String,
@@ -78,6 +85,8 @@ pub struct EffectDefinition {
     pub starter: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub param_aliases: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub draw_keys: BTreeMap<String, DrawKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cooperating_groups: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

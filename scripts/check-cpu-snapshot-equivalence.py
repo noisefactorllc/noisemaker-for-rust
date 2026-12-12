@@ -15,8 +15,36 @@ from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SNAPSHOT_EXPORT = """
-const { effectRecords } = await import(process.env.NOISEMAKER_JS_CPU_DIR + '/src/effects/generated/upstream-snapshot.js');
-process.stdout.write(JSON.stringify(effectRecords));
+import { pathToFileURL } from 'node:url'
+const cpu = pathToFileURL(process.env.NOISEMAKER_JS_CPU_DIR + '/src/').href
+const { effectRecords } = await import(cpu + 'effects/generated/upstream-snapshot.js')
+const {
+  MIGRATION_ENTRIES, drawKeyEffectName, drawKeyParamName, drawKeySplitParamName,
+  isMergeOrRenameOrigin, isValidSplitOrigin
+} = await import(cpu + 'dsl/migration-entries.js')
+
+const origins = new Set(MIGRATION_ENTRIES.flatMap(e => [e.fromOp, e.from]).filter(op => op?.includes('.')))
+const records = {}
+for (const def of effectRecords) {
+  const op = def.namespace + '.' + def.func
+  const keys = {}
+  for (const origin of [null, ...origins]) {
+    const split = origin !== null && isValidSplitOrigin(origin, op)
+    if (origin !== null && !split && !isMergeOrRenameOrigin(origin, op)) continue
+    const source = origin ?? op
+    const operation = drawKeyEffectName(source)
+    const parameters = {}
+    for (const name of Object.keys(def.params)) {
+      const target = split ? drawKeySplitParamName(origin, op, name) : drawKeyParamName(source, name)
+      if (target !== name) parameters[name] = target
+    }
+    if (origin !== null || operation !== op || Object.keys(parameters).length) {
+      keys[origin ?? 'default'] = { operation, parameters, split }
+    }
+  }
+  if (Object.keys(keys).length) records[def.id] = keys
+}
+process.stdout.write(JSON.stringify(effectRecords.map(def => ({...def, drawKeys: records[def.id]}))))
 """
 
 PRESENTATION_FIELDS = frozenset({"ui", "step", "randChance", "randMin", "randMax", "randChoices"})
@@ -45,6 +73,8 @@ def compare(catalog: dict, records: list) -> list:
         effect = effects.get(effect_id)
         if effect is None:
             continue
+        if "drawKeys" in effect and "drawKeys" not in record:
+            problems.append(f"{effect_id}: unexpected drawKeys")
         for field, expected in record.items():
             if field == "params":
                 for name, spec in expected.items():
@@ -55,6 +85,10 @@ def compare(catalog: dict, records: list) -> list:
                     for key, value in spec.items():
                         if key in PRESENTATION_FIELDS:
                             continue
+                        if key == "choices" and isinstance(value, dict):
+                            expected_order = [k for k in value if not k.endswith(":")]
+                            if actual.get("choiceOrder", sorted(expected_order)) != expected_order:
+                                problems.append(f"{effect_id}: param {name} choice order differs")
                         if actual.get(key) != value:
                             problems.append(
                                 f"{effect_id}: param {name}.{key} "

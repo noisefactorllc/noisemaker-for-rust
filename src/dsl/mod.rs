@@ -19,7 +19,7 @@ pub use compile::{
 };
 pub use error::DslError;
 pub use parse::{
-    DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslProgram, DslSubchain, DslValue,
-    ShadersPragma, SurfaceRef, parse_dsl,
+    Branch, DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslControl, DslPart,
+    DslProgram, DslSubchain, DslValue, PartItem, ShadersPragma, SurfaceRef, parse_dsl,
 };
 pub use tokenize::{Token, TokenKind, tokenize_dsl};

@@ -18,7 +18,64 @@ fn fnv1a32(key: &str) -> u32 {
 }
 
 pub(super) fn draw(seed: u32, key: &str) -> u32 {
-    mix32(mix32(seed) ^ fnv1a32(key))
+    let u = mix32(mix32(seed) ^ fnv1a32(key));
+    #[cfg(test)]
+    agreement::observe(seed, key, u);
+    u
+}
+
+#[cfg(test)]
+mod agreement;
+
+pub(super) fn is_random(name: &str) -> bool {
+    matches!(
+        name,
+        "rand" | "randInt" | "chance" | "pick" | "choices" | "randColor"
+    )
+}
+
+pub(super) fn fraction(draw: u32) -> f64 {
+    f64::from(draw >> 8) / 16777216.0
+}
+
+pub(super) fn chance(draw: u32, p: f64) -> bool {
+    f64::from(draw) < (p * 4294967296.0).floor()
+}
+
+pub(super) fn color_component(draw: u32, field: &str) -> f64 {
+    fraction(mix32(draw ^ fnv1a32(field)))
+}
+
+pub(super) fn last_args(call: &DslCall) -> impl Iterator<Item = &super::DslArgument> {
+    let mut seen = BTreeSet::new();
+    let mut args = call
+        .args
+        .iter()
+        .rev()
+        .filter(|arg| arg.name.as_deref().is_none_or(|name| seen.insert(name)))
+        .collect::<Vec<_>>();
+    args.reverse();
+    args.into_iter()
+}
+
+pub(super) fn contains_random(value: &DslValue) -> bool {
+    let call_draws = |call: &DslCall| {
+        is_random(&call.name) || last_args(call).any(|arg| contains_random(&arg.value))
+    };
+    match value {
+        DslValue::Call(call) => call_draws(call),
+        DslValue::Chain(chain) => chain.calls.iter().any(|element| match element {
+            DslChainElement::Call(call) => call_draws(call),
+            DslChainElement::Subchain(block) => block.body.iter().any(call_draws),
+            DslChainElement::Maybe { .. } | DslChainElement::Control(_) => true,
+        }),
+        DslValue::Array { values, .. } | DslValue::Vector { values, .. } => {
+            values.iter().any(contains_random)
+        }
+        DslValue::Unary { argument, .. } => contains_random(argument),
+        DslValue::Binary { left, right, .. } => contains_random(left) || contains_random(right),
+        _ => false,
+    }
 }
 
 pub(super) fn integer(draw: u32, a: i32, b: i32) -> i32 {
@@ -28,10 +85,11 @@ pub(super) fn integer(draw: u32, a: i32, b: i32) -> i32 {
     (low + i64::from(draw) % width) as i32
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Names {
+    pub(super) prefix: String,
     occurrences: BTreeMap<String, usize>,
-    let_counts: BTreeMap<String, usize>,
+    let_counts: BTreeMap<(bool, String), usize>,
     body_ids: BTreeSet<String>,
     claimed: BTreeSet<String>,
     given: BTreeSet<String>,
@@ -49,10 +107,45 @@ impl Names {
         names
     }
 
+    pub(super) fn for_part(part: &super::DslPart, prefix: String) -> Self {
+        let mut names = Self {
+            prefix,
+            ..Self::default()
+        };
+        names.reserve_block(&part.body);
+        names
+    }
+
+    fn reserve_block(&mut self, body: &[super::PartItem]) {
+        for item in body {
+            match item {
+                super::PartItem::Let(binding) => self.reserve_value(&binding.value),
+                super::PartItem::Tail(chain) | super::PartItem::Chain(chain) => {
+                    self.reserve_chain(chain)
+                }
+            }
+        }
+    }
+
+    pub(super) fn scoped(&self, key: &str) -> String {
+        if self.prefix.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{}/{key}", self.prefix)
+        }
+    }
+
     fn reserve_chain(&mut self, chain: &DslChain) {
         for element in &chain.calls {
             match element {
                 DslChainElement::Call(call) => self.reserve_call(call),
+                DslChainElement::Maybe { body, .. } => self.reserve_block(body),
+                DslChainElement::Control(super::parse::DslControl::If(branches)) => {
+                    for branch in branches {
+                        self.reserve_block(&branch.body);
+                    }
+                }
+                DslChainElement::Control(_) => {}
                 DslChainElement::Subchain(block) => {
                     for call in &block.body {
                         self.reserve_call(call);
@@ -89,14 +182,11 @@ impl Names {
         }
     }
 
-    pub(super) fn let_key(&mut self, name: &str) -> String {
-        let n = self.let_counts.entry(name.to_owned()).or_default();
+    pub(super) fn let_key(&mut self, name: &str, effect: bool) -> String {
+        let base = self.scoped(&format!("let:{name}"));
+        let n = self.let_counts.entry((effect, base.clone())).or_default();
         *n += 1;
-        if *n == 1 {
-            format!("let:{name}")
-        } else {
-            format!("let:{name}#{n}")
-        }
+        if *n == 1 { base } else { format!("{base}#{n}") }
     }
 
     pub(super) fn occurrence(&mut self, func: &str) -> String {
@@ -124,32 +214,69 @@ impl Names {
     }
 }
 
-// The names in a draw key follow the unambiguous reverse renames in the
-// migration history. Multiple sources merged into synth.noise, which keeps
-// its authored name unless the migration supplies an origin.
-pub(super) fn operation(def: &EffectDefinition) -> String {
-    let namespace = match (def.namespace.as_str(), def.func.as_str()) {
-        ("filter", "cellRefract" | "kaleido" | "refract") | ("mixer", "coalesce" | "composite") => {
-            "classicNoisedeck"
-        }
-        (namespace, _) => namespace,
+// The default entry follows reverse renames. An authored origin also
+// disambiguates merged operations and reconnects a split to its parent.
+pub(super) fn origin<'a>(
+    call: &DslCall,
+    def: &'a EffectDefinition,
+) -> Result<Option<&'a str>, super::DslError> {
+    let Some(arg) = call
+        .args
+        .iter()
+        .rev()
+        .find(|arg| arg.name.as_deref() == Some("_drawOp"))
+    else {
+        return Ok(None);
     };
-    format!("{namespace}.{}", def.func)
+    if contains_random(&arg.value) {
+        return Err(super::DslError::new(
+            "S013: A random call cannot set _drawOp: it must be a literal string",
+            &call.loc,
+        ));
+    }
+    let DslValue::String(name) = &arg.value else {
+        return Err(super::DslError::new(
+            "S001: _drawOp must be a literal string naming a migrated effect op",
+            &arg.loc,
+        ));
+    };
+    if let Some((key, _)) = def
+        .draw_keys
+        .get_key_value(name)
+        .filter(|(k, _)| k.as_str() != "default")
+    {
+        return Ok(Some(key));
+    }
+    Err(super::DslError::new(
+        format!(
+            "S001: _drawOp '{name}' is not a recorded migration origin for '{}.{}'",
+            def.namespace, def.func
+        ),
+        &arg.loc,
+    ))
 }
 
-pub(super) fn parameter<'a>(def: &'a EffectDefinition, name: &'a str) -> &'a str {
-    let Some(aliases) = &def.param_aliases else {
-        return name;
-    };
-    let canonical = aliases.get(name).map_or(name, String::as_str);
-    // fieldTex is a compatibility alias. The BF migration history has no
-    // rename for it, so either spelling draws under heightTex.
-    aliases
-        .iter()
-        .find_map(|(from, to)| {
-            (to == canonical && !(from == "fieldTex" && to == "heightTex")).then_some(from.as_str())
-        })
-        .unwrap_or(canonical)
+pub(super) fn operation(def: &EffectDefinition, origin: Option<&str>) -> String {
+    def.draw_keys.get(origin.unwrap_or("default")).map_or_else(
+        || format!("{}.{}", def.namespace, def.func),
+        |key| key.operation.clone(),
+    )
+}
+
+pub(super) fn parameter<'a>(
+    def: &'a EffectDefinition,
+    name: &'a str,
+    origin: Option<&str>,
+) -> &'a str {
+    let canonical = def
+        .param_aliases
+        .as_ref()
+        .and_then(|aliases| aliases.get(name))
+        .map_or(name, String::as_str);
+    def.draw_keys
+        .get(origin.unwrap_or("default"))
+        .and_then(|key| key.parameters.get(canonical))
+        .map_or(canonical, String::as_str)
 }
 
 #[cfg(test)]

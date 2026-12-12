@@ -8,7 +8,7 @@ use noisemaker_cpu::{
 fn first_call(ast: &noisemaker_cpu::DslProgram) -> &noisemaker_cpu::DslCall {
     match &ast.chains[0].calls[0] {
         DslChainElement::Call(call) => call,
-        DslChainElement::Subchain(_) => panic!("expected a top-level call"),
+        _ => panic!("expected a top-level call"),
     }
 }
 
@@ -207,6 +207,300 @@ fn element_seed_rejects_non_constant_or_invalid_arguments() {
         let source = format!("search synth\nlet t = 1\nnoise(_seed:{seed}).write(o0)");
         let err = compile_dsl(&source, "scope").unwrap_err();
         assert!(err.message.starts_with("S012: _seed"), "{seed}: {err}");
+    }
+}
+
+#[test]
+fn keyed_draws_match_the_reference_for_numbers_choices_colors_and_arithmetic() {
+    let render = |body: &str| {
+        let source = format!("search synth\nseed 5\n{body}.write(o0)");
+        let RenderStep::Effect { params, .. } = effect_step(&source) else {
+            panic!()
+        };
+        params
+    };
+    let params = render(
+        "noise(scaleX:rand(1,100), octaves:randInt(1,8), type:pick(choices(noise,type)), ridges: chance(0.5))",
+    );
+    assert_eq!(
+        params["scaleX"],
+        ParamValue::Float(70.60024636983871_f64 as f32)
+    );
+    assert_eq!(params["octaves"], ParamValue::Int(4));
+    assert_eq!(params["type"], ParamValue::Int(0));
+    assert_eq!(params["ridges"], ParamValue::Bool(false));
+    assert_eq!(params["seed"], ParamValue::Int(84));
+    for (body, expected) in [
+        ("let a = rand(1,10)\nnoise(scaleX:a)", 3.917447328567505_f64),
+        ("noise(scaleX:1 + rand(3,50)*2)", 55.301936745643616),
+        (
+            "noise(scaleX:rand(min:1,max:100,seed:8))",
+            26.62310892343521,
+        ),
+    ] {
+        assert_eq!(
+            render(body)["scaleX"],
+            ParamValue::Float(expected as f32),
+            "{body}"
+        );
+    }
+    assert_eq!(
+        render("solid(color:randColor())")["color"],
+        ParamValue::Vector(vec![202.0 / 255.0, 232.0 / 255.0, 84.0 / 255.0, 1.0])
+    );
+}
+
+#[test]
+fn invalid_draw_values_fail_at_the_call() {
+    for expr in [
+        "rand(1)",
+        "randInt(1.5,3)",
+        "rand(lo:3)",
+        "pick()",
+        "chance(2)",
+        "rand(seed:4294967296)",
+        "choices(noise,type)",
+        "pick(choices(noise,nothing))",
+    ] {
+        let source = format!("search synth\nnoise(scaleX:{expr}).write(o0)");
+        let error = compile_dsl(&source, "random").unwrap_err();
+        assert!(error.message.starts_with("S012"), "{expr}: {error}");
+        assert_eq!(error.line, 2);
+    }
+}
+
+#[test]
+fn part_instances_use_local_names_and_caller_values() {
+    let compile = |body: &str| {
+        let source = format!("search synth,filter\nseed 5\n{body}");
+        let plan = compile_dsl(&source, "parts").unwrap();
+        plan.chains
+            .into_iter()
+            .map(|chain| {
+                let RenderStep::Effect { params, .. } = &chain.steps[0] else {
+                    panic!("expected generator")
+                };
+                (params["seed"].clone(), params["scaleX"].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    for (source, expected) in [
+        (
+            "part a {noise()}\nuse(a).write(o0)\nuse(a).write(o1)",
+            vec![(10, 75.0), (61, 75.0)],
+        ),
+        (
+            "part a {noise()}\nuse(a,_seed:7).write(o0)",
+            vec![(81, 75.0)],
+        ),
+        (
+            "part a {noise()}\nuse(a,_id:\"foo\").write(o0)",
+            vec![(25, 75.0)],
+        ),
+        (
+            "part a {noise()}\npart b {use(a)}\nuse(b).write(o0)",
+            vec![(54, 75.0)],
+        ),
+        (
+            "part a {noise().write(o0)\nnoise().write(o1)}\nuse(a)",
+            vec![(10, 75.0), (19, 75.0)],
+        ),
+        (
+            "part a {noise()}\npart b {noise(scaleX:8)}\nuse(pick(a,b)).write(o0)",
+            vec![(10, 8.0)],
+        ),
+        (
+            "part a {let k=1\nnoise(scaleX:k)}\nlet k=9\nuse(a,k:k).write(o0)\nnoise(scaleX:k).write(o1)",
+            vec![(10, 9.0), (84, 9.0)],
+        ),
+        (
+            "part a {let k=1\nnoise(scaleX:k)}\nuse(a,k:rand(1,100)).write(o0)",
+            vec![(10, 24.386057555675507)],
+        ),
+    ] {
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(seed, scale): (i32, f64)| {
+                (ParamValue::Int(seed), ParamValue::Float(scale as f32))
+            })
+            .collect();
+        assert_eq!(compile(source), expected, "{source}");
+    }
+    let plan = compile_dsl(
+        "search synth,filter\npart a { .invert() }\nnoise().use(a).write(o0)",
+        "tail",
+    )
+    .unwrap();
+    assert_eq!(
+        step_ids(&plan),
+        vec!["synth/noise", "filter/invert", "write"]
+    );
+}
+
+#[test]
+fn part_errors_reject_invalid_scope_and_wrong_use_sites() {
+    for (body, message) in [
+        (
+            "use(a).write(o0)\npart a {noise()}",
+            "before it is declared",
+        ),
+        ("part a {noise()}\nseed 7", "P011"),
+        ("part a {noise()}\ngamut p3", "P012"),
+        ("part a {noise()}\nshaders 1", "before other statements"),
+        ("part a {noise()}\nuse(a,x:1).write(o0)", "has no let"),
+        ("part a {use(a)}\nuse(a).write(o0)", "circular"),
+        ("part a {noise()}\nuse(a)", "continues a chain"),
+        (
+            "part a {noise().write(o0)}\nuse(a).write(o0)",
+            "holds statements",
+        ),
+        (
+            "part a {noise(_id:\"held\")}\nuse(a).write(o0)",
+            "every use",
+        ),
+    ] {
+        let err = compile_dsl(&format!("search synth\n{body}"), "parts").unwrap_err();
+        assert!(err.message.contains(message), "{body}: {err}");
+    }
+}
+
+#[test]
+fn keyed_draws_follow_migration_sources_and_split_parents() {
+    for (source, seed, scale, amount) in [
+        (
+            "noise(_drawOp:\"classicNoisedeck.noise\",scaleX:rand(1,100))",
+            90,
+            76.00808346271515_f64,
+            0.1942693591117859_f64,
+        ),
+        ("noise()", 84, 75.0, 0.38249701261520386),
+        (
+            "noise(_drawOp:\"classicNoisedeck.noise\",_seed:7)",
+            8,
+            75.0,
+            0.7152487635612488,
+        ),
+    ] {
+        let source = format!(
+            "search synth,filter\nseed 5\n{source}.refract(_drawOp:\"classicNoisedeck.noise\",amount:rand()).write(o0)"
+        );
+        let plan = compile_dsl(&source, "migration").unwrap();
+        let steps = &plan.chains[0].steps;
+        let RenderStep::Effect { params, .. } = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(params["seed"], ParamValue::Int(seed));
+        assert_eq!(params["scaleX"], ParamValue::Float(scale as f32));
+        let RenderStep::Effect { params, .. } = &steps[1] else {
+            panic!()
+        };
+        assert_eq!(params["amount"], ParamValue::Float(amount as f32));
+    }
+    for (expr, code) in [
+        ("\"other.noise\"", "S001"),
+        ("\"default\"", "S001"),
+        ("3", "S001"),
+        ("pick(\"synth.noise\")", "S013"),
+    ] {
+        let source = format!("search synth\nnoise(_drawOp:{expr}).write(o0)");
+        let error = compile_dsl(&source, "migration").unwrap_err();
+        assert!(error.message.starts_with(code), "{expr}: {error}");
+    }
+}
+
+#[test]
+fn keyed_draws_preserve_value_declarations_and_partial_texture_keys() {
+    let params = |body: &str| {
+        let RenderStep::Effect { params, .. } =
+            effect_step(&format!("search synth\nseed 3\n{body}.write(o0)"))
+        else {
+            panic!()
+        };
+        params
+    };
+    assert_eq!(
+        params("let k=rand(1,10)\nlet j=k\nlet k=4\nnoise(scaleX:j)")["scaleX"],
+        ParamValue::Float(6.033201694488525_f64 as f32)
+    );
+    assert_eq!(
+        params("let n=noise(scaleX:rand(),scaleX:5)\nn()")["scaleX"],
+        ParamValue::Float(5.0)
+    );
+    assert_eq!(
+        params("noise(scaleX:rand(1),scaleX:3)")["scaleX"],
+        ParamValue::Float(3.0)
+    );
+    let plan=compile_dsl("search synth,mixer\nseed 3\nlet t=noise(scaleX:3)\nsolid().blendMode(tex:t).write(o0)\nnoise().write(o1)","partial").unwrap();
+    let RenderStep::Effect { inline_chains, .. } = &plan.chains[0].steps[1] else {
+        panic!()
+    };
+    let RenderStep::Effect { params, .. } = &inline_chains[0].chain.steps[0] else {
+        panic!()
+    };
+    assert_eq!(params["seed"], ParamValue::Int(48));
+    let RenderStep::Effect { params, .. } = &plan.chains[1].steps[0] else {
+        panic!()
+    };
+    assert_eq!(params["seed"], ParamValue::Int(37));
+    for (source, code) in [
+        ("let n=noise(scaleX:rand())\nn()", "S013"),
+        ("let k=rand(1)\nnoise()", "S012"),
+        ("noise(_seed:randInt(1,5))", "S013"),
+    ] {
+        let err = compile_dsl(&format!("search synth\n{source}.write(o0)"), "held").unwrap_err();
+        assert!(err.message.starts_with(code), "{err}");
+    }
+}
+
+#[test]
+fn part_maybe_compiles_untaken_blocks_and_keeps_occurrences_and_scope() {
+    let compile =
+        |body: &str| compile_dsl(&format!("search synth,filter\nseed 5\n{body}"), "maybe").unwrap();
+    let plan =
+        compile("maybe(0){noise().write(o0)}\nmaybe(1){noise().write(o1)}\nnoise().write(o2)");
+    assert_eq!(plan.chains.len(), 2);
+    for (chain, expected) in plan.chains.iter().zip([37, 69]) {
+        let RenderStep::Effect { params, .. } = &chain.steps[0] else {
+            panic!()
+        };
+        assert_eq!(params["seed"], ParamValue::Int(expected));
+    }
+    for (body, alpha) in [
+        (
+            "noise().maybe(0){.tint(alpha:rand())}.tint(alpha:rand()).write(o0)",
+            0.6768352389335632_f64,
+        ),
+        (
+            "part a {let k=rand()\n.tint(alpha:k)}\nnoise().use(a).write(o0)",
+            0.9890997409820557,
+        ),
+        (
+            "maybe(1){let k=rand()\nnoise().tint(alpha:k).write(o0)}\nnoise().write(o1)",
+            0.6906955242156982,
+        ),
+        (
+            "part a { .maybe(1) { .tint(alpha:rand()) } }\nnoise().use(a).write(o0)",
+            0.2861471176147461,
+        ),
+    ] {
+        let plan = compile(body);
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+            panic!()
+        };
+        assert_eq!(params["alpha"], ParamValue::Float(alpha as f32), "{body}");
+    }
+    assert_eq!(
+        step_ids(&compile(
+            "noise().maybe(rand()){.tint(alpha:rand())}.write(o0)"
+        )),
+        vec!["synth/noise", "write"]
+    );
+    for body in [
+        "noise().maybe(2){.tint()}.write(o0)",
+        "maybe(0){noise(scaleX:rand(1)).write(o0)}",
+    ] {
+        let err = compile_dsl(&format!("search synth,filter\n{body}"), "maybe").unwrap_err();
+        assert!(err.message.starts_with("S012"), "{err}");
     }
 }
 
@@ -494,12 +788,23 @@ fn compiler_evaluates_values_and_partial_bindings_in_declaration_order() {
         panic!("expected an effect step");
     };
     assert_eq!(params["color"], ParamValue::Vector(vec![2.0, 0.0, 0.0]));
-    for source in [
-        "search synth; let x=1; x().write(o0)",
+    assert!(compile_dsl("search synth; let x=1; x().write(o0)", "binding.dsl").is_err());
+    let plan = compile_dsl(
         "search synth; let p=solid(); solid(color:p).write(o0)",
-    ] {
-        assert!(compile_dsl(source, "binding.dsl").is_err(), "{source}");
-    }
+        "binding.dsl",
+    )
+    .unwrap();
+    let RenderStep::Effect {
+        params,
+        inline_chains,
+        ..
+    } = &plan.chains[0].steps[0]
+    else {
+        panic!()
+    };
+    assert_eq!(inline_chains.len(), 1);
+    assert_eq!(plan.diagnostics[0].code, "S002");
+    assert_eq!(params["color"], ParamValue::Vector(vec![0.5, 0.5, 0.5]));
     let forward = compile_dsl(
         "search synth; let first=later; let later=1; solid(color:first).write(o0)",
         "forward.dsl",
@@ -1472,6 +1777,7 @@ fn a_chain_argument_compiles_to_a_hidden_inline_chain_on_the_consuming_step() {
     assert_eq!(inline_chains[0].surface, "inline:0");
     assert_eq!(
         step_ids(&noisemaker_cpu::RenderPlan {
+            control_flow: Vec::new(),
             shaders: None,
             edition: None,
             diagnostics: Vec::new(),

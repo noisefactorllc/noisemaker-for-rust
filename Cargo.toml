@@ -15,6 +15,7 @@ include = [
     "shaders/**",
     "tests/fixtures/cpu-sync/metal-division-m4.json",
     "tests/fixtures/cpu-sync/nearest-texel-m4.json",
+    "tests/fixtures/cpu-sync/seeded-agreement.json",
     "tests/fixtures/cpu-adapter-sync/**",
     "scripts/build_legacy_1x.py",
     "scripts/generate_bundle.py",

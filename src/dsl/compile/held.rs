@@ -1,0 +1,296 @@
+//! Retain the declarations visible at each reference in an effect let.
+//! Statement uses can override arguments without rebinding the stored nodes.
+use super::{
+    Binding, CompileScope, DslBinding, DslCall, DslChain, DslChainElement, DslError, DslValue,
+    Location, Partial, PartialKey, call_definition, draws, element_id, merge_partial,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+#[derive(Default, Debug, Clone)]
+pub(super) struct Captures {
+    bindings: BTreeMap<usize, Binding>,
+    keys: BTreeMap<usize, String>,
+    inline: BTreeSet<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Chain {
+    pub(super) chain: DslChain,
+    pub(super) saved: Rc<Captures>,
+    pub(super) chosen: bool,
+}
+
+impl CompileScope {
+    pub(super) fn bound(&self, name: &str, loc: &Location) -> Option<&Binding> {
+        self.saved
+            .iter()
+            .rev()
+            .find_map(|saved| saved.bindings.get(&loc.index))
+            .or_else(|| self.bindings.get(name))
+    }
+
+    pub(super) fn call_binding(&self, call: &DslCall) -> Option<Binding> {
+        let binding = self.bound(&call.name, &call.loc)?;
+        if let Binding::Alias(name) = binding {
+            if let Some(partial @ Binding::Partial(_)) = self.bindings.get(name) {
+                return Some(partial.clone());
+            }
+        }
+        Some(binding.clone())
+    }
+
+    pub(super) fn saved_key(&self, call: &DslCall) -> Option<String> {
+        self.saved
+            .iter()
+            .rev()
+            .find_map(|saved| saved.keys.get(&call.loc.index))
+            .cloned()
+    }
+
+    pub(super) fn counted(&self, call: &DslCall) -> bool {
+        self.saved
+            .iter()
+            .any(|saved| saved.inline.contains(&call.loc.index))
+    }
+}
+
+impl Captures {
+    fn value(
+        &mut self,
+        expr: &DslValue,
+        scope: &mut CompileScope,
+        count: bool,
+    ) -> Result<(), DslError> {
+        match expr {
+            DslValue::Identifier { name, loc } => {
+                if let Some(binding) = scope.bound(name, loc).cloned() {
+                    if let Binding::Chain(chain) = &binding {
+                        if count && chain.chosen {
+                            self.record(&chain.chain, scope, None, true)?;
+                        }
+                    }
+                    self.bindings.insert(loc.index, binding);
+                }
+            }
+            DslValue::Chain(chain) => self.record(chain, scope, None, count)?,
+            DslValue::Call(call) => self.arguments(call, scope, count)?,
+            DslValue::Array { values, .. } | DslValue::Vector { values, .. } => {
+                for item in values {
+                    self.value(item, scope, count)?;
+                }
+            }
+            DslValue::Unary { argument, .. } => self.value(argument, scope, count)?,
+            DslValue::Binary { left, right, .. } => {
+                self.value(left, scope, count)?;
+                self.value(right, scope, count)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn arguments(
+        &mut self,
+        call: &DslCall,
+        scope: &mut CompileScope,
+        count: bool,
+    ) -> Result<(), DslError> {
+        for arg in draws::last_args(call) {
+            self.value(&arg.value, scope, count)?;
+        }
+        Ok(())
+    }
+
+    fn record(
+        &mut self,
+        chain: &DslChain,
+        scope: &mut CompileScope,
+        prefix: Option<&str>,
+        count: bool,
+    ) -> Result<(), DslError> {
+        for entry in &chain.calls {
+            let DslChainElement::Call(call) = entry else {
+                continue;
+            };
+            let index = call.loc.index;
+            let mut named = call.clone();
+            let bound = scope.call_binding(call);
+            if let Some(Binding::Alias(name)) = &bound {
+                named.name = name.clone();
+            }
+            if let Some(binding) = bound {
+                let partial = matches!(binding, Binding::Partial(_));
+                self.bindings.insert(index, binding);
+                if partial {
+                    self.inline.insert(index);
+                    self.arguments(call, scope, count)?;
+                    continue;
+                }
+            }
+            if let Some(def) = call_definition(&named, scope) {
+                let origin = if scope.legacy_1x {
+                    None
+                } else {
+                    draws::origin(call, def)?
+                };
+                let op = draws::operation(def, origin);
+                let func = op.rsplit('.').next().unwrap_or(&op);
+                if count {
+                    let label = scope.names.occurrence(func);
+                    if let Some(prefix) = prefix {
+                        self.keys.insert(
+                            index,
+                            format!("{prefix}/{op}@{}", element_id(call).unwrap_or(&label)),
+                        );
+                    }
+                }
+                self.inline.insert(index);
+            }
+            self.arguments(call, scope, count)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn chain(
+    chain: &DslChain,
+    scope: &mut CompileScope,
+    name: Option<&str>,
+) -> Result<Binding, DslError> {
+    let read = matches!(chain.calls.first(),Some(DslChainElement::Call(call)) if matches!(call.name.as_str(),"read"|"read3d"));
+    let prefix = name
+        .filter(|_| !read)
+        .map(|name| scope.names.let_key(name, true));
+    let mut saved = Captures::default();
+    saved.record(chain, scope, prefix.as_deref(), name.is_some())?;
+    Ok(Binding::Chain(Chain {
+        chain: chain.clone(),
+        saved: Rc::new(saved),
+        chosen: name.is_none(),
+    }))
+}
+
+pub(super) fn partial(
+    name: &str,
+    call: &DslCall,
+    scope: &mut CompileScope,
+) -> Result<Binding, DslError> {
+    let mut own = call.clone();
+    own.args = draws::last_args(call).cloned().collect();
+    let mut prior = None;
+    let mut saved = Captures::default();
+    let resolved = match scope.call_binding(call) {
+        Some(Binding::Alias(alias)) => {
+            own.name = alias;
+            own.clone()
+        }
+        Some(Binding::Partial(previous)) => {
+            prior = previous.key.map(|key| key.own_name);
+            saved
+                .bindings
+                .extend(previous.saved.bindings.iter().map(|(k, v)| (*k, v.clone())));
+            saved.inline.extend(&previous.saved.inline);
+            merge_partial(&previous.call, &own)?
+        }
+        _ => own.clone(),
+    };
+    let key = if let Some(def) = call_definition(&resolved, scope) {
+        let origin = if scope.legacy_1x {
+            None
+        } else {
+            draws::origin(&resolved, def)?
+        };
+        let operation = draws::operation(def, origin);
+        let occurrence = prior.unwrap_or_else(|| {
+            scope
+                .names
+                .occurrence(operation.rsplit('.').next().unwrap_or(&operation))
+        });
+        let label = element_id(&own).unwrap_or(&occurrence);
+        let prefix = scope.names.let_key(name, true);
+        Some(PartialKey {
+            prefix: format!("{prefix}/{operation}"),
+            own_name: label.to_owned(),
+        })
+    } else {
+        None
+    };
+    saved.arguments(&own, scope, true)?;
+    Ok(Binding::Partial(Partial {
+        call: resolved,
+        key,
+        saved: Rc::new(saved),
+    }))
+}
+
+pub(super) fn chosen(expr: &DslValue, scope: &mut CompileScope) -> Result<Binding, DslError> {
+    match expr {
+        DslValue::Identifier { name, loc } => Ok(scope
+            .bound(name, loc)
+            .expect("selected effect binding")
+            .clone()),
+        DslValue::Chain(value) => chain(value, scope, None),
+        _ => unreachable!("only effect references and chains are deferred"),
+    }
+}
+
+pub(super) fn copy(
+    binding: &DslBinding,
+    source: &Binding,
+    scope: &mut CompileScope,
+) -> Result<Binding, DslError> {
+    if let Binding::Chain(value) = source {
+        if value.chosen {
+            if let [DslChainElement::Call(call)] = value.chain.calls.as_slice() {
+                if let Some(held @ Binding::Partial(_)) = value.saved.bindings.get(&call.loc.index)
+                {
+                    scope.names.let_key(&binding.name, true);
+                    return Ok(held.clone());
+                }
+                return partial(&binding.name, call, scope);
+            }
+            return chain(&value.chain, scope, Some(&binding.name));
+        }
+        scope.names.let_key(&binding.name, true);
+    }
+    Ok(source.clone())
+}
+
+fn outer_key(binding: &mut Binding, scope: &CompileScope) {
+    if let Binding::Partial(partial) = binding {
+        if let Some(key) = &mut partial.key {
+            key.prefix = scope.names.scoped(&format!("outer/{}", key.prefix));
+        }
+    }
+}
+
+pub(super) fn override_binding(
+    name: &str,
+    mut value: Binding,
+    scope: &mut CompileScope,
+) -> Result<Binding, DslError> {
+    outer_key(&mut value, scope);
+    let Binding::Chain(mut held) = value else {
+        return Ok(value);
+    };
+    for binding in Rc::make_mut(&mut held.saved).bindings.values_mut() {
+        outer_key(binding, scope);
+    }
+    if !held.chosen {
+        return Ok(Binding::Chain(held));
+    }
+    scope.saved.push(held.saved.clone());
+    let result = if let [DslChainElement::Call(call)] = held.chain.calls.as_slice() {
+        if let Some(Binding::Partial(mut existing)) = scope.call_binding(call) {
+            existing.call = merge_partial(&existing.call, call)?;
+            Ok(Binding::Partial(existing))
+        } else {
+            partial(name, call, scope)
+        }
+    } else {
+        chain(&held.chain, scope, Some(name))
+    };
+    scope.saved.pop();
+    result
+}

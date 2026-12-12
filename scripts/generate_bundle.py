@@ -251,6 +251,38 @@ def _apply_param_contract(source: Path, catalog_effects: dict) -> tuple[dict, di
             raise RuntimeError(f"parameter contract for {effect_id} still carries retired paramAliases")
         if aliases:
             definition["paramAliases"] = aliases
+        keys = record.get("drawKeys", {})
+        if not isinstance(keys, dict):
+            raise RuntimeError(f"parameter contract for {effect_id} has invalid drawKeys")
+        for origin, entry in keys.items():
+            if (
+                (origin != "default" and "." not in origin)
+                or not isinstance(entry, dict)
+                or not isinstance(entry.get("operation"), str)
+                or "." not in entry["operation"]
+                or not isinstance(entry.get("split"), bool)
+                or (origin == "default" and entry["split"])
+                or not isinstance(entry.get("parameters"), dict)
+                or any(
+                    name not in params or not isinstance(target, str) or not target
+                    for name, target in entry["parameters"].items()
+                )
+            ):
+                raise RuntimeError(f"invalid draw key for {effect_id} from {origin}")
+        if keys:
+            definition["drawKeys"] = keys
+        # JSON object keys are sorted on disk. A seeded pick enumerates its
+        # choices in declaration order, omitting group labels.
+        choice_order = record.get("choiceOrder", {})
+        if not isinstance(choice_order, dict):
+            raise RuntimeError(f"parameter contract for {effect_id} has invalid choiceOrder")
+        for name, order in choice_order.items():
+            choices = params.get(name, {}).get("choices")
+            if not isinstance(choices, dict) or not isinstance(order, list) or not all(
+                isinstance(key, str) for key in order
+            ) or sorted(order) != sorted(key for key in choices if not key.endswith(":")):
+                raise RuntimeError(f"choice order for {effect_id}.{name} differs from canonical choices")
+            params[name]["choiceOrder"] = order
         if not isinstance(overrides, dict):
             raise RuntimeError(f"parameter contract for {effect_id} has invalid paramOverrides")
         for name, values in overrides.items():

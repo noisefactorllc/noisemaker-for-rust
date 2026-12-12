@@ -489,6 +489,59 @@ fn obj_computes_normals_when_edge_subtraction_overflows() {
 }
 
 #[test]
+fn seeded_draws_and_parts_match_the_cpu_renderer() {
+    use sha2::{Digest, Sha256};
+    for (program, expected) in [
+        (
+            "search synth,filter\nseed 5\npart edge { let a=0.5\n.tint(alpha:a,color:randColor()) }\nnoise(scaleX:rand(1,100)).use(edge,a:rand()).maybe(1){.invert()}.write(o0)\nrender(o0)",
+            "77c1e263c6d3791107b1cdbfa7980319b95ef154c4e1497a45506c4a74a9ddc6",
+        ),
+        (
+            "search synth,filter\nseed 5\nnoise(_drawOp:\"classicNoisedeck.noise\",scaleX:rand(1,100)).refract(_drawOp:\"classicNoisedeck.noise\",amount:rand()).write(o0)\nrender(o0)",
+            "24044c77c941cfb01e2e1b30fc0db33c6b75871050588b9b4d1e99d13759cfca",
+        ),
+        (
+            "search synth,mixer\nseed 3\nlet v=pick(noise(),solid())\nsolid().blendMode(blendTex:v,mix:rand()).write(o0)\nrender(o0)",
+            "d4a5acede10f8c030de4834327ef82ed6feda6d7e1d9cbdb0274a85a42d861b8",
+        ),
+        (
+            "search synth\nseed 5\nnoise(type:pick(choices(noise,type)),octaves:randInt(1,8),ridges:chance(0.5)).write(o0)\nrender(o0)",
+            "ad063aa094b7fff7b0f3cf7e33304bc662653ac5fe10b2f797c657083d73c095",
+        ),
+    ] {
+        let surface = CpuRenderer::new()
+            .unwrap()
+            .render(program, &options())
+            .unwrap()
+            .surface;
+        assert_eq!(
+            format!("{:x}", Sha256::digest(surface.to_rgba8())),
+            expected,
+            "{program}"
+        );
+    }
+}
+
+#[test]
+fn seeded_control_flow_is_compiled_but_refused_before_execution() {
+    for (control, program) in [
+        ("if", "if (chance(1)) { noise().write(o0) }"),
+        ("return", "noise().write(o0)\nreturn true"),
+        ("continue", "continue"),
+        ("break", "break"),
+    ] {
+        let plan =
+            noisemaker_cpu::compile_dsl(&format!("search synth\nseed 5\n{program}"), "control")
+                .unwrap();
+        let result = CpuRenderer::new().unwrap().render_plan(plan, &options());
+        assert!(
+            matches!(result,Err(RenderError::ControlFlow(name)) if name==control),
+            "{program}"
+        );
+    }
+}
+
+#[test]
 fn program_seed_and_gamut_survive_render_option_overrides() {
     let mut renderer = CpuRenderer::new().unwrap();
     let mut opts = options();

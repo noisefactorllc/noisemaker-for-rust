@@ -166,6 +166,8 @@ impl CpuTextureCache {
 
 #[derive(Debug, Error)]
 pub enum RenderError {
+    #[error("The runtime does not yet execute control flow ('{0}')")]
+    ControlFlow(&'static str),
     #[error(transparent)]
     Dsl(#[from] DslError),
     #[error("surface {surface:?} has not been written in this render")]
@@ -311,6 +313,9 @@ impl CpuRenderer {
         started: Instant,
         mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>),
     ) -> Result<RenderResult, RenderError> {
+        if let Some(control) = plan.control_flow.first() {
+            return Err(RenderError::ControlFlow(control));
+        }
         let edition = plan
             .edition
             .as_deref()
@@ -2035,6 +2040,7 @@ mod cache_tests {
             output_geo: None,
             loop_role: None,
             param_aliases: None,
+            draw_keys: BTreeMap::new(),
             cooperating_groups: None,
             format: None,
             tiling: None,
