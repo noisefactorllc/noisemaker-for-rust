@@ -59,6 +59,7 @@ impl Default for RenderOptions {
 #[derive(Clone, Debug)]
 pub struct RenderResult {
     pub surface: Surface,
+    pub gamut: Option<&'static str>,
     pub elapsed: Duration,
 }
 
@@ -333,6 +334,7 @@ impl CpuRenderer {
                 })?;
         Ok(RenderResult {
             surface,
+            gamut: plan.ast.gamut,
             elapsed: started.elapsed(),
         })
     }
@@ -467,6 +469,7 @@ impl CpuRenderer {
                         params,
                         surface_params,
                         explicit_params,
+                        inherited_seeds,
                         inline_starter,
                         ..
                     } => {
@@ -474,7 +477,11 @@ impl CpuRenderer {
                         // An omitted effect seed inherits the render seed. The
                         // compiler still materializes other defaults so the
                         // execution layer receives fully normalized values.
-                        if !explicit_params.iter().any(|name| name == "seed") {
+                        if !explicit_params
+                            .iter()
+                            .chain(inherited_seeds)
+                            .any(|name| name == "seed")
+                        {
                             params.remove("seed");
                         }
 
@@ -1450,6 +1457,7 @@ fn execute_iteration_group(
                 params,
                 surface_params,
                 explicit_params,
+                inherited_seeds,
                 inline_starter,
                 ..
             } = step
@@ -1461,7 +1469,11 @@ fn execute_iteration_group(
             let definition = &catalog.effects[effect_id];
             let mut params = params.clone();
             inherit_group_state_size(index, definition, owner_state_size.as_ref(), &mut params);
-            if !explicit_params.iter().any(|name| name == "seed") {
+            if !explicit_params
+                .iter()
+                .chain(inherited_seeds)
+                .any(|name| name == "seed")
+            {
                 params.remove("seed");
             }
             // Automation-driven params (`osc(...)`) re-resolve against each

@@ -1,4 +1,5 @@
 mod compile;
+mod draws;
 mod error;
 mod parse;
 mod tokenize;

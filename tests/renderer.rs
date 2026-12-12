@@ -489,6 +489,26 @@ fn obj_computes_normals_when_edge_subtraction_overflows() {
 }
 
 #[test]
+fn program_seed_and_gamut_survive_render_option_overrides() {
+    let mut renderer = CpuRenderer::new().unwrap();
+    let mut opts = options();
+    opts.seed = 11;
+    for (input, expected) in [
+        ("seed 5\nnoise(speed:1)", 84),
+        ("noise(_seed:5, speed:1)", 61),
+        ("seed 5\nnoise(speed:1,seed:7)", 7),
+    ] {
+        let source = format!("search synth\ngamut p3\n{input}.write(o0)");
+        let reference = format!("search synth\nnoise(speed:1, seed:{expected}).write(o0)");
+        let actual = renderer.render(&source, &opts).unwrap();
+        let explicit = renderer.render(&reference, &opts).unwrap();
+        assert_eq!(actual.gamut, Some("p3"));
+        assert_eq!(explicit.gamut, None);
+        assert_eq!(actual.surface.data(), explicit.surface.data(), "{input}");
+    }
+}
+
+#[test]
 fn animated_generators_feed_each_feedback_and_loop_step() {
     use sha2::{Digest, Sha256};
     // RGBA8 captures from the pinned CPU renderer at the same time and seed.

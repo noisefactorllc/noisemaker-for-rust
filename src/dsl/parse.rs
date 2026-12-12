@@ -98,6 +98,9 @@ pub struct ShadersPragma {
 pub struct DslProgram {
     pub search: Vec<String>,
     pub shaders: Option<ShadersPragma>,
+    pub seed: Option<u32>,
+    pub gamut: Option<&'static str>,
+    pub migration: Option<u32>,
     pub bindings: Vec<DslBinding>,
     pub chains: Vec<DslChain>,
     pub render: Option<SurfaceRef>,
@@ -159,9 +162,9 @@ impl Parser {
         self.current += 1;
         Ok(token)
     }
-    fn is_shaders_directive_start(&self) -> bool {
+    fn at_directive(&self, name: &str) -> bool {
         let start = self.peek(0);
-        if start.kind != TokenKind::Identifier || start.lexeme != "shaders" {
+        if start.kind != TokenKind::Identifier || start.lexeme != name {
             return false;
         }
         let next = self.peek(1);
@@ -182,7 +185,7 @@ impl Parser {
         &mut self,
         program: &DslProgram,
     ) -> Result<Option<ShadersPragma>, DslError> {
-        if !self.is_shaders_directive_start() {
+        if !self.at_directive("shaders") {
             return Ok(None);
         }
         let start = self.peek(0).clone();
@@ -259,17 +262,87 @@ impl Parser {
         }))
     }
 
+    fn parse_directive(&mut self, program: &mut DslProgram) -> Result<bool, DslError> {
+        let start = self.peek(0);
+        let name = start.lexeme.as_str();
+        if !self.at_directive(name) {
+            return Ok(false);
+        }
+        let (code, duplicate) = match name {
+            "seed" => ("P011", program.seed.is_some()),
+            "gamut" => ("P012", program.gamut.is_some()),
+            "migration" => ("P013", program.migration.is_some()),
+            _ => return Ok(false),
+        };
+        if duplicate {
+            return Err(DslError::new(
+                format!("{code}: Only one {name} directive is allowed per program"),
+                &start.location(),
+            ));
+        }
+        if !program.chains.is_empty() || !program.bindings.is_empty() || program.render.is_some() {
+            return Err(DslError::new(
+                format!("{code}: '{name}' directive must appear before other statements"),
+                &start.location(),
+            ));
+        }
+        if program.search.is_empty() {
+            return Err(DslError::new(
+                format!("{code}: '{name}' directive must follow the search directive"),
+                &start.location(),
+            ));
+        }
+        let value = self.peek(1);
+        if name == "gamut" {
+            if value.kind != TokenKind::Identifier || value.lexeme != "p3" {
+                return Err(DslError::new(
+                    "P012: The gamut must be p3",
+                    &value.location(),
+                ));
+            }
+            program.gamut = Some("p3");
+        } else {
+            let number = if value.kind == TokenKind::Number
+                && value.lexeme.bytes().all(|b| b.is_ascii_digit())
+            {
+                value.lexeme.parse::<u32>().ok()
+            } else {
+                None
+            };
+            if name == "seed" {
+                program.seed = Some(number.ok_or_else(|| {
+                    DslError::new(
+                        "P011: The seed must be a whole number from 0 to 4294967295",
+                        &value.location(),
+                    )
+                })?);
+            } else {
+                program.migration = Some(number.filter(|n| *n > 0).ok_or_else(|| {
+                    DslError::new(
+                        "P013: The migration revision must be a whole number from 1 to 4294967295",
+                        &value.location(),
+                    )
+                })?);
+            }
+        }
+        self.current += 2;
+        Ok(true)
+    }
+
     fn parse_program(mut self) -> Result<DslProgram, DslError> {
         let loc = self.peek(0).location();
         let mut program = DslProgram {
             search: Vec::new(),
             shaders: None,
+            seed: None,
+            gamut: None,
+            migration: None,
             bindings: Vec::new(),
             chains: Vec::new(),
             render: None,
             loc,
         };
-        if self.is_shaders_directive_start() {
+        if self.at_directive("shaders") {
             self.parse_shaders_pragma(&program)?;
         }
         if self.take_if(&["search"]) {
@@ -295,8 +368,11 @@ impl Parser {
             if self.take_if(&[";"]) {
                 continue;
             }
-            if self.is_shaders_directive_start() {
+            if self.at_directive("shaders") {
                 program.shaders = self.parse_shaders_pragma(&program)?;
+                continue;
+            }
+            if self.parse_directive(&mut program)? {
                 continue;
             }
             if self.take_if(&["let"]) {

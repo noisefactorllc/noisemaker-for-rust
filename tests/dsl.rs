@@ -13,6 +13,204 @@ fn first_call(ast: &noisemaker_cpu::DslProgram) -> &noisemaker_cpu::DslCall {
 }
 
 #[test]
+fn directives_preserve_bounds_order_and_call_names() {
+    for header in [
+        "seed 4294967295; gamut p3; migration 6",
+        "migration 6\ngamut p3\nseed 4294967295",
+    ] {
+        let source = format!("search synth\n{header}\nnoise().write(o0)");
+        let ast = parse_dsl(&source, "directives").unwrap();
+        assert_eq!(ast.seed, Some(u32::MAX));
+        assert_eq!(ast.migration, Some(6));
+        assert_eq!(ast.gamut, Some("p3"));
+    }
+    for (source, code, line) in [
+        ("seed 1\nsearch synth", "P011", 1),
+        ("search synth\nseed 1.0", "P011", 2),
+        ("search synth\nseed 4294967296", "P011", 2),
+        ("search synth\nseed 0\nseed 1", "P011", 3),
+        ("search synth\ngamut srgb", "P012", 2),
+        ("search synth\nlet a = 1\ngamut p3", "P012", 3),
+        ("search synth\nmigration 0", "P013", 2),
+        ("search synth\nnoise().write(o0)\nmigration 1", "P013", 3),
+    ] {
+        let err = parse_dsl(source, "directives").unwrap_err();
+        assert!(err.message.starts_with(code), "{err}");
+        assert_eq!(err.line, line);
+    }
+    for name in ["seed", "gamut", "migration"] {
+        let ast = parse_dsl(&format!("search synth\n{name}().write(o0)"), "calls").unwrap();
+        assert_eq!(first_call(&ast).name, name);
+        assert_eq!((ast.seed, ast.gamut, ast.migration), (None, None, None));
+    }
+}
+
+#[test]
+fn inherited_seed_keys_cover_ids_partials_nested_inputs_and_named_seeds() {
+    // Values recorded by the pinned CPU compiler with its onDraw observer.
+    for (body, seeds) in [
+        ("noise().write(o0)", vec![84]),
+        ("noise(_seed: 2 + 3).write(o0)", vec![61]),
+        ("noise(_seed:0).write(o0)", vec![86]),
+        ("noise(_seed:2).write(o0)\nnoise().write(o1)", vec![28, 42]),
+        (
+            "let n = noise()\nn().write(o0)\nlet n = noise()\nn().write(o1)",
+            vec![23, 19],
+        ),
+        ("noise(seed:7).write(o0)\nnoise().write(o1)", vec![7, 42]),
+        (
+            "noise(_id:\"x\").write(o0)\nnoise(_id:\"x\").write(o1)",
+            vec![59, 42],
+        ),
+        (
+            "noise().write(o0)\nnoise(_id:\"noise_1\").write(o1)",
+            vec![64, 84],
+        ),
+        (
+            "let a = noise()\na().write(o0)\na().write(o1)",
+            vec![57, 57],
+        ),
+    ] {
+        let source = format!("search synth\nseed 5\n{body}");
+        let plan = compile_dsl(&source, "seeds").unwrap();
+        let actual: Vec<_> = plan
+            .chains
+            .iter()
+            .map(|chain| {
+                let RenderStep::Effect { params, .. } = &chain.steps[0] else {
+                    panic!()
+                };
+                params["seed"].clone()
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            seeds.into_iter().map(ParamValue::Int).collect::<Vec<_>>(),
+            "{body}"
+        );
+        assert_eq!(
+            plan.diagnostics.iter().any(|d| d.code == "S014"),
+            body.contains("noise_1")
+        );
+    }
+    let plan = compile_dsl(
+        "search synth,mixer\nseed 5\nnoise().blendMode(blendTex:noise()).write(o0)",
+        "inline",
+    )
+    .unwrap();
+    let RenderStep::Effect { inline_chains, .. } = &plan.chains[0].steps[1] else {
+        panic!()
+    };
+    let RenderStep::Effect {
+        params,
+        inherited_seeds,
+        explicit_params,
+        ..
+    } = &inline_chains[0].chain.steps[0]
+    else {
+        panic!()
+    };
+    assert_eq!(params["seed"], ParamValue::Int(32));
+    assert_eq!(inherited_seeds, &["seed"]);
+    assert!(!explicit_params.iter().any(|name| name == "seed"));
+    let plan = compile_dsl("search synth,render,points\nseed 5\nnoise().pointsEmit(iterationCount:1).life().pointsRender().write(o0)", "named").unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[2] else {
+        panic!()
+    };
+    assert_eq!(params["matrixSeed"], ParamValue::Int(167));
+}
+
+#[test]
+fn let_call_ids_override_the_binding_key_until_claimed() {
+    for (binding, calls, expected, warning) in [
+        (
+            "noise()",
+            "a(_id:\"x\").write(o0)\na(_id:\"y\").write(o1)",
+            vec![38, 7],
+            None,
+        ),
+        (
+            "noise()",
+            "a(_id:\"x\").write(o0)\na(_id:\"x\").write(o1)",
+            vec![38, 57],
+            Some("S010"),
+        ),
+        (
+            "noise()",
+            "a(_id:\"noise_1\").write(o0)",
+            vec![77],
+            Some("S014"),
+        ),
+        (
+            "noise(_id:\"y\")",
+            "a(_id:\"y\").write(o0)",
+            vec![87],
+            Some("S014"),
+        ),
+    ] {
+        let source = format!("search synth\nseed 5\nlet a = {binding}\n{calls}");
+        let plan = compile_dsl(&source, "let-key").unwrap();
+        let seeds: Vec<_> = plan
+            .chains
+            .iter()
+            .map(|chain| {
+                let RenderStep::Effect { params, .. } = &chain.steps[0] else {
+                    panic!()
+                };
+                params["seed"].clone()
+            })
+            .collect();
+        assert_eq!(
+            seeds,
+            expected
+                .into_iter()
+                .map(ParamValue::Int)
+                .collect::<Vec<_>>(),
+            "{source}"
+        );
+        assert_eq!(
+            plan.diagnostics
+                .iter()
+                .map(|d| d.code.as_str())
+                .collect::<Vec<_>>(),
+            warning.into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn point_texture_aliases_keep_the_canonical_draw_key() {
+    for (effect, seed) in [("dla", 98), ("flow", 13), ("physarum", 95)] {
+        for name in ["heightTex", "fieldTex"] {
+            let source = format!(
+                "search synth,render,points\nseed 5\nnoise().pointsEmit(stateSize:64).{effect}({name}:noise()).pointsRender().write(o0)"
+            );
+            let plan = compile_dsl(&source, "texture-key").unwrap();
+            let RenderStep::Effect { inline_chains, .. } = &plan.chains[0].steps[2] else {
+                panic!()
+            };
+            let RenderStep::Effect { params, .. } = &inline_chains[0].chain.steps[0] else {
+                panic!()
+            };
+            assert_eq!(params["seed"], ParamValue::Int(seed), "{source}");
+            assert_eq!(
+                plan.diagnostics.iter().any(|d| d.code == "S007"),
+                name == "fieldTex"
+            );
+        }
+    }
+}
+
+#[test]
+fn element_seed_rejects_non_constant_or_invalid_arguments() {
+    for seed in ["-1", "0.5", "4294967296", "1/0", "t", "true"] {
+        let source = format!("search synth\nlet t = 1\nnoise(_seed:{seed}).write(o0)");
+        let err = compile_dsl(&source, "scope").unwrap_err();
+        assert!(err.message.starts_with("S012: _seed"), "{seed}: {err}");
+    }
+}
+
+#[test]
 fn tokenizer_tracks_locations_comments_strings_and_numbers() {
     let tokens = tokenize_dsl(
         "  // first\n/* block */ let x = \"a\\nb\\t!\"; let y=.5e+2",

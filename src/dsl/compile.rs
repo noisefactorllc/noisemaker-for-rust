@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::draws;
 use serde_json::Value as JsonValue;
 
 use super::{
@@ -41,6 +42,7 @@ pub enum RenderStep {
         params: BTreeMap<String, ParamValue>,
         surface_params: BTreeMap<String, SurfaceBinding>,
         explicit_params: Vec<String>,
+        inherited_seeds: Vec<String>,
         inline_chains: Vec<InlineChain>,
         element_id: Option<String>,
         inline_starter: bool,
@@ -142,6 +144,33 @@ struct ResolvedArgument {
 #[derive(Clone, Debug)]
 struct Partial {
     call: DslCall,
+    key: Option<PartialKey>,
+}
+
+#[derive(Clone, Debug)]
+struct PartialKey {
+    prefix: String,
+    own_name: String,
+}
+
+impl PartialKey {
+    fn at_call(self, call: &DslCall, scope: &mut CompileScope) -> String {
+        // Only an ID written on this invocation can replace the binding's
+        // name. An ID already claimed by another element has no effect.
+        let mut name = self.own_name.clone();
+        if let Some(id) = element_id(call).filter(|id| scope.names.claim(id)) {
+            name = id.to_owned();
+            if name == self.own_name {
+                name.push('\'');
+                scope.diagnostics.push(DslDiagnostic {
+                    severity:"warning".into(), code:"S014".into(),
+                    message:format!("'{id}' is the let's own name for an element, so this element draws as '{name}'"),
+                    loc:call.loc.clone(),
+                });
+            }
+        }
+        format!("{}@{name}", self.prefix)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +194,9 @@ enum Binding {
 // The `let` bindings of a program, plus the compiler of chain arguments.
 struct CompileScope {
     catalog: &'static EffectCatalog,
+    seed: Option<u32>,
+    names: draws::Names,
+    value_key: Option<String>,
     search: Vec<String>,
     legacy_1x: bool,
     bindings: BTreeMap<String, Binding>,
@@ -214,6 +246,9 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
     };
     let mut scope = CompileScope {
         catalog,
+        seed: ast.seed,
+        names: draws::Names::for_program(&ast),
+        value_key: None,
         search: ast.search.clone(),
         legacy_1x,
         bindings: BTreeMap::new(),
@@ -308,10 +343,20 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
             // A partial keeps its call unresolved. Its arguments resolve where
             // it is called, as upstream's validator substitutes a symbol at
             // each use.
+            let key = call_definition(call, scope).map(|definition| {
+                let occurrence = scope.names.occurrence(&definition.func);
+                let label = element_id(call).unwrap_or(&occurrence);
+                let prefix = scope.names.let_key(&binding.name);
+                PartialKey {
+                    prefix: format!("{prefix}/{}", draws::operation(definition)),
+                    own_name: label.to_owned(),
+                }
+            });
             scope.bindings.insert(
                 binding.name.clone(),
                 Binding::Partial(Partial {
                     call: (**call).clone(),
+                    key,
                 }),
             );
             return Ok(());
@@ -383,6 +428,130 @@ fn alias_binding(value: &DslValue, scope: &CompileScope) -> Option<Binding> {
     }
 }
 
+fn call_definition(call: &DslCall, scope: &CompileScope) -> Option<&'static EffectDefinition> {
+    let namespaces = call
+        .namespace
+        .as_ref()
+        .map_or(scope.search.as_slice(), std::slice::from_ref);
+    namespaces
+        .iter()
+        .find_map(|ns| scope.catalog.effects.get(&format!("{ns}/{}", call.name)))
+}
+
+fn element_id(call: &DslCall) -> Option<&str> {
+    call.args
+        .iter()
+        .rev()
+        .find_map(|arg| match (&arg.name, &arg.value) {
+            (Some(name), DslValue::String(value)) if name == "_id" => Some(value.as_str()),
+            _ => None,
+        })
+}
+
+fn local_seed(value: &DslValue) -> Option<f64> {
+    match value {
+        DslValue::Number(n) => Some(*n),
+        DslValue::Unary {
+            operator, argument, ..
+        } => {
+            let n = local_seed(argument)?;
+            Some(if operator == "-" { -n } else { n })
+        }
+        DslValue::Binary {
+            left,
+            right,
+            operator,
+            ..
+        } => {
+            let a = local_seed(left)?;
+            let b = local_seed(right)?;
+            match operator.as_str() {
+                "+" => Some(a + b),
+                "-" => Some(a - b),
+                "*" => Some(a * b),
+                "/" => Some(a / b),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn draw_key(
+    call: &DslCall,
+    definition: &EffectDefinition,
+    scope: &mut CompileScope,
+    held: Option<String>,
+    inline: bool,
+    pinned: bool,
+) -> String {
+    let op = draws::operation(definition);
+    if let Some(key) = held {
+        return if pinned { op } else { key };
+    }
+    let occurrence = scope.names.occurrence(&definition.func);
+    let (label, collision) = scope.names.assign(&occurrence, element_id(call));
+    if collision {
+        scope.diagnostics.push(DslDiagnostic {
+            severity: "warning".into(),
+            code: "S014".into(),
+            message: format!(
+                "'{occurrence}' is another element's _id:, so this element draws as '{label}'"
+            ),
+            loc: call.loc.clone(),
+        });
+    }
+    if pinned {
+        return op;
+    }
+    if inline {
+        if let Some(prefix) = &scope.value_key {
+            return format!("{prefix}/e:{op}");
+        }
+    }
+    format!("{op}@{label}")
+}
+
+fn inherit_seeds(
+    def: &EffectDefinition,
+    args: &mut NormalizedArguments,
+    seed: Option<u32>,
+    key: Option<&str>,
+) -> Vec<String> {
+    let mut inherited = Vec::new();
+    let (Some(seed), Some(key)) = (seed, key) else {
+        return inherited;
+    };
+    for name in &def.param_names {
+        let spec = &def.params[name];
+        let metadata = &spec.metadata;
+        if !metadata
+            .get("inheritsSeed")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(name == "seed")
+            || args.explicit_params.contains(name)
+        {
+            continue;
+        }
+        let (Some(min), Some(max)) = (
+            metadata.get("min").and_then(JsonValue::as_f64),
+            metadata.get("max").and_then(JsonValue::as_f64),
+        ) else {
+            continue;
+        };
+        let draw = draws::draw(seed, &format!("{key}/{name}/inherit"));
+        let n = draws::integer(draw, min.ceil() as i32, max.floor() as i32);
+        let value = if spec.parameter_type == "int" {
+            ParamValue::Int(n)
+        } else {
+            ParamValue::Float(n as f32)
+        };
+        args.params.insert(name.clone(), value);
+        inherited.push(name.clone());
+    }
+    inherited
+}
+
 // Compiles one chain. A statement chain that begins with a generator must end
 // with write(oN). A chain argument (`inline`) needs no write(): its last image
 // is the argument's surface.
@@ -411,20 +580,49 @@ fn compile_chain(
     for (index, source_call) in calls.iter().enumerate() {
         let mut call = source_call.clone();
         let bound = scope.bindings.get(&call.name).cloned();
+        let mut held_key = None;
         let mut value_binding_call = false;
         match bound {
             Some(Binding::Alias(alias)) => call.name = alias,
-            Some(Binding::Partial(partial)) => call = merge_partial(&partial.call, &call)?,
+            Some(Binding::Partial(partial)) => {
+                held_key = partial.key.map(|key| key.at_call(&call, scope));
+                call = merge_partial(&partial.call, &call)?;
+            }
             Some(Binding::Value { .. }) => {
                 value_binding_call = true;
             }
             None => {}
         }
+        let definition = call_definition(&call, scope);
+        let pinned = call
+            .args
+            .iter()
+            .rev()
+            .find(|arg| arg.name.as_deref() == Some("_seed"))
+            .map(|arg| {
+                local_seed(&arg.value)
+                    .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n))
+                    .map(|n| n as u32)
+                    .ok_or_else(|| {
+                        DslError::new(
+                            "S012: _seed must be a whole number from 0 to 4294967295",
+                            &arg.loc,
+                        )
+                    })
+            })
+            .transpose()?;
+        call.args.retain(|arg| arg.name.as_deref() != Some("_seed"));
+        let key =
+            definition.map(|def| draw_key(&call, def, scope, held_key, inline, pinned.is_some()));
+        let enclosing_seed = scope.seed;
+        let seed = pinned.or(enclosing_seed);
+        scope.seed = seed;
         // Chain arguments compile while the arguments resolve; they belong to
         // this call.
         let outer_pending = scope.pending.take();
         scope.pending = Some(Vec::new());
-        let resolved = resolve_args(&call.args, scope);
+        let resolved = resolve_args(&call.args, scope, definition, key.as_deref());
+        scope.seed = enclosing_seed;
         let inline_chains = scope.pending.take().unwrap_or_default();
         scope.pending = outer_pending;
         let args = resolved?;
@@ -643,6 +841,7 @@ fn compile_chain(
             scope.legacy_1x,
             &call_loc,
         )?;
+        let inherited_seeds = inherit_seeds(definition, &mut normalized, seed, key.as_deref());
         if inline_starter {
             if received_image {
                 if let Some(target_input) = definition.param_names.iter().find(|pname| {
@@ -693,6 +892,7 @@ fn compile_chain(
             params: normalized.params,
             surface_params: normalized.surface_params,
             explicit_params: normalized.explicit_params,
+            inherited_seeds,
             inline_chains,
             element_id: normalized.element_id,
             inline_starter,
@@ -726,7 +926,10 @@ fn compile_chain(
 fn resolve_args(
     arguments: &[DslArgument],
     scope: &mut CompileScope,
+    definition: Option<&EffectDefinition>,
+    key: Option<&str>,
 ) -> Result<Vec<ResolvedArgument>, DslError> {
+    let mut positional = 0;
     arguments
         .iter()
         .map(|argument| {
@@ -734,9 +937,22 @@ fn resolve_args(
                 &argument.value,
                 DslValue::Identifier { name, .. } if !scope.bindings.contains_key(name)
             );
+            let previous = scope.value_key.take();
+            if let (Some(def), Some(key)) = (definition, key) {
+                let name = argument.name.as_ref().or_else(|| {
+                    let name = def.param_names.get(positional);
+                    positional += 1;
+                    name
+                });
+                if let Some(name) = name {
+                    scope.value_key = Some(format!("{key}/{}", draws::parameter(def, name)));
+                }
+            }
+            let value = evaluate_value(&argument.value, scope, 0, &[]);
+            scope.value_key = previous;
             Ok(ResolvedArgument {
                 name: argument.name.clone(),
-                value: evaluate_value(&argument.value, scope, 0, &[])?,
+                value: value?,
                 from_enum_identifier,
                 loc: argument.loc.clone(),
             })
@@ -1149,10 +1365,17 @@ fn normalize_arguments(
                 && !matches!(argument.value, Evaluated::Undefined)
                 && warned_aliases.insert(supplied.clone())
             {
-                eprintln!(
+                let message = format!(
                     "param '{}' is deprecated, use '{}' instead. Aliases will be removed on 2028-06-01.",
                     supplied, name
                 );
+                eprintln!("{message}");
+                diagnostics.push(DslDiagnostic {
+                    code: "S007".into(),
+                    severity: "warning".into(),
+                    message,
+                    loc: argument.loc.clone(),
+                });
             }
         }
         // A midi()/audio() value is undefined in CPU ports: skip it so the
