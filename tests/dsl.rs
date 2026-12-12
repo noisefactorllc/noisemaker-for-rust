@@ -2248,6 +2248,21 @@ fn a_non_oscillator_osc_call_falls_back_by_parameter_type() {
         );
     }
 
+    for (source, expected) in [
+        (
+            "search synth\nnoise(scaleX: osc(type: \"\")).write(o0)\nrender(o0)",
+            "String literal not allowed for osc() type: '[String]'",
+        ),
+        (
+            "search synth\nnoise(scaleX: osc(type: \"type\")).write(o0)\nrender(o0)",
+            "String literal not allowed for osc() type",
+        ),
+    ] {
+        let error = compile_dsl(source, "osc.dsl").unwrap_err();
+        assert_eq!(error.code, Some("S001"), "{source}");
+        assert_eq!(error.message, expected, "{source}");
+    }
+
     // Unknown keywords on an oscillator still reject.
     let error = compile_dsl(
         "search synth\nnoise(scaleX: osc(oscKind.sine, foo: 1)).write(o0)\nrender(o0)",

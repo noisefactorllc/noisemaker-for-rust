@@ -2490,10 +2490,15 @@ fn compile_oscillator(
     };
     if let (Evaluated::String(raw), true) = (&raw_type, raw_type_from_string) {
         let base_message = "String literal not allowed for osc() type";
-        let message = if !raw.is_empty() && !base_message.contains(raw.as_str()) {
-            format!("{base_message}: '{raw}'")
+        let label = if raw.is_empty() {
+            "[String]"
         } else {
+            raw.as_str()
+        };
+        let message = if base_message.contains(label) {
             base_message.to_string()
+        } else {
+            format!("{base_message}: '{label}'")
         };
         return Err(DslError {
             code: Some("S001"),
