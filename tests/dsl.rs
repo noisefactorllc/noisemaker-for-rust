@@ -516,9 +516,6 @@ fn finite_float_arguments_clamp_to_the_catalog_range_with_a_warning() {
     );
 }
 
-// The reference clamps an out-of-range float argument in edition 1 too and
-// reports the same S002 warning (lang/validator.js applies the same range
-// check under `shaders 1`).
 #[test]
 fn edition_1_float_arguments_clamp_to_the_catalog_range_with_a_warning() {
     let source = "search synth; shaders 1; noise(scaleX: 500).write(o0)";

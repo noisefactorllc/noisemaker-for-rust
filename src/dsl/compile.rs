@@ -1422,8 +1422,6 @@ fn apply_parameter(
                 }
             };
             let mut bounded = value;
-            // The reference clamps to the catalog range in every edition and
-            // reports S002 when it moves an argument (lang/validator.js).
             if let Some(minimum) = spec.metadata.get("min").and_then(JsonValue::as_f64) {
                 bounded = bounded.max(minimum);
             }
