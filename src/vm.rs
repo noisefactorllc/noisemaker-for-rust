@@ -76,6 +76,7 @@ pub struct ShaderVm {
     temporal_aberration_factory_compatibility: bool,
     javascript_simplex_corner_compatibility: bool,
     javascript_lcg_hash_compatibility: bool,
+    float_bit_pin: bool,
     javascript_pattern_smoothstep_compatibility: bool,
     javascript_sine_hash_random_functions: BTreeSet<String>,
     cpu_number_semantics: bool,
@@ -138,6 +139,7 @@ impl ShaderVm {
             temporal_aberration_factory_compatibility: false,
             javascript_simplex_corner_compatibility: false,
             javascript_lcg_hash_compatibility,
+            float_bit_pin: program.functions.iter().any(is_float_bit_pin),
             javascript_pattern_smoothstep_compatibility: false,
             javascript_sine_hash_random_functions,
             cpu_number_semantics,
@@ -1097,6 +1099,20 @@ impl ShaderVm {
             .ok_or_else(|| VmError::UnknownFunction {
                 target: target.into(),
             })?;
+        if target == "pin__float" && self.float_bit_pin {
+            let resolution = self
+                .resolve("resolution")
+                .map(|frame| &self.scopes[frame]["resolution"].value);
+            if let ([Value::Float(x)], Some(Value::Vec(size))) = (values, resolution) {
+                if let [width, _] = size.as_slice() {
+                    // Charge the fused return. The conversion to f32 is
+                    // observable even when the width makes the mask zero.
+                    let bits = (*x as f32).to_bits() ^ u32::from(*width < 0.0);
+                    self.tick()?;
+                    return Ok(Flow::Return(Value::Float(f64::from(f32::from_bits(bits)))));
+                }
+            }
+        }
         let function: Function = self.program.functions[index].clone();
         if values.len() != function.parameters.len() {
             return Err(VmError::Arity {
@@ -1272,6 +1288,103 @@ fn is_javascript_lcg_hash_uint(function: &Function) -> bool {
         });
     }
     !murmur_constant && lcg_constant
+}
+
+// Newton's double-float arithmetic uses this exact bit round trip to
+// prevent contraction. Other shaders have unrelated helpers named pin.
+fn is_float_bit_pin(function: &Function) -> bool {
+    fn builtin<'a>(expr: &'a Expression, expected: &str, ty: &str) -> Option<&'a Expression> {
+        let Expression::Call {
+            value_type,
+            name,
+            target,
+            arguments,
+        } = expr
+        else {
+            return None;
+        };
+        match arguments.as_slice() {
+            [input]
+                if name == expected
+                    && target.strip_prefix("builtin:") == Some(expected)
+                    && value_type.0 == ty =>
+            {
+                Some(input)
+            }
+            _ => None,
+        }
+    }
+
+    if function.mangled_name != "pin__float"
+        || function.name != "pin"
+        || function.return_type.0 != "float"
+    {
+        return false;
+    }
+    let [param] = function.parameters.as_slice() else {
+        return false;
+    };
+    let [
+        Statement::Return {
+            value: Some(result),
+        },
+    ] = function.body.as_slice()
+    else {
+        return false;
+    };
+    let Some(Expression::Binary {
+        value_type,
+        operator,
+        left,
+        right,
+    }) = builtin(result, "uintBitsToFloat", "float")
+    else {
+        return false;
+    };
+    let Some(input) = builtin(left, "floatBitsToUint", "uint") else {
+        return false;
+    };
+    let Expression::Construct {
+        value_type: mask_type,
+        arguments,
+    } = right.as_ref()
+    else {
+        return false;
+    };
+    let [
+        Expression::Binary {
+            value_type: condition_type,
+            operator: cmp,
+            left: width,
+            right: zero,
+        },
+    ] = arguments.as_slice()
+    else {
+        return false;
+    };
+    let Expression::Member {
+        value_type: lane_type,
+        object,
+        field,
+    } = width.as_ref()
+    else {
+        return false;
+    };
+    param.name == "x"
+        && param.qualifier == ParameterQualifier::In
+        && param.value_type.0 == "float"
+        && value_type.0 == "uint"
+        && operator == "^"
+        && is_scalar_identifier(input, "x", StorageClass::Parameter)
+        && mask_type.0 == "uint"
+        && condition_type.0 == "bool"
+        && cmp == "<"
+        && is_exact_float_literal(zero, "0.0", 0.0)
+        && lane_type.0 == "float"
+        && field == "x"
+        && matches!(object.as_ref(), Expression::Identifier {
+            value_type, name, storage: StorageClass::Uniform
+        } if value_type.0 == "vec2" && name == "resolution")
 }
 
 fn is_javascript_sine_hash_random(function: &Function) -> bool {
@@ -1879,6 +1992,83 @@ fn number_lane(value: &Value, lane: usize) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::catalog::{Type, shader_bundle};
+
+    #[test]
+    fn float_bit_pin_matches_interpreted_bits_and_keeps_the_execution_limits() {
+        let ir = &shader_bundle().unwrap().programs["synth/newton:newton"].ir;
+        let mut vm = ShaderVm::new(ir, Runtime::new()).unwrap();
+        assert!(vm.float_bit_pin);
+        vm.push();
+        vm.define("resolution", Value::Vec(vec![8.0, 8.0]), false)
+            .unwrap();
+        let mut interpreted = vm.clone();
+        interpreted.float_bit_pin = false;
+        for width in [8.0, -8.0, -0.0] {
+            for machine in [&mut vm, &mut interpreted] {
+                machine
+                    .write_root("resolution", Value::Vec(vec![width, 8.0]))
+                    .unwrap();
+            }
+            for x in [
+                1.0 + f64::from(f32::EPSILON) * 0.75,
+                -0.0,
+                f64::from(f32::from_bits(1)),
+                f64::MAX,
+                f64::NAN,
+            ] {
+                let run = |machine: &mut ShaderVm| {
+                    let Value::Float(value) = machine
+                        .invoke("pin__float", &[Value::Float(x)], &[None])
+                        .unwrap()
+                    else {
+                        panic!("expected a scalar pin result")
+                    };
+                    value.to_bits()
+                };
+                assert_eq!(run(&mut vm), run(&mut interpreted));
+            }
+        }
+        vm.statement_count = STATEMENT_LIMIT;
+        assert_eq!(
+            vm.invoke("pin__float", &[Value::Float(1.0)], &[None]),
+            Err(VmError::StatementLimit {
+                limit: STATEMENT_LIMIT
+            })
+        );
+        vm.call_depth = CALL_DEPTH_LIMIT;
+        assert_eq!(
+            vm.invoke("pin__float", &[Value::Float(1.0)], &[None]),
+            Err(VmError::CallDepthLimit {
+                limit: CALL_DEPTH_LIMIT
+            })
+        );
+    }
+
+    #[test]
+    fn float_bit_pin_requires_the_exact_body() {
+        let programs = &shader_bundle().unwrap().programs;
+        let matches = programs
+            .iter()
+            .filter(|(_, program)| program.ir.functions.iter().any(is_float_bit_pin))
+            .map(|(key, _)| key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(matches, ["synth/newton:newton"]);
+        let mut ir = programs["synth/newton:newton"].ir.clone();
+        let pin = ir.functions.iter_mut().find(|f| f.name == "pin").unwrap();
+        let [
+            Statement::Return {
+                value: Some(Expression::Call { arguments, .. }),
+            },
+        ] = pin.body.as_mut_slice()
+        else {
+            panic!("expected pin result")
+        };
+        let [Expression::Binary { operator, .. }] = arguments.as_mut_slice() else {
+            panic!("expected pin mask")
+        };
+        *operator = "|".into();
+        assert!(!is_float_bit_pin(pin));
+    }
 
     #[test]
     fn grain_hash_normalization_keeps_uint32_number_precision() {

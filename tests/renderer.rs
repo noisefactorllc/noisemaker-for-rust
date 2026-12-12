@@ -15,6 +15,18 @@ fn options() -> RenderOptions {
 }
 
 #[test]
+fn newton_relaxation_completes_within_the_pixel_budget() {
+    let frame = CpuRenderer::new()
+        .unwrap()
+        .render(
+            "search synth; newton(relaxation:2).write(o0); render(o0)",
+            &options(),
+        )
+        .unwrap();
+    assert_eq!(frame.surface.to_rgba8(), [0, 0, 0, 255].repeat(64));
+}
+
+#[test]
 fn renderer_a_voxel_ray_through_an_edge_shows_the_face_its_neighbors_leave_exposed() {
     // A voxel ray that passes through the edge shared by two cell boundaries
     // crosses both at one distance and enters the cell beyond the edge.
