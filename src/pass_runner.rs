@@ -302,6 +302,7 @@ pub fn execute_pass(
         external_sampler,
         derivatives,
         None,
+        &|_| false,
     )
 }
 
@@ -317,6 +318,7 @@ pub(crate) fn execute_pass_with_shaders(
     external_sampler: Option<&str>,
     derivatives: bool,
     shaders: Option<&ShaderBundle>,
+    state_number: &dyn Fn(&str) -> bool,
 ) -> Result<(), RenderError> {
     if program.outputs.len() != render_pass.outputs.len() {
         return Err(RenderError::InvalidGraph {
@@ -443,6 +445,14 @@ pub(crate) fn execute_pass_with_shaders(
     for uniform in &program.uniforms {
         if uniform.value_type.0 != "sampler2D" {
             if let Some(value) = context.uniforms.get(&uniform.name).cloned() {
+                // Dynamic choices and legacy integer parameters reach the CPU
+                // kernel as numbers, including fractions and non-finite values.
+                if uniform.value_type.0 == "int"
+                    && matches!(value, Value::Float(_))
+                    && state_number(&uniform.name)
+                {
+                    continue;
+                }
                 let converted = runtime.convert(&uniform.value_type.0, &value)?;
                 context.uniforms.insert(uniform.name.clone(), converted);
             }

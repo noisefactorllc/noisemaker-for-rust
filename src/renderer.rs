@@ -7,6 +7,7 @@ use crate::catalog::{
     CatalogError, EffectCatalog, EffectDefinition, Expression, ShaderBundle, effect_catalog,
     shader_bundle,
 };
+use crate::dsl::state::Frame;
 use crate::dsl::{DslError, RenderPlan, RenderStep, SurfaceBinding, compile_dsl};
 use crate::external_input::{ExternalInputs, MeshData, empty_mesh_data, flip_rgba_rows};
 use crate::iteration::{
@@ -370,7 +371,7 @@ impl CpuRenderer {
         // Retain shared states across the plan so earlier particle owner
         // allocations remain live, preventing allocator address reuse across chains.
         let mut retained_shared = Vec::new();
-        let grouping_steps = steps
+        let mut grouping_steps = steps
             .iter()
             .map(|step| match step {
                 RenderStep::Read { .. } => IterationStep::Read,
@@ -385,6 +386,23 @@ impl CpuRenderer {
                 },
             })
             .collect::<Vec<_>>();
+        let state = Frame::new(options, legacy_1x);
+        for step in &mut grouping_steps {
+            if let IterationStep::Effect { effect_id, params } = step {
+                if !matches!(
+                    params.get("iterationCount"),
+                    Some(ParamValue::State(_) | ParamValue::Automation(_))
+                ) {
+                    continue;
+                }
+                let Some(def) = catalog.effects.get(effect_id) else {
+                    continue;
+                };
+                if let Some(value) = group_parameter(def, params, "iterationCount", state)? {
+                    params.insert("iterationCount".into(), value);
+                }
+            }
+        }
         let groups =
             compute_iteration_groups_with_catalog(&grouping_steps, catalog).map_err(|error| {
                 RenderError::InvalidGraph {
@@ -537,7 +555,7 @@ impl CpuRenderer {
                             &mut self.cpu_texture_cache,
                             catalog,
                             shaders,
-                            legacy_1x,
+                            state,
                             *inline_starter,
                         )?;
                     }
@@ -701,7 +719,7 @@ fn execute_effect_bundle_with_cache(
         cache,
         catalog,
         shaders,
-        false,
+        Frame::new(options, false),
         false,
     )
 }
@@ -717,9 +735,10 @@ fn execute_effect_bundle_with_state(
     cache: &mut CpuTextureCache,
     catalog: &EffectCatalog,
     shaders: &ShaderBundle,
-    legacy_1x: bool,
+    frame: Frame,
     inline_starter: bool,
 ) -> Result<ChainBundle, RenderError> {
+    let legacy_1x = frame.legacy;
     let effect = catalog
         .effects
         .get(effect_id)
@@ -727,8 +746,13 @@ fn execute_effect_bundle_with_state(
             effect_id: effect_id.into(),
         })?;
     let params = resolve_effect_automation_for_edition(effect, params, options.time, legacy_1x);
-    let mut normalized =
-        normalize_parameters_with_shaders(effect, &params, options.seed, Some(shaders))?;
+    let mut normalized = normalize_parameters_with_shaders(
+        effect,
+        &params,
+        options.seed,
+        Some(shaders),
+        Some(frame),
+    )?;
     // Upstream binds a surface parameter's declared `colorModeUniform` to 1
     // when the parameter carries a surface and 0 when it resolves to none
     // (buildBindings). Surface parameters carry no numeric uniform of their
@@ -995,6 +1019,22 @@ fn execute_effect_bundle_with_state(
                 program: key.clone(),
             })?;
         let derivatives = uses_derivatives(&program.ir);
+        let state_number = |uniform: &str| {
+            let source = aliases
+                .get(uniform)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(uniform);
+            params.iter().any(|(name, value)| {
+                matches!(value, ParamValue::State(_))
+                    && effect.params.get(name).is_some_and(|spec| {
+                        (matches!(spec.parameter_type.as_str(), "member" | "enum" | "palette")
+                            || legacy_1x && spec.parameter_type == "int")
+                            && (name == source
+                                || spec.uniform.as_deref() == Some(source)
+                                || spec.define.as_deref() == Some(source))
+                    })
+            })
+        };
         for _ in 0..repeats {
             execute_pass_with_shaders(
                 &program.ir,
@@ -1007,6 +1047,7 @@ fn execute_effect_bundle_with_state(
                 effect.external_texture.as_deref(),
                 derivatives,
                 Some(shaders),
+                &state_number,
             )?;
         }
         if let Some(name) = render_pass.outputs.values().next() {
@@ -1360,8 +1401,14 @@ fn execute_iteration_group(
             message: "iterated group must begin with an effect".into(),
         });
     };
-    let requested_count = match owner_params.get("iterationCount") {
-        Some(ParamValue::Int(count)) => *count,
+    let render_state = Frame::new(options, legacy_1x);
+    let requested_count = match group_parameter(
+        &catalog.effects[owner_id],
+        owner_params,
+        "iterationCount",
+        render_state,
+    )? {
+        Some(ParamValue::Int(count)) => count,
         _ => 60,
     };
     // A pass with its own repeat count already performs the requested work in
@@ -1403,9 +1450,21 @@ fn execute_iteration_group(
             matches!(step, RenderStep::Effect { effect_id, .. }
                 if catalog.effects[effect_id].textures.contains_key("global_xyz"))
         }) {
-            Some(RenderStep::Effect { params, .. }) => params.get("stateSize").cloned(),
+            Some(RenderStep::Effect {
+                effect_id, params, ..
+            }) => group_parameter(
+                &catalog.effects[effect_id],
+                params,
+                "stateSize",
+                render_state,
+            )?,
             Some(_) => None,
-            None => first_params.get("stateSize").cloned(),
+            None => group_parameter(
+                &catalog.effects[first_id],
+                first_params,
+                "stateSize",
+                render_state,
+            )?,
         }
     } else {
         None
@@ -1493,6 +1552,7 @@ fn execute_iteration_group(
                 &params,
                 options.seed,
                 Some(shaders),
+                Some(render_state.at(frame)),
             )?;
             ensure_group_particle_resources(
                 definition,
@@ -1563,7 +1623,7 @@ fn execute_iteration_group(
                 cache,
                 catalog,
                 shaders,
-                legacy_1x,
+                render_state.at(frame),
                 *inline_starter,
             )?;
             for (name, surface) in &states[index] {
@@ -1584,6 +1644,39 @@ fn execute_iteration_group(
         shared,
         chain_accum,
     })
+}
+
+fn group_parameter(
+    definition: &EffectDefinition,
+    params: &BTreeMap<String, ParamValue>,
+    name: &str,
+    frame: Frame,
+) -> Result<Option<ParamValue>, RenderError> {
+    let value = params.get(name);
+    if let Some(descriptor @ ParamValue::Automation(_)) = value {
+        let single = BTreeMap::from([(name.to_owned(), descriptor.clone())]);
+        return Ok(resolve_effect_automation_for_edition(
+            definition,
+            &single,
+            frame.time as f32,
+            frame.legacy,
+        )
+        .remove(name));
+    }
+    if let (Some(ParamValue::State(state)), Some(spec)) = (value, definition.params.get(name)) {
+        let value = state.resolve(frame, definition, name, spec)?;
+        return Ok(Some(match value {
+            Value::Int(n) => ParamValue::Int(n),
+            Value::Float(n) if !n.is_finite() && name == "iterationCount" => return Ok(None),
+            Value::Float(n) => ParamValue::Int(n as i32),
+            _ => {
+                return Err(RenderError::InvalidParameter {
+                    message: format!("Expected integer state for '{name}'"),
+                });
+            }
+        }));
+    }
+    Ok(value.cloned())
 }
 
 fn run_group_frames(
@@ -1922,8 +2015,13 @@ fn zero_iteration_bundle(
     }
     if effect.domain == "volume-generator" {
         let params = resolve_effect_automation_for_edition(effect, params, options.time, legacy_1x);
-        let normalized =
-            normalize_parameters_with_shaders(effect, &params, options.seed, Some(shaders))?;
+        let normalized = normalize_parameters_with_shaders(
+            effect,
+            &params,
+            options.seed,
+            Some(shaders),
+            Some(Frame::new(options, legacy_1x)),
+        )?;
         let resources = BTreeMap::new();
         let output = effect
             .output_tex3d
@@ -2014,6 +2112,57 @@ mod cache_tests {
 
     fn literal(value_type: &str, value: serde_json::Value) -> serde_json::Value {
         serde_json::json!({"kind":"literal","type":value_type,"value":value,"source":null})
+    }
+
+    #[test]
+    fn state_parameters_leave_allocated_texture_dimensions_fixed() {
+        let catalog = effect_catalog().unwrap();
+        for (body, id, name) in [
+            (
+                "solid().pointsEmit(stateSize: () => 128).pointsRender()",
+                "render/pointsEmit",
+                "stateSize",
+            ),
+            (
+                "noise3d(volumeSize: () => 8).render3d()",
+                "synth3d/noise3d",
+                "volumeSize",
+            ),
+        ] {
+            let source = format!("search synth, synth3d, render\n{body}.write(o0)\nrender(o0)");
+            let plan = compile_dsl(&source, "dimensions").unwrap();
+            let params = plan.chains[0]
+                .steps
+                .iter()
+                .find_map(|step| match step {
+                    super::RenderStep::Effect {
+                        effect_id, params, ..
+                    } if effect_id == id => Some(params),
+                    _ => None,
+                })
+                .unwrap();
+            let def = &catalog.effects[id];
+            for frame in [0, 7] {
+                let options = RenderOptions {
+                    frame,
+                    ..Default::default()
+                };
+                let state = super::Frame::new(&options, false);
+                let value = super::group_parameter(def, params, name, state).unwrap();
+                let expected = def.params[name].default.as_f64().unwrap() as i32;
+                assert_eq!(value, Some(ParamValue::Int(expected)), "{id}");
+                let values = super::normalize_parameters_with_shaders(
+                    def,
+                    params,
+                    options.seed,
+                    None,
+                    Some(state),
+                )
+                .unwrap();
+                assert_eq!(values.values[name], Value::Int(expected));
+                assert!(matches!(params[name], ParamValue::State(_)));
+            }
+        }
     }
 
     fn inherited_state_size_definition() -> EffectDefinition {

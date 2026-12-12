@@ -2,6 +2,7 @@ mod compile;
 mod draws;
 mod error;
 mod parse;
+pub(crate) mod state;
 mod tokenize;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -22,4 +23,5 @@ pub use parse::{
     Branch, DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslControl, DslPart,
     DslProgram, DslSubchain, DslValue, PartItem, ShadersPragma, SurfaceRef, parse_dsl,
 };
+pub use state::{ScalarExpression, StateParameter};
 pub use tokenize::{Token, TokenKind, tokenize_dsl};

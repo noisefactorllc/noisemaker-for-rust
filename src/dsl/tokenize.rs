@@ -224,9 +224,15 @@ impl Scanner<'_> {
                 self.push(kind, lexeme.into(), None, None, &location);
                 continue;
             }
+            if character == '=' && self.peek(1) == Some('>') {
+                self.advance();
+                self.advance();
+                self.push(TokenKind::Punctuation, "=>".into(), None, None, &location);
+                continue;
+            }
             let kind = if "()[],.:=;{}".contains(character) {
                 Some(TokenKind::Punctuation)
-            } else if "+-*/".contains(character) {
+            } else if "+-*/%<>".contains(character) {
                 Some(TokenKind::Operator)
             } else {
                 None

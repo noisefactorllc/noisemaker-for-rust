@@ -1,3 +1,4 @@
+use super::ScalarExpression;
 use super::{DslError, Location, Token, TokenKind, tokenize_dsl};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,6 +9,7 @@ pub struct SurfaceRef {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DslValue {
+    Function(Box<ScalarExpression>),
     Number(f64),
     String(String),
     Bool(bool),
@@ -904,8 +906,88 @@ impl Parser {
         }
         self.parse_value_primary()
     }
+    fn scalar_expression(&mut self, minimum: u8) -> Result<ScalarExpression, DslError> {
+        let token = self.peek(0).clone();
+        let loc = token.location();
+        let mut left = if self.take_if(&["+", "-"]) {
+            ScalarExpression::Unary(token.lexeme, Box::new(self.scalar_expression(3)?))
+        } else if self.take_if(&["("]) {
+            let value = self.scalar_expression(0)?;
+            self.consume(")", "Expected ')'")?;
+            value
+        } else if token.kind == TokenKind::Number {
+            self.current += 1;
+            ScalarExpression::Number(token.number_value.unwrap())
+        } else if self.take_if(&["true", "false"]) {
+            ScalarExpression::Bool(token.lexeme == "true")
+        } else if token.kind == TokenKind::Identifier {
+            self.current += 1;
+            let mut name = token.lexeme;
+            if name == "resolution" && self.take_if(&["["]) {
+                let index = self.peek(0).clone();
+                if !matches!(index.number_value, Some(0.0 | 1.0)) {
+                    return Err(DslError::new(
+                        "Expected resolution index 0 or 1",
+                        &index.location(),
+                    ));
+                }
+                self.current += 1;
+                self.consume("]", "Expected ']'")?;
+                name = format!("resolution[{}]", index.number_value.unwrap());
+            } else if self.take_if(&["."]) {
+                let member = self.identifier("Expected function member name")?;
+                name.push('.');
+                name.push_str(&member.lexeme);
+            }
+            if name.starts_with("Math.") && self.take_if(&["("]) {
+                let mut args = Vec::new();
+                if !self.check(")") {
+                    loop {
+                        args.push(self.scalar_expression(0)?);
+                        if !self.take_if(&[","]) {
+                            break;
+                        }
+                    }
+                }
+                self.consume(")", "Expected ')'")?;
+                ScalarExpression::Math(name[5..].to_owned(), args)
+            } else if name == "Math.PI" {
+                ScalarExpression::Number(std::f64::consts::PI)
+            } else {
+                ScalarExpression::State(name)
+            }
+        } else {
+            return Err(DslError::new("Expected a scalar function expression", &loc));
+        };
+        while self.peek(0).kind == TokenKind::Operator {
+            let op = self.peek(0).lexeme.clone();
+            let precedence = match op.as_str() {
+                "<" | ">" => 0,
+                "+" | "-" => 1,
+                "*" | "/" | "%" => 2,
+                _ => break,
+            };
+            if precedence < minimum {
+                break;
+            }
+            self.current += 1;
+            let right = self.scalar_expression(precedence + 1)?;
+            left = ScalarExpression::Binary(op, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
     fn parse_value_primary(&mut self) -> Result<DslValue, DslError> {
         let token = self.peek(0).clone();
+        if self.is_punctuation("(")
+            && self.peek(1).kind == TokenKind::Punctuation
+            && self.peek(1).lexeme == ")"
+            && self.peek(2).kind == TokenKind::Punctuation
+            && self.peek(2).lexeme == "=>"
+        {
+            self.current += 3;
+            return Ok(DslValue::Function(Box::new(self.scalar_expression(0)?)));
+        }
         if token.kind == TokenKind::Number {
             self.current += 1;
             return Ok(DslValue::Number(token.number_value.unwrap()));

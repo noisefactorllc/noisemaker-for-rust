@@ -122,6 +122,8 @@ fn is_valid_element_id(id: &str) -> bool {
 
 #[derive(Clone, Debug)]
 enum Evaluated {
+    Function(Box<super::ScalarExpression>),
+    State(super::StateParameter),
     // A `midi()`/`audio()` value call: unsupported in CPU ports, warned about
     // and ignored. Parameter consumers keep their declared default, matching
     // upstream's undefined-argument skip.
@@ -388,6 +390,7 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
         let name = name.as_str();
         if !name.contains('.')
             && !scope.bindings.contains_key(name)
+            && !super::state::state_name(name)
             && !resolvable_effect(scope, name)
         {
             let loc = loc.clone();
@@ -1097,6 +1100,7 @@ fn resolve_args(
                 DslValue::Identifier { name, .. } if !scope.bindings.contains_key(name)
             );
             let previous = scope.value_key.take();
+            let mut target = None;
             if let (Some(def), Some(key)) = (definition, key) {
                 let name = argument.name.as_ref().or_else(|| {
                     let name = def.param_names.get(positional);
@@ -1104,15 +1108,50 @@ fn resolve_args(
                     name
                 });
                 if let Some(name) = name {
+                    let canonical = def
+                        .param_aliases
+                        .as_ref()
+                        .and_then(|aliases| aliases.get(name))
+                        .unwrap_or(name);
+                    target = def.params.get(canonical);
                     scope.value_key =
                         Some(format!("{key}/{}", draws::parameter(def, name, origin)));
                 }
             }
             let value = evaluate_value(&argument.value, scope, 0, &[]);
             scope.value_key = previous;
+            let mut value = value?;
+            if let Some(spec) = target.filter(|spec| {
+                matches!(
+                    spec.parameter_type.as_str(),
+                    "float" | "int" | "member" | "enum" | "palette" | "bool" | "boolean"
+                )
+            }) {
+                let expression = match &value {
+                    Evaluated::Function(expr) => Some((**expr).clone()),
+                    Evaluated::Identifier(name)
+                        if super::state::state_name(name)
+                            && (name != "seed" || spec.parameter_type == "int")
+                            && !spec
+                                .metadata
+                                .get("choices")
+                                .and_then(|choices| choices.get(name))
+                                .is_some_and(|v| !v.is_null()) =>
+                    {
+                        Some(super::ScalarExpression::State(name.clone()))
+                    }
+                    _ => None,
+                };
+                if let Some(expression) = expression {
+                    value = Evaluated::State(super::StateParameter {
+                        expression,
+                        call_seed: scope.seed.unwrap_or(0),
+                    });
+                }
+            }
             Ok(ResolvedArgument {
                 name: argument.name.clone(),
-                value: value?,
+                value,
                 from_enum_identifier,
                 loc: argument.loc.clone(),
             })
@@ -1132,6 +1171,7 @@ fn evaluate_value(
 ) -> Result<Evaluated, DslError> {
     match value {
         DslValue::Number(value) => Ok(Evaluated::Number(*value)),
+        DslValue::Function(expr) => Ok(Evaluated::Function(expr.clone())),
         DslValue::String(value) => Ok(Evaluated::String(value.clone())),
         DslValue::Bool(value) => Ok(Evaluated::Bool(*value)),
         DslValue::Surface(surface) => Ok(Evaluated::Surface(surface.clone())),
@@ -1815,6 +1855,10 @@ fn apply_parameter(
     // An `osc(...)` automation value (numeric params only, matching upstream's
     // uniformSpecs contract) is kept as-is here and resolved to a concrete
     // number per render in the renderer; static values validate as before.
+    if let Evaluated::State(state) = &value {
+        params.insert(name.into(), ParamValue::State(state.clone()));
+        return Ok(reported);
+    }
     if let Evaluated::Automation(descriptor) = &value {
         if matches!(spec.parameter_type.as_str(), "float" | "int") {
             params.insert(name.into(), ParamValue::Automation(descriptor.clone()));

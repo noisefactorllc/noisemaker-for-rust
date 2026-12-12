@@ -10,6 +10,7 @@ use crate::{RenderError, Value};
 /// User-facing effect parameter value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParamValue {
+    State(crate::dsl::StateParameter),
     Bool(bool),
     Int(i32),
     Float(f32),
@@ -127,7 +128,7 @@ pub fn normalize_parameters(
     supplied: &BTreeMap<String, ParamValue>,
     render_seed: i32,
 ) -> Result<NormalizedParameters, RenderError> {
-    normalize_parameters_with_shaders(effect, supplied, render_seed, None)
+    normalize_parameters_with_shaders(effect, supplied, render_seed, None, None)
 }
 
 pub(crate) fn normalize_parameters_with_shaders(
@@ -135,6 +136,7 @@ pub(crate) fn normalize_parameters_with_shaders(
     supplied: &BTreeMap<String, ParamValue>,
     render_seed: i32,
     shaders: Option<&ShaderBundle>,
+    frame: Option<crate::dsl::state::Frame>,
 ) -> Result<NormalizedParameters, RenderError> {
     // A joined group step inherits the owner's stateSize even when it declares
     // no stateSize param of its own: upstream's initializeGroupStepState
@@ -169,7 +171,10 @@ pub(crate) fn normalize_parameters_with_shaders(
         ) {
             continue;
         }
-        let value = if name == "seed" && !supplied.contains_key(name) {
+        let value = if let Some(ParamValue::State(state)) = supplied.get(name) {
+            let frame = frame.ok_or_else(|| invalid_parameter(name, "requires a render state"))?;
+            state.resolve(frame, effect, name, spec)?
+        } else if name == "seed" && !supplied.contains_key(name) {
             coerce(name, spec, Some(&ParamValue::Int(render_seed)))?
         } else {
             coerce(name, spec, supplied.get(name))?
@@ -273,7 +278,7 @@ pub fn coerce_discrete_int(
 
 /// A bound that can clamp an `int` parameter: a finite integer inside the exact
 /// f32 integer range. The reference ignores any other bound.
-fn valid_discrete_int_bound(bound: Option<f64>) -> Option<f64> {
+pub(crate) fn valid_discrete_int_bound(bound: Option<f64>) -> Option<f64> {
     bound.filter(|value| {
         value.is_finite() && value.fract() == 0.0 && value.abs() < DISCRETE_INT_LIMIT
     })

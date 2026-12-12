@@ -13,6 +13,64 @@ fn first_call(ast: &noisemaker_cpu::DslProgram) -> &noisemaker_cpu::DslCall {
 }
 
 #[test]
+fn state_parameters_preserve_choices_bindings_and_argument_types() {
+    let tokens = tokenize_dsl("() => frame % 2 > 0", "state").unwrap();
+    assert_eq!(tokens[2].kind, TokenKind::Punctuation);
+    assert_eq!(tokens[2].lexeme, "=>");
+    assert_eq!(tokens[4].kind, TokenKind::Operator);
+    assert_eq!(tokens[6].kind, TokenKind::Operator);
+    for (body, index, name) in [
+        ("noise(scaleX: time)", 0, "scaleX"),
+        ("noise(octaves: frame)", 0, "octaves"),
+        ("noise(wrap: time)", 0, "wrap"),
+        ("osc2d(oscType: time)", 0, "oscType"),
+        ("noise().channel(channel: time)", 1, "channel"),
+        ("noise(colorMode: time)", 0, "colorMode"),
+        ("noise().palette(index: time)", 1, "index"),
+        ("let t = time\nnoise(scaleX: t)", 0, "scaleX"),
+        ("let n = frame\nnoise(octaves: n)", 0, "octaves"),
+        (
+            "part p {\nlet k = 1\nnoise(scaleX: k)\n}\nuse(p, k: time)",
+            0,
+            "scaleX",
+        ),
+        ("noise(scaleX: pick(4, time))", 0, "scaleX"),
+        ("noise(scaleX: deltaTime)", 0, "scaleX"),
+    ] {
+        let source = format!("search synth, filter\nseed 3\n{body}.write(o0)\nrender(o0)");
+        let plan = compile_dsl(&source, "state").unwrap();
+        assert!(
+            matches!(&plan.chains[0].steps[index],RenderStep::Effect{params,..} if matches!(params[name],ParamValue::State(_))),
+            "{body}"
+        );
+    }
+    for (body, expected) in [
+        ("let t = time\nnoise()", 75.0),
+        ("let time=4\nnoise(scaleX: time)", 4.0),
+        ("noise(scaleX: 2)", 2.0),
+    ] {
+        let step = effect_step(&format!("search synth\n{body}.write(o0)"));
+        assert!(
+            matches!(step, RenderStep::Effect{params,..} if params["scaleX"]==ParamValue::Float(expected)),
+            "{body}"
+        );
+    }
+    for body in [
+        "noise(scaleX: missing)",
+        "noise(scaleX: \"time\")",
+        "noise(wrap: \"time\")",
+        "osc2d(oscType: \"time\")",
+        "noise(scaleX: () => resolution[2])",
+        "noise(scaleX: () => \"frame\")",
+    ] {
+        assert!(
+            compile_dsl(&format!("search synth\n{body}.write(o0)"), "state").is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn directives_preserve_bounds_order_and_call_names() {
     for header in [
         "seed 4294967295; gamut p3; migration 6",

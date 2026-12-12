@@ -489,6 +489,197 @@ fn obj_computes_normals_when_edge_subtraction_overflows() {
 }
 
 #[test]
+fn state_parameters_match_cpu_rendering_across_calls_loops_and_grid_wrap() {
+    use sha2::{Digest, Sha256};
+    for (program, time, frame, expected) in [
+        (
+            "search synth\nshaders 1\nnoise(octaves:()=>0/frame).write(o0)\nrender(o0)",
+            0.25,
+            0,
+            "2c893cd47b6757133987906e00c55e6dcce3c567b9df9e7f91ffecd3604cc6a6",
+        ),
+        (
+            "search synth\nnoise(scaleX: () => 1 / frame).write(o0)\nrender(o0)",
+            0.25,
+            0,
+            "2c893cd47b6757133987906e00c55e6dcce3c567b9df9e7f91ffecd3604cc6a6",
+        ),
+        (
+            "search synth\nnoise(scaleX: () => Math.log(time - 0.25)).write(o0)\nrender(o0)",
+            0.25,
+            0,
+            "2c893cd47b6757133987906e00c55e6dcce3c567b9df9e7f91ffecd3604cc6a6",
+        ),
+        (
+            "search synth\nsolid(alpha: () => 0 / frame).write(o0)\nrender(o0)",
+            0.25,
+            0,
+            "5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1",
+        ),
+        (
+            "search synth\nosc2d(oscType: () => 1 / frame).write(o0)\nrender(o0)",
+            0.25,
+            0,
+            "3bc41f02d7d92e2a0c8a7aa6ead2738d754924bcb26568df3f07e5006b1c678b",
+        ),
+        (
+            "search synth\nseed 5\nlet octaves = () => Math.sin(time) + 2.5\nnoise(octaves:octaves,ridges:()=> frame % 2 > 0,seed:()=> seed + 1).write(o0)\nrender(o0)",
+            0.25,
+            3,
+            "dd1f93115f9cd54f03d693a5be5317cd47e66dbf4b34ad3a34e234c2ed4e15f7",
+        ),
+        (
+            "search synth, filter\nnoise(scaleX: time).feedback(iterationCount: () => 2.5).write(o0)\nrender(o0)",
+            0.001,
+            99,
+            "2d41c48cbab2e31ad872bb0ee62a72d698ec703f9729da38e2845a8fad840485",
+        ),
+        (
+            "search synth, filter, render\nsolid().loopBegin(iterationCount: () => frame).adjust(brightness: () => 0.25 + frame * 0.125 + time * 0.25 + deltaTime * 30).loopEnd().write(o0)\nrender(o0)",
+            0.5,
+            3,
+            "169d955500f19219b8f82cf4668b8d947d6ea6e41e9661577d31d721c9065c24",
+        ),
+        (
+            "search synth,filter\nseed 3\nnoise().palette(index:time).write(o0)\nrender(o0)",
+            0.5,
+            3,
+            "dc12f20bf6041f2ca0faf7ffef1b8a4545f036113f21627f43ecc49cff3c70b1",
+        ),
+        (
+            "search synth\nosc2d(oscType:time).write(o0)\nrender(o0)",
+            0.5,
+            0,
+            "56652e14fd374cad4e658c3783f1c4ca0aed841aaf601c807024fa4cbdfecba4",
+        ),
+        (
+            "search synth, filter\nseed 3\npart p {let k=1\nnoise(scaleX:k)}\nuse(p,k:time).write(o0)\nrender(o0)",
+            0.5,
+            3,
+            "fa999e5f62fccc18c5607a06b0fcdb99472da13072a59d4ba6e937cf32d43d00",
+        ),
+        (
+            "search synth,filter\nnoise(scaleX:time).feedback(iterationCount:osc(type:sine,min:0.0003,max:0.0003)).write(o0)\nrender(o0)",
+            0.25,
+            1,
+            "dac3d73f93415876ccab995ffe663412174c66b406abeb128ce463bfef26eb2e",
+        ),
+        (
+            "search synth,filter\nnoise(octaves: () => time * 600 - 416.5).feedback(iterationCount: 1).write(o0)\nrender(o0)",
+            0.7,
+            3,
+            "f63f8a319aa88060de54f4b801bc93e33792bbb4b44d2d39c2c41d8111f742ca",
+        ),
+        (
+            "search synth, points, render\nsolid().pointsEmit(iterationCount: 2,stateSize:4).attractor(speed:time).pointsRender().write(o0)\nrender(o0)",
+            0.5,
+            99,
+            "b6516ac72c34a9a0350b285f7922b145138eebe298fe77f758fd180dc6e3677e",
+        ),
+        (
+            "search synth\nseed 7\nnoise(_seed:3,octaves:seed,seed:()=>seed+1).write(o0)\nrender(o0)",
+            0.25,
+            3,
+            "1b1981ef02f3daa9a3b97ce7baa1f05729a528e9e852247906c40a8e189f7fb8",
+        ),
+        (
+            "search synth,filter\nnoise().seamless(repeat:()=>frame+0.5).write(o0)\nrender(o0)",
+            0.25,
+            3,
+            "9c6fb3efc85082c21030a178da18f4edadd11f47ea8f03308f8af3d31d73cbdb",
+        ),
+    ] {
+        let options = RenderOptions {
+            time,
+            frame,
+            ..options()
+        };
+        let surface = CpuRenderer::new()
+            .unwrap()
+            .render(program, &options)
+            .unwrap()
+            .surface;
+        assert_eq!(
+            format!("{:x}", Sha256::digest(surface.to_rgba8())),
+            expected,
+            "{program}"
+        );
+    }
+}
+
+#[test]
+fn state_parameter_plan_can_be_reused_with_different_frame_values() {
+    let mut renderer = CpuRenderer::new().unwrap();
+    let plan=noisemaker_cpu::compile_dsl("search synth, filter\nseed 5\nlet t = time\nnoise(octaves: seed, wrap: t, seed: 6).seamless(repeat: () => frame + 0.5).write(o0)\nrender(o0)","frames").unwrap();
+    for (time, frame, repeat, wrap) in [
+        (0.0, 3, 4, false),
+        (0.5, 16_777_216, 10, true),
+        (0.0, 3, 4, false),
+    ] {
+        let options = RenderOptions {
+            time,
+            frame,
+            ..options()
+        };
+        let actual = renderer.render_plan(plan.clone(), &options).unwrap();
+        let literal = format!(
+            "search synth, filter\nnoise(octaves: 5, wrap: {wrap}, seed: 6).seamless(repeat: {repeat}).write(o0)\nrender(o0)"
+        );
+        let expected = renderer.render(&literal, &options).unwrap();
+        assert_eq!(actual.surface.to_rgba8(), expected.surface.to_rgba8());
+    }
+}
+
+#[test]
+fn state_parameters_validate_evaluated_integers_after_rounding_and_clamping() {
+    let mut renderer = CpuRenderer::new().unwrap();
+    let render = |renderer: &mut CpuRenderer, args: &str| {
+        renderer.render(
+            &format!("search synth\nnoise({args}).write(o0)\nrender(o0)"),
+            &options(),
+        )
+    };
+    for (expression, literal) in [
+        ("16777216", "8"),
+        ("-16777216", "1"),
+        ("7.499999999", "7"),
+        (
+            "Math.max(Math.floor(2.9), Math.min(Math.sqrt(9), Math.ceil(2.1)))",
+            "3",
+        ),
+        (
+            "Math.abs(-resolution[1] / 2) + Math.round(Math.cos(Math.PI)) + Math.log(1)",
+            "3",
+        ),
+        ("resolution[0] / 2 + (time > 0)", "5"),
+    ] {
+        let actual = render(&mut renderer, &format!("octaves: () => {expression}")).unwrap();
+        let expected = render(&mut renderer, &format!("octaves: {literal}")).unwrap();
+        assert_eq!(
+            actual.surface.to_rgba8(),
+            expected.surface.to_rgba8(),
+            "{expression}"
+        );
+    }
+    for args in [
+        "octaves: () => true",
+        "octaves: () => frame > 0",
+        "octaves: () => 1/0",
+        "colorMode: () => 16777216",
+        "octaves: () => Math.tan(0)",
+        "octaves: () => unknown",
+    ] {
+        assert!(
+            matches!(
+                render(&mut renderer, args),
+                Err(RenderError::InvalidParameter { .. })
+            ),
+            "{args}"
+        );
+    }
+}
+
+#[test]
 fn seeded_draws_and_parts_match_the_cpu_renderer() {
     use sha2::{Digest, Sha256};
     for (program, expected) in [

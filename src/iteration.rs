@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use thiserror::Error;
 
-const STEPS_PER_LOOP: f64 = 600.0;
+pub(crate) const STEPS_PER_LOOP: f64 = 600.0;
 pub const ITERATION_DELTA_TIME: f32 = (1.0 / STEPS_PER_LOOP) as f32;
 
 #[derive(Clone, Debug, PartialEq)]
