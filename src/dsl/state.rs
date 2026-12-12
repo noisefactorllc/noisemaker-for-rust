@@ -173,24 +173,20 @@ impl StateParameter {
                         "Expected a finite number for integer state '{name}'"
                     )));
                 }
-                let mut number = math_round(raw);
                 let bound = |field: &str| {
                     crate::param::valid_discrete_int_bound(
                         spec.metadata.get(field).and_then(|v| v.as_f64()),
                     )
                 };
-                if let Some(min) = bound("min") {
-                    number = number.max(min);
-                }
-                if let Some(max) = bound("max") {
-                    number = number.min(max);
-                }
-                if number.abs() >= crate::param::DISCRETE_INT_LIMIT {
-                    return Err(invalid(format!(
-                        "Integer state for '{name}' must have magnitude below 2^24"
-                    )));
-                }
-                Ok(Value::Int(number as i32))
+                // Only the clamped result reaches the uniform, so the value is
+                // checked after the bounds apply.
+                crate::param::coerce_discrete_int(name, raw, bound("min"), bound("max"), true, true)
+                    .map(Value::Int)
+                    .map_err(|_| {
+                        invalid(format!(
+                            "Integer state for '{name}' must have magnitude below 2^24"
+                        ))
+                    })
             }
             // The CPU evaluator passes these numbers through, including
             // non-finite results at frame zero and legacy integer inputs.

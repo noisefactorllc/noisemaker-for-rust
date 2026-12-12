@@ -103,7 +103,7 @@ pub fn resolve_effect_automation_for_edition(
                 if legacy_1x {
                     ParamValue::Int(crate::automation::math_round(number) as i32)
                 } else {
-                    let coerced = coerce_discrete_int(name, number, min, max, true)
+                    let coerced = coerce_discrete_int(name, number, min, max, true, false)
                         .unwrap_or_else(|_| crate::automation::math_round(number) as i32);
                     ParamValue::Int(coerced)
                 }
@@ -112,7 +112,7 @@ pub fn resolve_effect_automation_for_edition(
                 if legacy_1x {
                     ParamValue::Int(number as i32)
                 } else {
-                    let coerced = coerce_discrete_int(name, number, min, max, true)
+                    let coerced = coerce_discrete_int(name, number, min, max, true, false)
                         .unwrap_or_else(|_| crate::automation::math_round(number) as i32);
                     ParamValue::Int(coerced)
                 }
@@ -236,20 +236,19 @@ pub fn coerce_discrete_int(
     min: Option<f64>,
     max: Option<f64>,
     clamp: bool,
+    validate_clamped_result: bool,
 ) -> Result<i32, String> {
     if !value.is_finite() {
         return Err(format!("Parameter {name:?} must be a finite integer"));
     }
-    if value.abs() >= DISCRETE_INT_LIMIT {
-        return Err(format!(
-            "Parameter {name:?} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})"
-        ));
-    }
     let rounded = crate::automation::math_round(value);
-    if rounded.abs() >= DISCRETE_INT_LIMIT {
-        return Err(format!(
-            "Parameter {name:?} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})"
-        ));
+    // An authored value is checked before the bounds apply. A value the
+    // renderer evaluates is checked after them, because only the clamped
+    // result is uploaded (shaders/src/lang/discrete-int.js).
+    if !validate_clamped_result
+        && (value.abs() >= DISCRETE_INT_LIMIT || rounded.abs() >= DISCRETE_INT_LIMIT)
+    {
+        return Err(discrete_int_limit_error(name));
     }
     let mut integer = rounded as i32;
     let minimum = valid_discrete_int_bound(min);
@@ -273,7 +272,14 @@ pub fn coerce_discrete_int(
             }
         }
     }
+    if f64::from(integer).abs() >= DISCRETE_INT_LIMIT {
+        return Err(discrete_int_limit_error(name));
+    }
     Ok(integer)
+}
+
+fn discrete_int_limit_error(name: &str) -> String {
+    format!("Parameter {name:?} must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})")
 }
 
 /// A bound that can clamp an `int` parameter: a finite integer inside the exact
@@ -603,31 +609,73 @@ mod tests {
     #[test]
     fn discrete_int_bounds_apply_only_when_the_bound_is_a_valid_integer() {
         assert_eq!(
-            coerce_discrete_int("n", -3.0, Some(0.5), None, true),
-            Ok(-3)
-        );
-        assert_eq!(coerce_discrete_int("n", 9.0, None, Some(4.5), true), Ok(9));
-        assert_eq!(coerce_discrete_int("n", -3.0, Some(2.0), None, true), Ok(2));
-        assert_eq!(coerce_discrete_int("n", 9.0, None, Some(4.0), true), Ok(4));
-        assert_eq!(
-            coerce_discrete_int("n", -3.0, Some(f64::NAN), Some(2.0), true),
+            coerce_discrete_int("n", -3.0, Some(0.5), None, true, false),
             Ok(-3)
         );
         assert_eq!(
-            coerce_discrete_int("n", 9.0, None, Some(DISCRETE_INT_LIMIT), true),
+            coerce_discrete_int("n", 9.0, None, Some(4.5), true, false),
+            Ok(9)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", -3.0, Some(2.0), None, true, false),
+            Ok(2)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", 9.0, None, Some(4.0), true, false),
+            Ok(4)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", -3.0, Some(f64::NAN), Some(2.0), true, false),
+            Ok(-3)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", 9.0, None, Some(DISCRETE_INT_LIMIT), true, false),
             Ok(9)
         );
     }
 
     #[test]
     fn discrete_int_rounding_ties_toward_positive_infinity() {
-        assert_eq!(coerce_discrete_int("n", 2.5, None, None, true), Ok(3));
-        assert_eq!(coerce_discrete_int("n", -2.5, None, None, true), Ok(-2));
         assert_eq!(
-            coerce_discrete_int("n", DISCRETE_INT_LIMIT, None, None, true),
+            coerce_discrete_int("n", 2.5, None, None, true, false),
+            Ok(3)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", -2.5, None, None, true, false),
+            Ok(-2)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", DISCRETE_INT_LIMIT, None, None, true, false),
             Err(format!(
                 "Parameter \"n\" must have magnitude below 2^24 ({DISCRETE_INT_LIMIT})"
             ))
+        );
+    }
+
+    #[test]
+    fn evaluated_discrete_ints_are_validated_after_clamping() {
+        // An evaluated value is checked after the bounds apply, because only
+        // the clamped result is uploaded (shaders/src/lang/discrete-int.js).
+        assert_eq!(
+            coerce_discrete_int("n", -DISCRETE_INT_LIMIT, Some(-10.0), None, true, true),
+            Ok(-10)
+        );
+        assert_eq!(
+            coerce_discrete_int("n", DISCRETE_INT_LIMIT, None, None, true, true),
+            Err(discrete_int_limit_error("n"))
+        );
+        assert_eq!(
+            coerce_discrete_int("n", f64::INFINITY, None, Some(10.0), true, true),
+            Err("Parameter \"n\" must be a finite integer".to_string())
+        );
+        // An authored value keeps the pre-clamp refusal.
+        assert_eq!(
+            coerce_discrete_int("n", -DISCRETE_INT_LIMIT, Some(-10.0), None, true, false),
+            Err(discrete_int_limit_error("n"))
+        );
+        assert_eq!(
+            coerce_discrete_int("n", -10.0, Some(-10.0), None, true, false),
+            Ok(-10)
         );
     }
 

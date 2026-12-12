@@ -52,11 +52,11 @@ fn resolve_automation_uniform_rounds_negative_half_toward_positive_infinity() {
 fn coerce_discrete_int_enforces_2_24_bound_and_math_round_before_clamp() {
     assert_eq!(DISCRETE_INT_LIMIT, 16_777_216.0);
     assert_eq!(
-        coerce_discrete_int("speed", -2.5, Some(-10.0), Some(10.0), true),
+        coerce_discrete_int("speed", -2.5, Some(-10.0), Some(10.0), true, false),
         Ok(-2)
     );
     assert_eq!(
-        coerce_discrete_int("speed", 2.5, Some(-10.0), Some(10.0), true),
+        coerce_discrete_int("speed", 2.5, Some(-10.0), Some(10.0), true, false),
         Ok(3)
     );
     assert_eq!(
@@ -65,20 +65,21 @@ fn coerce_discrete_int_enforces_2_24_bound_and_math_round_before_clamp() {
             0.499_999_999_999_999_94,
             Some(-10.0),
             Some(10.0),
-            true
+            true,
+            false
         ),
         Ok(0)
     );
     assert_eq!(
-        coerce_discrete_int("speed", -0.0, Some(-10.0), Some(10.0), true),
+        coerce_discrete_int("speed", -0.0, Some(-10.0), Some(10.0), true, false),
         Ok(0)
     );
     assert_eq!(
-        coerce_discrete_int("speed", 25.4, Some(-10.0), Some(10.0), true),
+        coerce_discrete_int("speed", 25.4, Some(-10.0), Some(10.0), true, false),
         Ok(10)
     );
     assert_eq!(
-        coerce_discrete_int("speed", -25.4, Some(-10.0), Some(10.0), true),
+        coerce_discrete_int("speed", -25.4, Some(-10.0), Some(10.0), true, false),
         Ok(-10)
     );
 
@@ -91,7 +92,7 @@ fn coerce_discrete_int_enforces_2_24_bound_and_math_round_before_clamp() {
         f64::INFINITY,
     ] {
         assert!(
-            coerce_discrete_int("seed", bad, None, None, true).is_err(),
+            coerce_discrete_int("seed", bad, None, None, true, false).is_err(),
             "expected error for {bad}"
         );
     }
