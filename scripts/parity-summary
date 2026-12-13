@@ -50,6 +50,27 @@ CONTRACT_PATH = ROOT / "scripts" / "upstream-param-contract.json"
 _ORACLE_EXTRACT_ROOT = Path(tempfile.gettempdir()) / "noisemaker-oracle"
 
 
+def _pinned_revision() -> str | None:
+    """Read the CPU authority commit this port pins, if the file exists."""
+    path = ROOT / "scripts" / "cpu-oracle-revision"
+    if not path.is_file():
+        return None
+    revision = path.read_text(encoding="utf-8").strip()
+    return revision or None
+
+
+def _has_commit(checkout: Path, revision: str) -> bool:
+    """Report whether the checkout's object store holds ``revision``."""
+    try:
+        subprocess.run(
+            ["git", "-C", str(checkout), "cat-file", "-e", f"{revision}^{{commit}}"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
 def _contract_commit(checkout: Path, revision: str) -> str | None:
     """Newest commit in the checkout whose snapshot declares ``revision``."""
     try:
@@ -111,6 +132,7 @@ def _oracle_checkout(args: argparse.Namespace, candidates: list[Path] | None = N
             candidates.append(Path(configured).resolve())
         candidates.append(ROOT.parent / "noisemaker-for-cpu")
     contract_revision = _contract_revision()
+    pinned = _pinned_revision()
     for candidate in candidates:
         snapshot = candidate / "src" / "effects" / "generated" / "upstream-snapshot.js"
         cli = candidate / "bin" / "noisemaker-cpu.js"
@@ -118,9 +140,12 @@ def _oracle_checkout(args: argparse.Namespace, candidates: list[Path] | None = N
             if _oracle_revision(candidate) == contract_revision:
                 return candidate
             # The checkout's head has moved past (or before) the contract
-            # revision: resolve the oracle from the checkout's own history at
-            # the contract revision. A checkout whose history does not reach
-            # that revision stays as-is and fails closed in main().
+            # revision: prefer the commit this port pins for the boundary, then
+            # resolve the oracle from the checkout's own history at the
+            # contract revision. A checkout whose history does not reach that
+            # revision stays as-is and fails closed in main().
+            if pinned and _has_commit(candidate, pinned):
+                return _extract_oracle(candidate, pinned)
             commit = _contract_commit(candidate, contract_revision)
             if commit is not None:
                 return _extract_oracle(candidate, commit)
