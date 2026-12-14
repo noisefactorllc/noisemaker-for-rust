@@ -2531,8 +2531,13 @@ fn bare_identifiers_on_choice_less_string_parameters_take_the_reference_diagnost
     }
 }
 
+// Upstream resolveCall leaves a call unchanged when the name's symbol holds a
+// value: `let noise = 5` leaves the noise effect callable, and the binding is
+// substituted only in value positions. A callable partial or alias of the same
+// name keeps the merge and rename behaviour. A binding name that answers no
+// effect keeps refusing the call.
 #[test]
-fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
+fn value_let_bindings_sharing_effect_names_keep_calls_callable() {
     let noise_step =
         effect_step("search synth\nlet noise = 10\nnoise(scaleX: noise).write(o0)\nrender(o0)");
     assert!(matches!(
@@ -2561,15 +2566,14 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
             if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(10.0)
     ));
 
-    let read_plan = compile_dsl(
+    let read_error = compile_dsl(
         "search synth\nlet read = 5\nsolid().write(o0)\nread(o0).write(o1)\nrender(o1)",
         "read.dsl",
     )
-    .unwrap();
-    assert!(matches!(
-        &read_plan.chains[1].steps[0],
-        RenderStep::Read { surface, .. } if surface == "o0"
-    ));
+    .unwrap_err();
+    assert_eq!(read_error.message, "Binding \"read\" is not callable");
+    assert_eq!((read_error.line, read_error.column), (4, 1));
+    assert_eq!(read_error.code, None);
 
     for (label, source, expected) in [
         (
@@ -2642,13 +2646,13 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
     for (source, message, line, column) in [
         (
             "search synth\nlet x = 1\nx().write(o0)\nrender(o0)",
-            "Unknown effect \"x\" in search namespaces synth",
+            "Binding \"x\" is not callable",
             3,
             1,
         ),
         (
             "search synth\nlet blur = 4\nnoise().blur(radiusX: blur).write(o0)\nrender(o0)",
-            "Unknown effect \"blur\" in search namespaces synth",
+            "Binding \"blur\" is not callable",
             3,
             9,
         ),
@@ -2656,7 +2660,7 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
         let err = compile_dsl(source, "non_callable.dsl").unwrap_err();
         assert_eq!(err.message, message, "{source}: {err}");
         assert_eq!((err.line, err.column), (line, column), "{source}: {err}");
-        assert_eq!(err.code, Some("S001"), "{source}: {err}");
+        assert_eq!(err.code, None, "{source}: {err}");
     }
 
     let err = compile_dsl(
@@ -2697,4 +2701,50 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
                 && params["scaleX"] == ParamValue::Float(7.0)
                 && params["octaves"] == ParamValue::Int(3)
     ));
+
+    let invert_plan = compile_dsl(
+        "search synth, filter\nlet invert = 2\nnoise(scaleX: invert).invert().write(o0)\nrender(o0)",
+        "invert.dsl",
+    )
+    .unwrap();
+    assert!(matches!(
+        &invert_plan.chains[0].steps[0],
+        RenderStep::Effect { effect_id, params, .. }
+            if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(2.0)
+    ));
+    assert!(matches!(
+        &invert_plan.chains[0].steps[1],
+        RenderStep::Effect { effect_id, .. } if effect_id == "filter/invert"
+    ));
+
+    let twice_bound = effect_step(
+        "search synth\nlet scale = 7\nnoise(scaleX: scale, scaleY: scale).write(o0)\nrender(o0)",
+    );
+    assert!(matches!(
+        twice_bound,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise"
+                && params["scaleX"] == ParamValue::Float(7.0)
+                && params["scaleY"] == ParamValue::Float(7.0)
+    ));
+
+    let shadowed_partial = effect_step(
+        "search synth\nlet noise = 5\nlet partial = noise(scaleX: 3)\npartial(scaleY: 9).write(o0)\nrender(o0)",
+    );
+    assert!(matches!(
+        shadowed_partial,
+        RenderStep::Effect { ref effect_id, ref params, .. }
+            if effect_id == "synth/noise"
+                && params["scaleX"] == ParamValue::Float(3.0)
+                && params["scaleY"] == ParamValue::Float(9.0)
+    ));
+
+    let nope_error = compile_dsl(
+        "search synth\nlet nope = 5\nnope(scaleX: 1).write(o0)\nrender(o0)",
+        "nope.dsl",
+    )
+    .unwrap_err();
+    assert_eq!(nope_error.message, "Binding \"nope\" is not callable");
+    assert_eq!((nope_error.line, nope_error.column), (3, 1));
+    assert_eq!(nope_error.code, None);
 }

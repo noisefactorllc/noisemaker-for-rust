@@ -900,7 +900,21 @@ fn compile_chain(
                 call = merged.call;
             }
             Some(Binding::Value { .. }) => {
-                if matches!(call.name.as_str(), "write" | "write3d") {
+                // Upstream resolveCall leaves a call alone when the name's
+                // symbol holds a value: the call resolves as an ordinary
+                // effect call, and the value is substituted only in value
+                // positions. A name no effect answers still refuses the call.
+                let namespaces: Vec<String> = call
+                    .namespace
+                    .clone()
+                    .map(|namespace| vec![namespace])
+                    .unwrap_or_else(|| scope.search.clone());
+                let resolves = namespaces.iter().any(|namespace| {
+                    catalog
+                        .effects
+                        .contains_key(&format!("{namespace}/{}", call.name))
+                });
+                if !resolves {
                     return Err(DslError::new(
                         format!("Binding {:?} is not callable", call.name),
                         &call.loc,

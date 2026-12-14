@@ -969,8 +969,7 @@ fn value_let_bindings_sharing_effect_names_keep_the_run_command_callable() {
         .unwrap();
     assert!(!output.status.success());
     assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("Unknown effect \"x\" in search namespaces synth"),
+        String::from_utf8_lossy(&output.stderr).contains("Binding \"x\" is not callable"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
