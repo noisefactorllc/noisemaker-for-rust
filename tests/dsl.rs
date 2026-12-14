@@ -1725,16 +1725,20 @@ fn compiler_passes_nonfinite_member_numbers_and_keeps_let_bound_ones() {
             }
         }
     }
-    // A let-bound -0 is a finite integer for a member/palette parameter, so
-    // the port's published contract keeps it as the integer zero, the same
-    // value a direct -0 gives.
+    // A -0 argument is an exact integer for a member/palette parameter, and the
+    // pinned reference compiler keeps the Number it was given, so -0 stays
+    // negative zero for a direct argument and a let-bound one alike.
     for effect in ["channel", "palette"] {
-        let (source, effect_id, param) = nonfinite_program(effect, true, "-0");
-        assert_eq!(
-            nonfinite_param(&source, &effect_id, &param),
-            ParamValue::Int(0),
-            "{source}"
-        );
+        for bound in [false, true] {
+            let (source, effect_id, param) = nonfinite_program(effect, bound, "-0");
+            let ParamValue::Float(actual) = nonfinite_param(&source, &effect_id, &param) else {
+                panic!("{source}: a -0 argument must keep its number");
+            };
+            assert!(
+                actual == 0.0 && actual.is_sign_negative(),
+                "{source}: expected -0.0, got {actual}"
+            );
+        }
     }
 }
 

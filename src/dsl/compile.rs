@@ -2119,10 +2119,22 @@ fn apply_parameter(
                 }
                 _ => {}
             }
+            // A member/palette parameter keeps the exact Number the pinned
+            // reference compiler stores, so a -0 argument stays negative zero
+            // instead of collapsing to the integer zero.
+            let negative_zero = matches!(spec.parameter_type.as_str(), "member" | "palette")
+                && matches!(&value, Evaluated::Number(number) if *number == 0.0 && number.is_sign_negative());
             let integer = enum_or_integer(name, spec, value, loc)?;
             validate_parameter_number(name, spec, f64::from(integer), true)
                 .map_err(|message| DslError::new(message, loc))?;
-            params.insert(name.into(), ParamValue::Int(integer));
+            params.insert(
+                name.into(),
+                if negative_zero {
+                    ParamValue::Float(-0.0)
+                } else {
+                    ParamValue::Int(integer)
+                },
+            );
         }
         "bool" | "boolean" => {
             // The DSL compiler lets a Number argument (non-finite included)
