@@ -206,7 +206,10 @@ pub(crate) fn compute_groups_with_catalog(
             // joins the iterated group it feeds: the input then re-runs at
             // each iteration's time. A static or volume generator, and an
             // iterationCount 0 group, keep their shape.
-            let merges_previous = matches!(params.get("iterationCount"), Some(ParamValue::Int(count)) if *count > 0)
+            let merges_previous = params
+                .get("iterationCount")
+                .and_then(crate::param::integer_value)
+                .is_some_and(|count| count > 0)
                 && matches!(
                     groups.last(),
                     Some(previous) if previous.steps.len() == 1
@@ -245,8 +248,14 @@ pub(crate) fn compute_groups_with_catalog(
                     Some(
                         effect_id == "filter3d/flow3d"
                             && previous_id == "synth3d/noise3d"
-                            && !matches!(previous_params.get("speed"), Some(ParamValue::Int(0)))
-                            && matches!(params.get("iterationCount"), Some(ParamValue::Int(count)) if *count > 0),
+                            && previous_params
+                                .get("speed")
+                                .and_then(crate::param::integer_value)
+                                != Some(0)
+                            && params
+                                .get("iterationCount")
+                                .and_then(crate::param::integer_value)
+                                .is_some_and(|count| count > 0),
                     )
                 })
                 .unwrap_or(false);

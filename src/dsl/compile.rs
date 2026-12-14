@@ -2119,7 +2119,7 @@ fn apply_parameter(
                 }
                 _ => {}
             }
-            let negative_zero = member_negative_zero(spec, &value);
+            let negative_zero = parameter_keeps_negative_zero(spec, &value);
             let integer = enum_or_integer(name, spec, value, loc)?;
             validate_parameter_number(name, spec, f64::from(integer), true)
                 .map_err(|message| DslError::new(message, loc))?;
@@ -2292,9 +2292,11 @@ fn enum_or_integer(
     Ok(value as i32)
 }
 
-fn member_negative_zero(spec: &ParameterSpec, value: &Evaluated) -> bool {
-    matches!(spec.parameter_type.as_str(), "member" | "palette")
-        && matches!(value, Evaluated::Number(number) if *number == 0.0 && number.is_sign_negative())
+fn parameter_keeps_negative_zero(spec: &ParameterSpec, value: &Evaluated) -> bool {
+    matches!(
+        spec.parameter_type.as_str(),
+        "int" | "enum" | "member" | "palette"
+    ) && matches!(value, Evaluated::Number(number) if *number == 0.0 && number.is_sign_negative())
 }
 
 // --- osc(), midi() and audio() value calls ------------------------------------

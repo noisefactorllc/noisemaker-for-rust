@@ -126,6 +126,19 @@ pub fn resolve_effect_automation(
     resolved
 }
 
+pub fn integer_value(value: &ParamValue) -> Option<i32> {
+    let number = match value {
+        ParamValue::Int(value) => return Some(*value),
+        ParamValue::Float(value) => f64::from(*value),
+        ParamValue::Float64(value) => *value,
+        _ => return None,
+    };
+    if number.fract() == 0.0 && number >= f64::from(i32::MIN) && number <= f64::from(i32::MAX) {
+        return Some(number as i32);
+    }
+    None
+}
+
 pub fn normalize_parameters(
     effect: &EffectDefinition,
     supplied: &BTreeMap<String, ParamValue>,

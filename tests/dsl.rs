@@ -1725,7 +1725,7 @@ fn compiler_passes_nonfinite_member_numbers_and_keeps_let_bound_ones() {
             }
         }
     }
-    // A -0 argument is an exact integer for a member/palette parameter, and the
+    // A -0 argument is an exact integer for an integer parameter, and the
     // pinned reference compiler keeps the Number it was given, so -0 stays
     // negative zero for a direct argument and a let-bound one alike.
     for effect in ["channel", "palette"] {
@@ -1739,6 +1739,18 @@ fn compiler_passes_nonfinite_member_numbers_and_keeps_let_bound_ones() {
                 "{source}: expected -0.0, got {actual}"
             );
         }
+    }
+    for source in [
+        "search synth\nbitwise(offsetX: -0).write(o0)\nrender(o0)",
+        "search synth\nlet x = -0\nbitwise(offsetX: x).write(o0)\nrender(o0)",
+    ] {
+        let ParamValue::Float(actual) = nonfinite_param(source, "synth/bitwise", "offsetX") else {
+            panic!("{source}: a -0 argument must keep its number");
+        };
+        assert!(
+            actual == 0.0 && actual.is_sign_negative(),
+            "{source}: expected -0.0, got {actual}"
+        );
     }
 }
 

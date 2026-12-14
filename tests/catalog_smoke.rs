@@ -493,3 +493,33 @@ fn smoke_generator_omits_optional_current_surface_default() {
     assert!(!source.contains("tex:inputTex"), "{source}");
     compile_dsl(&source, "<fixture-test>").unwrap();
 }
+
+#[test]
+fn negative_zero_integer_parameters_render_like_zero() {
+    let mut renderer = CpuRenderer::new().unwrap();
+    let options = RenderOptions {
+        width: 4,
+        height: 4,
+        time: 0.25,
+        seed: 3,
+        ..RenderOptions::default()
+    };
+    let iterated_source = |count: &str| {
+        format!(
+            "search synth, render; cellularAutomata(iterationCount: {count}, zoom: 2, seed: 4).write(o0); render(o0)"
+        )
+    };
+    let zero = renderer
+        .render(&iterated_source("0"), &options)
+        .unwrap()
+        .surface;
+    let negative_zero = renderer
+        .render(&iterated_source("-0"), &options)
+        .unwrap()
+        .surface;
+    assert_eq!(
+        zero.data(),
+        negative_zero.data(),
+        "iterationCount -0 must render like iterationCount 0"
+    );
+}

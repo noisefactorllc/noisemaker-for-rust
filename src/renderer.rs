@@ -1647,10 +1647,10 @@ fn execute_iteration_group(
             message: "iterated group must begin with an effect".into(),
         });
     };
-    let requested_count = match owner_params.get("iterationCount") {
-        Some(ParamValue::Int(count)) => *count,
-        _ => 60,
-    };
+    let requested_count = owner_params
+        .get("iterationCount")
+        .and_then(crate::param::integer_value)
+        .unwrap_or(60);
     // A pass with its own repeat count already performs the requested work in
     // one frame. Do not multiply it by the enclosing group's iteration count.
     let count = if catalog.effects[owner_id]
