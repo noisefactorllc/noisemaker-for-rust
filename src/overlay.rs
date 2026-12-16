@@ -93,8 +93,6 @@ fn draw_segment(
     let length_squared = dx * dx + dy * dy;
     let reach = radius + 0.5;
     let reach_squared = reach * reach;
-    // One mutable borrow for the whole segment: `data_mut` breaks the shared
-    // identity, so calling it per channel would repeat that check per pixel.
     let data = surface.data_mut();
     for y in min_y..=max_y {
         for x in min_x..=max_x {
@@ -106,11 +104,6 @@ fn draw_segment(
             };
             let offset_x = px - (start[0] + dx * amount);
             let offset_y = py - (start[1] + dy * amount);
-            // Outside the reach the clamped alpha is zero and the pixel keeps
-            // its value, so reject it on the squared distance before the
-            // correctly rounded hypot. A point this test rejects can only have
-            // an alpha below f32 resolution, which every branch below writes
-            // as an unchanged pixel.
             if offset_x * offset_x + offset_y * offset_y > reach_squared {
                 continue;
             }
