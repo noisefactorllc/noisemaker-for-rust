@@ -80,6 +80,7 @@ fn draw_segment(
         return;
     }
     let radius = line_width * 0.5;
+    let width = i64::from(surface.width());
     let min_x = (start[0].min(end[0]) - radius - 1.0).floor().max(0.0) as i64;
     let max_x = (start[0].max(end[0]) + radius + 1.0)
         .ceil()
@@ -90,6 +91,11 @@ fn draw_segment(
         .min(f64::from(surface.height() - 1)) as i64;
     let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
     let length_squared = dx * dx + dy * dy;
+    let reach = radius + 0.5;
+    let reach_squared = reach * reach;
+    // One mutable borrow for the whole segment: `data_mut` breaks the shared
+    // identity, so calling it per channel would repeat that check per pixel.
+    let data = surface.data_mut();
     for y in min_y..=max_y {
         for x in min_x..=max_x {
             let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
@@ -98,17 +104,26 @@ fn draw_segment(
             } else {
                 0.0
             };
-            let distance = (px - (start[0] + dx * amount)).hypot(py - (start[1] + dy * amount));
-            let source_alpha = alpha * (radius + 0.5 - distance).clamp(0.0, 1.0);
+            let offset_x = px - (start[0] + dx * amount);
+            let offset_y = py - (start[1] + dy * amount);
+            // Outside the reach the clamped alpha is zero and the pixel keeps
+            // its value, so reject it on the squared distance before the
+            // correctly rounded hypot. A point this test rejects can only have
+            // an alpha below f32 resolution, which every branch below writes
+            // as an unchanged pixel.
+            if offset_x * offset_x + offset_y * offset_y > reach_squared {
+                continue;
+            }
+            let source_alpha = alpha * (reach - offset_x.hypot(offset_y)).clamp(0.0, 1.0);
             if source_alpha <= 0.0 {
                 continue;
             }
-            let offset = ((y * i64::from(surface.width()) + x) * 4) as usize;
-            let destination_alpha = f64::from(surface.data()[offset + 3]);
+            let offset = ((y * width + x) * 4) as usize;
+            let destination_alpha = f64::from(data[offset + 3]);
             let output_alpha = source_alpha + destination_alpha * (1.0 - source_alpha);
             for channel in 0..3 {
-                let destination = f64::from(surface.data()[offset + channel]);
-                surface.data_mut()[offset + channel] = if output_alpha > 0.0 {
+                let destination = f64::from(data[offset + channel]);
+                data[offset + channel] = if output_alpha > 0.0 {
                     ((color[channel] * source_alpha
                         + destination * destination_alpha * (1.0 - source_alpha))
                         / output_alpha) as f32
@@ -116,7 +131,7 @@ fn draw_segment(
                     0.0
                 };
             }
-            surface.data_mut()[offset + 3] = output_alpha as f32;
+            data[offset + 3] = output_alpha as f32;
         }
     }
 }
