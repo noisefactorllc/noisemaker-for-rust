@@ -47,7 +47,7 @@ pub use iteration::{
     is_shared_global_texture, iteration_schedule, wrap01,
 };
 pub use overlay::render_overlay;
-pub use param::ParamValue;
+pub use param::{ParamValue, VectorComponent};
 pub use png::{decode_png, encode_png};
 pub use renderer::{
     CpuRenderer, CpuTextureCacheStats, OneShot, RenderError, RenderOptions, RenderResult,

@@ -2203,3 +2203,243 @@ fn value_let_bindings_sharing_effect_or_read_names_keep_calls_callable() {
                 && params["octaves"] == ParamValue::Int(3)
     ));
 }
+
+// --- osc() components inside vecN(...) constructors --------------------------
+
+// Upstream's vec3 parameter branch keeps an `osc(...)` binding as a vector
+// component (shaders/src/lang/validator.js vec3 branch:
+// `compileAutomationDescriptor(arg)`) and the runtime resolves each bound
+// component inside the parameter's declared range
+// (src/runtime/automation.js resolveAutomationUniform with
+// src/runtime/renderer.js automationParamSpec).
+#[test]
+fn vec3_parameter_resolves_an_oscillator_component_against_render_time() {
+    let catalog = noisemaker_cpu::catalog::effect_catalog().unwrap();
+    for (source, effect_id, range) in [
+        (
+            "search synth,render\nsolid().meshRender(rotation: vec3(osc(min: 0, max: 1), 10, 20)).write(o0)\n",
+            "render/meshRender",
+            [-180.0_f32, 180.0],
+        ),
+        (
+            "search synth,render\nsolid().pointsRender(rotation: vec3(osc(min: 0, max: 1), 10, 20)).write(o0)\n",
+            "render/pointsRender",
+            [0.0, 360.0],
+        ),
+    ] {
+        let plan = compile_dsl(source, "vector-automation.dsl")
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{source}: {:?}",
+            plan.diagnostics
+        );
+        let step_params = plan
+            .chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .find_map(|step| match step {
+                RenderStep::Effect {
+                    effect_id: id,
+                    params,
+                    ..
+                } if id == effect_id => Some(params),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{source}: expected a {effect_id} step"));
+        let params = step_params;
+        let Some(ParamValue::BoundVector(components)) = params.get("rotation") else {
+            panic!(
+                "{source}: expected a bound vector, got {:?}",
+                params.get("rotation")
+            );
+        };
+        assert!(matches!(
+            components[0],
+            noisemaker_cpu::VectorComponent::Automation(_)
+        ));
+        assert_eq!(components[1], noisemaker_cpu::VectorComponent::Number(10.0));
+        assert_eq!(components[2], noisemaker_cpu::VectorComponent::Number(20.0));
+
+        let effect = &catalog.effects[effect_id];
+        // A sine oscillator reaches its 0..1 endpoints at t=0 and t=0.5, so the
+        // bound component lands on the parameter's declared bounds.
+        for (time, expected) in [
+            (0.0_f32, range[0]),
+            (0.25, (range[0] + range[1]) * 0.5),
+            (0.5, range[1]),
+        ] {
+            let resolved = noisemaker_cpu::param::resolve_effect_automation(effect, params, time);
+            let Some(ParamValue::Vector(values)) = resolved.get("rotation") else {
+                panic!("{source}: expected a resolved vector at {time}");
+            };
+            assert!(
+                (values[0] - expected).abs() < 1e-4,
+                "{effect_id} at {time}: {values:?}"
+            );
+            assert_eq!(values[1], 10.0);
+            assert_eq!(values[2], 20.0);
+        }
+    }
+}
+
+// A caller that normalizes compiled params without resolving their automation
+// first must still get numbers: normalization carries no frame time, so an
+// automated component resolves at the start of the loop.
+#[test]
+fn normalization_accepts_an_unresolved_bound_vector() {
+    let source = "search synth,render\nsolid().meshRender(rotation: vec3(osc(min: 0, max: 1), 10, 20)).write(o0)\n";
+    let plan = compile_dsl(source, "normalize-bound-vector.dsl")
+        .unwrap_or_else(|error| panic!("{source}: {error}"));
+    assert!(
+        plan.diagnostics.is_empty(),
+        "{source}: {:?}",
+        plan.diagnostics
+    );
+    let params = plan
+        .chains
+        .iter()
+        .flat_map(|chain| chain.steps.iter())
+        .find_map(|step| match step {
+            RenderStep::Effect {
+                effect_id: id,
+                params,
+                ..
+            } if id == "render/meshRender" => Some(params),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{source}: expected a render/meshRender step"));
+    let effect = &noisemaker_cpu::catalog::effect_catalog().unwrap().effects["render/meshRender"];
+    let normalized = noisemaker_cpu::param::normalize_parameters(effect, params, 1)
+        .unwrap_or_else(|error| panic!("{source}: {error}"));
+    let Some(noisemaker_cpu::Value::Vec(rotation)) = normalized.values.get("rotation") else {
+        panic!("{source}: expected a normalized rotation vector");
+    };
+    // A sine oscillator starts at its lower bound, and the literal components
+    // keep their values.
+    assert!((rotation[0] + 180.0).abs() < 1e-4, "{rotation:?}");
+    assert_eq!(rotation[1], 10.0);
+    assert_eq!(rotation[2], 20.0);
+}
+
+// The pinned authority binds an `osc(...)` component only on a vec3
+// parameter: its vec2 and vec4 constructor branches report a component that is
+// not a number as S002 and substitute 0
+// (shaders/src/lang/validator.js vec2/vec4 branches), and the resolved vector
+// keeps that 0 at every render time.
+#[test]
+fn vec2_and_vec4_parameters_report_s002_for_an_oscillator_component() {
+    for (source, effect_id, param, expected) in [
+        (
+            "search synth\nmedia(imageSize: vec2(osc(min: 0, max: 1), 512)).write(o0)\n",
+            "synth/media",
+            "imageSize",
+            &[0.0_f32, 512.0][..],
+        ),
+        (
+            "search synth\nremap(zone0_bounds: vec4(osc(min: 0, max: 1), 0.5, 0.5, 1)).write(o0)\n",
+            "synth/remap",
+            "zone0_bounds",
+            &[0.0_f32, 0.5, 0.5, 1.0][..],
+        ),
+    ] {
+        let plan = compile_dsl(source, "vec24-automation.dsl")
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(
+            plan.diagnostics.len(),
+            1,
+            "{source}: {:?}",
+            plan.diagnostics
+        );
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        assert_eq!(plan.diagnostics[0].severity, "warning");
+        let params = plan
+            .chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .find_map(|step| match step {
+                RenderStep::Effect {
+                    effect_id: id,
+                    params,
+                    ..
+                } if id == effect_id => Some(params),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{source}: expected a {effect_id} step"));
+        let Some(ParamValue::Vector(values)) = params.get(param) else {
+            panic!(
+                "{source}: expected a numeric {param}, got {:?}",
+                params.get(param)
+            );
+        };
+        assert_eq!(values.as_slice(), expected, "{source}");
+        let effect = &noisemaker_cpu::catalog::effect_catalog().unwrap().effects[effect_id];
+        for time in [0.0_f32, 0.25, 0.5] {
+            let resolved = noisemaker_cpu::param::resolve_effect_automation(effect, params, time);
+            let Some(ParamValue::Vector(values)) = resolved.get(param) else {
+                panic!("{source}: expected a resolved {param} at {time}");
+            };
+            assert_eq!(values.as_slice(), expected, "{source} at {time}");
+        }
+    }
+}
+
+// Upstream substitutes 0 for a color element or constructor component that is
+// not a number and reports S002 (shaders/src/lang/validator.js array-literal
+// and color branches).
+#[test]
+fn non_numeric_color_elements_report_s002_and_substitute_zero() {
+    for (source, message) in [
+        (
+            "search synth\nsolid(color: [osc(min: 0, max: 1), 0.25, 0.5]).write(o0)\n",
+            "Array element must be a number for 'color' in solid()",
+        ),
+        (
+            "search synth\nsolid(color: vec3(osc(min: 0, max: 1), 0.25, 0.5)).write(o0)\n",
+            "Argument out of range for 'color' in solid()",
+        ),
+    ] {
+        let plan = compile_dsl(source, "color-element.dsl")
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(
+            plan.diagnostics.len(),
+            1,
+            "{source}: {:?}",
+            plan.diagnostics
+        );
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        assert_eq!(plan.diagnostics[0].severity, "warning");
+        assert_eq!(plan.diagnostics[0].message, message);
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(
+            params.get("color"),
+            Some(&ParamValue::Vector(vec![0.0, 0.25, 0.5]))
+        );
+    }
+}
+
+// The resolved component reaches the renderer: a frame rendered with an
+// animated vec3 component differs from one rendered at a different time.
+#[test]
+fn animated_vec3_component_changes_the_rendered_frame() {
+    let source = "search synth,filter\nnoise(scaleX: 8).parallax(direction: vec3(osc(min: 0, max: 1), 0.5, 1)).write(o0)\nrender(o0)\n";
+    let options = |time: f32| noisemaker_cpu::RenderOptions {
+        width: 32,
+        height: 32,
+        time,
+        ..noisemaker_cpu::RenderOptions::default()
+    };
+    let mut renderer = noisemaker_cpu::CpuRenderer::new().unwrap();
+    let start = renderer.render(source, &options(0.0)).expect("t=0 render");
+    let middle = renderer
+        .render(source, &options(0.5))
+        .expect("t=0.5 render");
+    assert!(start.surface.data().iter().all(|value| value.is_finite()));
+    assert_ne!(
+        start.surface.data(),
+        middle.surface.data(),
+        "an animated vec3 direction must change the rendered frame"
+    );
+}

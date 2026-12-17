@@ -3,9 +3,20 @@ use std::collections::BTreeMap;
 use serde_json::Value as JsonValue;
 
 use crate::adapters::apply_classic_palette_uniforms_with_shaders;
-use crate::automation::{AutomationValue, automation_param_spec, resolve_automation_uniform};
+use crate::automation::{
+    AutomationValue, automation_param_spec, evaluate_automation, resolve_automation_uniform,
+};
 use crate::catalog::{EffectDefinition, ParameterSpec, ShaderBundle};
 use crate::{RenderError, Value};
+
+/// One component of a vector parameter that was written with a `vecN(...)`
+/// constructor: a literal number, or an `osc(...)` automation value the
+/// renderer resolves per frame.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VectorComponent {
+    Number(f32),
+    Automation(AutomationValue),
+}
 
 /// User-facing effect parameter value.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +32,11 @@ pub enum ParamValue {
     // concrete number per render before normalization, as upstream's
     // CpuRenderer.effectParams does.
     Automation(AutomationValue),
+    // A `vec3(...)` constructor written on a vec3 parameter, keeping each
+    // component as written so the renderer can resolve an `osc(...)` component
+    // against the frame time. Upstream's validator stores the automation
+    // descriptor in the vector and Pipeline.resolveUniformValue resolves it.
+    BoundVector(Vec<VectorComponent>),
 }
 
 impl From<bool> for ParamValue {
@@ -79,14 +95,35 @@ pub fn resolve_effect_automation_for_edition(
     normalized_time: f32,
     legacy_1x: bool,
 ) -> BTreeMap<String, ParamValue> {
-    let has_automation = params
-        .values()
-        .any(|value| matches!(value, ParamValue::Automation(_)));
+    let has_automation = params.values().any(|value| {
+        matches!(
+            value,
+            ParamValue::Automation(_) | ParamValue::BoundVector(_)
+        )
+    });
     if !has_automation {
         return params.clone();
     }
     let mut resolved = params.clone();
     for (name, value) in resolved.iter_mut() {
+        if let ParamValue::BoundVector(components) = value {
+            let spec = effect.params.get(name);
+            let time = f64::from(normalized_time);
+            *value = ParamValue::Vector(
+                components
+                    .iter()
+                    .enumerate()
+                    .map(|(index, component)| match component {
+                        VectorComponent::Number(value) => *value,
+                        VectorComponent::Automation(descriptor) => {
+                            let range = spec.and_then(|spec| automation_vector_range(spec, index));
+                            evaluate_automation(descriptor, time, range, 0) as f32
+                        }
+                    })
+                    .collect(),
+            );
+            continue;
+        }
         let ParamValue::Automation(descriptor) = value else {
             continue;
         };
@@ -121,6 +158,35 @@ pub fn resolve_effect_automation_for_edition(
         };
     }
     resolved
+}
+
+// The per-component range upstream's vec3 automation spec carries
+// (src/runtime/renderer.js automationParamSpec, `param.type === 'vec3'`): the
+// declared min and max, each written as one number for every component or as
+// three per-component numbers. Any other shape leaves the components unscaled.
+fn automation_vector_range(spec: &ParameterSpec, index: usize) -> Option<(f64, f64)> {
+    fn components(bound: Option<&JsonValue>) -> Option<Vec<f64>> {
+        match bound? {
+            JsonValue::Number(number) => {
+                let number = number.as_f64()?;
+                number.is_finite().then(|| vec![number; 3])
+            }
+            JsonValue::Array(values) if values.len() == 3 => {
+                let values = values
+                    .iter()
+                    .map(JsonValue::as_f64)
+                    .collect::<Option<Vec<_>>>()?;
+                values
+                    .iter()
+                    .all(|value| value.is_finite())
+                    .then_some(values)
+            }
+            _ => None,
+        }
+    }
+    let minimum = components(spec.metadata.get("min"))?;
+    let maximum = components(spec.metadata.get("max"))?;
+    Some((*minimum.get(index)?, *maximum.get(index)?))
 }
 
 pub fn normalize_parameters(
@@ -449,6 +515,21 @@ fn coerce(
         "color" | "vec2" | "vec3" | "vec4" | "mat3" => {
             let values = match value {
                 ParamValue::Vector(values) => values.clone(),
+                // A caller that normalizes compiled params without resolving
+                // their automation first still gets numbers: an automated
+                // component resolves at the start of the loop, which is the
+                // value Pipeline.resolveUniformValue returns at time 0.
+                ParamValue::BoundVector(components) => components
+                    .iter()
+                    .enumerate()
+                    .map(|(index, component)| match component {
+                        VectorComponent::Number(value) => *value,
+                        VectorComponent::Automation(descriptor) => {
+                            let range = automation_vector_range(spec, index);
+                            evaluate_automation(descriptor, 0.0, range, 0) as f32
+                        }
+                    })
+                    .collect(),
                 ParamValue::String(value) if spec.parameter_type != "mat3" => {
                     if spec.parameter_type == "color" && value.starts_with('#') {
                         parse_hex(value).map_err(|detail| invalid_parameter(name, detail))?

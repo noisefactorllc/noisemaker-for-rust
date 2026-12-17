@@ -56,8 +56,29 @@ class ReportDerivationTest(unittest.TestCase):
         if not manifest_path.is_file():
             self.skipTest("no oracle checkout available to read the manifest")
         import re
+        import subprocess
 
+        # The port pins the oracle revision its parity boundary compares
+        # against, and a sibling checkout can sit ahead of that revision, so
+        # the pinned commit is the authority for the manifest.
         text = manifest_path.read_text(encoding="utf-8")
+        pinned_path = ROOT / "scripts" / "cpu-oracle-revision"
+        pinned = pinned_path.read_text(encoding="utf-8").strip() if pinned_path.is_file() else ""
+        if pinned:
+            shown = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(snapshot),
+                    "show",
+                    f"{pinned}:src/effects/generated/upstream-snapshot.js",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if shown.returncode == 0:
+                text = shown.stdout
         match = re.search(
             r"export const sourceEffectIds = Object\.freeze\(\[(.*?)\]\)", text, re.DOTALL
         )

@@ -15,8 +15,8 @@ use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
 use crate::catalog::{EffectCatalog, EffectDefinition, ParameterSpec, effect_catalog};
 use crate::param::{
-    DISCRETE_INT_LIMIT, coerce_discrete_int, resolve_string_choice, validate_parameter_number,
-    validate_parameter_vector,
+    DISCRETE_INT_LIMIT, VectorComponent, coerce_discrete_int, resolve_string_choice,
+    validate_parameter_number, validate_parameter_vector,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +134,13 @@ enum Evaluated {
     DefaultString(String),
     Bool(bool),
     Array(Vec<Evaluated>),
+    // A `vecN(...)` constructor, kept distinct from an array literal so a
+    // vector parameter can accept an `osc(...)` component and a color
+    // parameter reports each component the way upstream's validator does.
+    Vector {
+        width: usize,
+        values: Vec<Evaluated>,
+    },
     Surface(SurfaceRef),
     Automation(AutomationValue),
 }
@@ -1289,17 +1296,24 @@ fn evaluate_value(
                     random::child(value, scope, 0, resolving, &format!("c{index}"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            // A component is a number or an `osc(...)` binding. Upstream's
+            // validator accepts a binding per component of a vec3 parameter
+            // and resolves it at run time (lang/validator.js vec3 branch:
+            // `compileAutomationDescriptor(arg)`).
             if values.len() != *width
                 || values
                     .iter()
-                    .any(|value| !matches!(value, Evaluated::Number(_)))
+                    .any(|value| !matches!(value, Evaluated::Number(_) | Evaluated::Automation(_)))
             {
                 return Err(DslError::new(
                     format!("vec{width} requires {width} numeric values"),
                     loc,
                 ));
             }
-            Ok(Evaluated::Array(values))
+            Ok(Evaluated::Vector {
+                width: *width,
+                values,
+            })
         }
         DslValue::Unary {
             operator,
@@ -1724,6 +1738,46 @@ struct ArgumentSite<'a> {
     loc: &'a Location,
 }
 
+// Upstream reports a component that is not a number as S002 and keeps the
+// value's other components (lang/validator.js vec2/vec3/vec4/color branches:
+// `pushDiag('S002', arg, `Argument out of range for …`)` then `value.push(0)`).
+fn out_of_range_argument(site: &ArgumentSite<'_>, name: &str) -> DslDiagnostic {
+    DslDiagnostic {
+        code: "S002".into(),
+        severity: "warning".into(),
+        message: format!("Argument out of range for '{name}' in {}()", site.call),
+        loc: site.loc.clone(),
+    }
+}
+
+// Upstream's array-literal branch reports an element that is not a number as
+// S002 and substitutes 0 for that element (lang/validator.js:
+// `Array element must be a number for '<name>' in <call>()`).
+fn array_element_argument(site: &ArgumentSite<'_>, name: &str) -> DslDiagnostic {
+    DslDiagnostic {
+        code: "S002".into(),
+        severity: "warning".into(),
+        message: format!(
+            "Array element must be a number for '{name}' in {}()",
+            site.call
+        ),
+        loc: site.loc.clone(),
+    }
+}
+
+// A `vecN(...)` constructor applies to the vector parameter of the same width,
+// and to a color parameter of width 3 or 4, as upstream's validator branches
+// do. Any other pairing is read as a plain value.
+fn constructor_width_matches(spec: &ParameterSpec, width: usize) -> bool {
+    match spec.parameter_type.as_str() {
+        "color" => matches!(width, 3 | 4),
+        "vec2" => width == 2,
+        "vec3" => width == 3,
+        "vec4" => width == 4,
+        _ => false,
+    }
+}
+
 // Upstream reports each non-finite argument as S002 and keeps going
 // (lang/validator.js, lang/diagnostics.js: `S002: { severity: 'warning' }`).
 fn non_finite_argument(site: &ArgumentSite<'_>, name: &str, value: f64) -> DslDiagnostic {
@@ -2014,83 +2068,185 @@ fn apply_parameter(
                 }
                 value => value,
             };
-            let Evaluated::Array(values) = value else {
-                // Upstream reports a color parameter given anything other than
-                // a color with S002 and restores the declared default
-                // (lang/validator.js: `pushDiag('S002', node, …)` then
-                // `value = def.default`).
-                if spec.parameter_type != "color" {
-                    return Err(fail(format!("must be a {}", spec.parameter_type)));
-                }
-                reported.push(DslDiagnostic {
-                    code: "S002".into(),
-                    severity: "warning".into(),
-                    message: format!("Argument out of range for '{name}' in {}()", site.call),
-                    loc: loc.clone(),
-                });
-                let Some(defaults) = default_components(spec) else {
-                    return Err(fail("must be a color".into()));
-                };
-                validate_parameter_vector(name, spec, &defaults)
-                    .map_err(|message| DslError::new(message, loc))?;
-                params.insert(name.into(), ParamValue::Vector(defaults));
-                return Ok(reported);
-            };
-            let mut non_finite = Vec::new();
-            let mut components = Vec::with_capacity(values.len());
-            for value in values {
-                match value {
-                    Evaluated::Number(value) if value.is_finite() => {
-                        let value = value as f32;
-                        if !value.is_finite() {
-                            return Err(fail(format!(
-                                "must be representable as a finite {}",
-                                spec.parameter_type
-                            )));
+            // A `vecN(...)` constructor keeps its components apart from an
+            // array literal: a vec3 parameter accepts an `osc(...)` binding in
+            // any component and resolves it per frame, and every other
+            // vector-like parameter reports a component that is not a number
+            // with S002 and substitutes 0 (lang/validator.js vec2/vec3/vec4
+            // and color constructor branches).
+            match value {
+                Evaluated::Vector { width, values } if constructor_width_matches(spec, width) => {
+                    let mut bound: Vec<VectorComponent> = Vec::with_capacity(values.len());
+                    let mut has_automation = false;
+                    let mut non_finite = Vec::new();
+                    for value in values {
+                        match value {
+                            Evaluated::Number(value) if value.is_finite() => {
+                                let value = value as f32;
+                                if !value.is_finite() {
+                                    return Err(fail(format!(
+                                        "must be representable as a finite {}",
+                                        spec.parameter_type
+                                    )));
+                                }
+                                bound.push(VectorComponent::Number(value));
+                            }
+                            Evaluated::Number(value) => non_finite.push(value),
+                            // The pinned authority binds an `osc(...)` component
+                            // only on a vec3 parameter. Its vec2 and vec4
+                            // constructor branches report any component that is
+                            // not a number as S002 and substitute 0
+                            // (lang/validator.js vec2/vec4 branches).
+                            Evaluated::Automation(descriptor) if spec.parameter_type == "vec3" => {
+                                has_automation = true;
+                                bound.push(VectorComponent::Automation(descriptor));
+                            }
+                            _ => {
+                                reported.push(out_of_range_argument(site, name));
+                                bound.push(VectorComponent::Number(0.0));
+                            }
                         }
-                        components.push(value);
                     }
-                    Evaluated::Number(value) => non_finite.push(value),
-                    _ => return Err(fail(format!("must be a {}", spec.parameter_type))),
+                    if !non_finite.is_empty() {
+                        // A non-finite component restores the whole declared
+                        // default, as the array-literal path below does.
+                        for value in non_finite {
+                            reported.push(non_finite_argument(site, name, value));
+                        }
+                        let Some(defaults) = default_components(spec) else {
+                            return Err(fail(format!("must be a {}", spec.parameter_type)));
+                        };
+                        validate_parameter_vector(name, spec, &defaults)
+                            .map_err(|message| DslError::new(message, loc))?;
+                        params.insert(name.into(), ParamValue::Vector(defaults));
+                        return Ok(reported);
+                    }
+                    let components = bound
+                        .iter()
+                        .map(|component| match component {
+                            VectorComponent::Number(value) => *value,
+                            VectorComponent::Automation(_) => 0.0,
+                        })
+                        .collect::<Vec<_>>();
+                    if let Err(message) = validate_parameter_vector(name, spec, &components) {
+                        return Err(DslError::new(message, loc));
+                    }
+                    params.insert(
+                        name.into(),
+                        if has_automation {
+                            ParamValue::BoundVector(bound)
+                        } else {
+                            ParamValue::Vector(components)
+                        },
+                    );
+                    return Ok(reported);
                 }
+                Evaluated::Array(values) => {
+                    let mut non_finite = Vec::new();
+                    let mut components = Vec::with_capacity(values.len());
+                    for value in values {
+                        match value {
+                            Evaluated::Number(value) if value.is_finite() => {
+                                let value = value as f32;
+                                if !value.is_finite() {
+                                    return Err(fail(format!(
+                                        "must be representable as a finite {}",
+                                        spec.parameter_type
+                                    )));
+                                }
+                                components.push(value);
+                            }
+                            Evaluated::Number(value) => non_finite.push(value),
+                            // Upstream substitutes 0 for an array element that
+                            // is not a number and reports S002
+                            // (lang/validator.js array-literal branch: `Array
+                            // element must be a number for …`).
+                            _ => {
+                                reported.push(array_element_argument(site, name));
+                                components.push(0.0);
+                            }
+                        }
+                    }
+                    if !non_finite.is_empty() {
+                        // Upstream's validator reports every non-finite
+                        // component and restores the parameter's default
+                        // components, which its authoring tools guarantee to
+                        // be finite. A color default may be written as a hex
+                        // string, as the supplied-value path above already
+                        // handles.
+                        for value in non_finite {
+                            reported.push(non_finite_argument(site, name, value));
+                        }
+                        match default_components(spec) {
+                            Some(defaults) => components = defaults,
+                            None => {
+                                return Err(fail(format!("must be a {}", spec.parameter_type)));
+                            }
+                        }
+                    }
+                    // Upstream restores a color's declared default with S002
+                    // when the value is not a color at all, which reaches this
+                    // point as a component list the catalog rejects
+                    // (lang/validator.js color branch: `value = def.default`).
+                    if let Err(message) = validate_parameter_vector(name, spec, &components) {
+                        if spec.parameter_type != "color" {
+                            return Err(DslError::new(message, loc));
+                        }
+                        reported.push(DslDiagnostic {
+                            code: "S002".into(),
+                            severity: "warning".into(),
+                            message: format!(
+                                "Argument out of range for '{name}' in {}()",
+                                site.call
+                            ),
+                            loc: loc.clone(),
+                        });
+                        let Some(defaults) = default_components(spec) else {
+                            return Err(DslError::new(message, loc));
+                        };
+                        validate_parameter_vector(name, spec, &defaults)
+                            .map_err(|message| DslError::new(message, loc))?;
+                        params.insert(name.into(), ParamValue::Vector(defaults));
+                        return Ok(reported);
+                    }
+                    params.insert(name.into(), ParamValue::Vector(components));
+                    return Ok(reported);
+                }
+                // A constructor of another width is a plain component list,
+                // which a non-color parameter rejects as before.
+                Evaluated::Vector { values, .. } if spec.parameter_type != "color" => {
+                    let components = values
+                        .into_iter()
+                        .map(|value| match value {
+                            Evaluated::Number(value) => value as f32,
+                            _ => 0.0,
+                        })
+                        .collect::<Vec<_>>();
+                    if let Err(message) = validate_parameter_vector(name, spec, &components) {
+                        return Err(DslError::new(message, loc));
+                    }
+                }
+                _ => {}
             }
-            if !non_finite.is_empty() {
-                // Upstream's validator reports every non-finite component and
-                // restores the parameter's default components, which its
-                // authoring tools guarantee to be finite. A color default may
-                // be written as a hex string, as the supplied-value path above
-                // already handles.
-                for value in non_finite {
-                    reported.push(non_finite_argument(site, name, value));
-                }
-                match default_components(spec) {
-                    Some(defaults) => components = defaults,
-                    None => return Err(fail(format!("must be a {}", spec.parameter_type))),
-                }
+            // Anything else is not a vector value. Upstream reports a color
+            // parameter given anything other than a color with S002 and
+            // restores the declared default (lang/validator.js:
+            // `pushDiag('S002', node, …)` then `value = def.default`).
+            if spec.parameter_type != "color" {
+                return Err(fail(format!("must be a {}", spec.parameter_type)));
             }
-            // Upstream restores a color's declared default with S002 when the
-            // value is not a color at all, which reaches this point as a
-            // component list the catalog rejects
-            // (lang/validator.js color branch: `value = def.default`).
-            if let Err(message) = validate_parameter_vector(name, spec, &components) {
-                if spec.parameter_type != "color" {
-                    return Err(DslError::new(message, loc));
-                }
-                reported.push(DslDiagnostic {
-                    code: "S002".into(),
-                    severity: "warning".into(),
-                    message: format!("Argument out of range for '{name}' in {}()", site.call),
-                    loc: loc.clone(),
-                });
-                let Some(defaults) = default_components(spec) else {
-                    return Err(DslError::new(message, loc));
-                };
-                validate_parameter_vector(name, spec, &defaults)
-                    .map_err(|message| DslError::new(message, loc))?;
-                params.insert(name.into(), ParamValue::Vector(defaults));
-                return Ok(reported);
-            }
-            params.insert(name.into(), ParamValue::Vector(components));
+            reported.push(DslDiagnostic {
+                code: "S002".into(),
+                severity: "warning".into(),
+                message: format!("Argument out of range for '{name}' in {}()", site.call),
+                loc: loc.clone(),
+            });
+            let Some(defaults) = default_components(spec) else {
+                return Err(fail("must be a color".into()));
+            };
+            validate_parameter_vector(name, spec, &defaults)
+                .map_err(|message| DslError::new(message, loc))?;
+            params.insert(name.into(), ParamValue::Vector(defaults));
         }
         "string" => match value {
             Evaluated::String(value) | Evaluated::DefaultString(value) => {
@@ -2937,5 +3093,229 @@ mod tests {
         );
         assert!(result.is_err());
         assert!(diagnostics.is_empty());
+    }
+
+    // --- vector components written with vecN(...) --------------------------
+
+    fn sine_oscillator() -> AutomationValue {
+        AutomationValue::Oscillator {
+            osc_type: 0,
+            min: AutomationField::Number(0.0),
+            max: AutomationField::Number(1.0),
+            speed: AutomationField::Number(1.0),
+            offset: AutomationField::Number(0.0),
+            seed: AutomationField::Number(1.0),
+        }
+    }
+
+    fn definition_with_vector_params() -> EffectDefinition {
+        let mut definition = definition_with_numeric_defaults();
+        definition.params.insert(
+            "rotation".to_string(),
+            ParameterSpec {
+                parameter_type: "vec3".into(),
+                default: serde_json::json!([0.0, 0.0, 0.0]),
+                uniform: Some("rotation".into()),
+                define: None,
+                metadata: BTreeMap::from([
+                    ("min".to_string(), serde_json::json!(-180)),
+                    ("max".to_string(), serde_json::json!(180)),
+                ]),
+            },
+        );
+        definition.params.insert(
+            "imageSize".to_string(),
+            ParameterSpec {
+                parameter_type: "vec2".into(),
+                default: serde_json::json!([1024.0, 1024.0]),
+                uniform: Some("imageSize".into()),
+                define: None,
+                metadata: BTreeMap::new(),
+            },
+        );
+        definition.params.insert(
+            "bounds".to_string(),
+            ParameterSpec {
+                parameter_type: "vec4".into(),
+                default: serde_json::json!([0.0, 0.0, 1.0, 1.0]),
+                uniform: Some("bounds".into()),
+                define: None,
+                metadata: BTreeMap::new(),
+            },
+        );
+        definition
+    }
+
+    fn vector(width: usize, values: Vec<Evaluated>) -> Evaluated {
+        Evaluated::Vector { width, values }
+    }
+
+    fn normalize_vector_argument(
+        name: &str,
+        call: &str,
+        value: Evaluated,
+    ) -> (BTreeMap<String, ParamValue>, Vec<DslDiagnostic>) {
+        let definition = definition_with_vector_params();
+        let mut diagnostics = Vec::new();
+        let args = vec![named(name, value)];
+        let normalized = normalize_arguments(
+            "test/vector",
+            call,
+            &definition,
+            &args,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
+            &mut diagnostics,
+            false,
+            &loc(),
+        )
+        .expect("a vector component is a diagnostic, not a compile failure");
+        (normalized.params, diagnostics)
+    }
+
+    // Upstream's vec3 parameter branch keeps an `osc(...)` binding as a vector
+    // component (lang/validator.js vec3 branch:
+    // `compileAutomationDescriptor(arg)`) and its runtime resolves each bound
+    // component inside the parameter's declared range
+    // (src/runtime/automation.js resolveAutomationUniform).
+    #[test]
+    fn vec3_parameter_keeps_an_oscillator_component_and_resolves_it_per_time() {
+        let (params, diagnostics) = normalize_vector_argument(
+            "rotation",
+            "meshRender",
+            vector(
+                3,
+                vec![
+                    Evaluated::Automation(sine_oscillator()),
+                    Evaluated::Number(10.0),
+                    Evaluated::Number(20.0),
+                ],
+            ),
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            params.get("rotation"),
+            Some(&ParamValue::BoundVector(vec![
+                VectorComponent::Automation(sine_oscillator()),
+                VectorComponent::Number(10.0),
+                VectorComponent::Number(20.0),
+            ]))
+        );
+        let definition = definition_with_vector_params();
+        for (time, expected) in [(0.0_f32, -180.0_f32), (0.25, 0.0), (0.5, 180.0)] {
+            let resolved = crate::param::resolve_effect_automation(&definition, &params, time);
+            let Some(ParamValue::Vector(values)) = resolved.get("rotation") else {
+                panic!(
+                    "expected a resolved vector, got {:?}",
+                    resolved.get("rotation")
+                );
+            };
+            assert!(
+                (values[0] - expected).abs() < 1e-4,
+                "time {time}: {values:?}"
+            );
+            assert_eq!(values[1], 10.0);
+            assert_eq!(values[2], 20.0);
+        }
+    }
+
+    // The pinned authority accepts a binding only in its vec3 branch: a vec2 or
+    // vec4 constructor component that is not a number takes 0 with S002
+    // (lang/validator.js vec2/vec4 branches: `value.push(0)`).
+    #[test]
+    fn vec2_and_vec4_constructors_substitute_zero_for_a_binding() {
+        for (name, call, width, rest, expected) in [
+            (
+                "imageSize",
+                "media",
+                2,
+                vec![Evaluated::Number(1024.0)],
+                vec![0.0, 1024.0],
+            ),
+            (
+                "bounds",
+                "remap",
+                4,
+                vec![
+                    Evaluated::Number(0.0),
+                    Evaluated::Number(1.0),
+                    Evaluated::Number(1.0),
+                ],
+                vec![0.0, 0.0, 1.0, 1.0],
+            ),
+        ] {
+            let mut values = vec![Evaluated::Automation(sine_oscillator())];
+            values.extend(rest);
+            let (params, diagnostics) =
+                normalize_vector_argument(name, call, vector(width, values));
+            assert_eq!(diagnostics.len(), 1, "{name}");
+            assert_eq!(diagnostics[0].code, "S002");
+            assert_eq!(diagnostics[0].severity, "warning");
+            assert_eq!(
+                diagnostics[0].message,
+                format!("Argument out of range for '{name}' in {call}()")
+            );
+            assert_eq!(params.get(name), Some(&ParamValue::Vector(expected)));
+            let definition = definition_with_vector_params();
+            for time in [0.0_f32, 0.25, 0.5] {
+                let resolved = crate::param::resolve_effect_automation(&definition, &params, time);
+                assert_eq!(resolved.get(name), params.get(name), "{name} at {time}");
+            }
+        }
+    }
+
+    // A color parameter takes either constructor width, and each component that
+    // is not a number takes 0 with S002 (lang/validator.js color branch).
+    #[test]
+    fn color_constructor_substitutes_zero_for_a_binding() {
+        let (params, diagnostics) = normalize_vector_argument(
+            "tint",
+            "text",
+            vector(
+                3,
+                vec![
+                    Evaluated::Automation(sine_oscillator()),
+                    Evaluated::Number(0.25),
+                    Evaluated::Number(0.5),
+                ],
+            ),
+        );
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "S002");
+        assert_eq!(
+            diagnostics[0].message,
+            "Argument out of range for 'tint' in text()"
+        );
+        assert_eq!(
+            params.get("tint"),
+            Some(&ParamValue::Vector(vec![0.0, 0.25, 0.5]))
+        );
+    }
+
+    // An array literal substitutes 0 for an element that is not a number with
+    // its own S002 message (lang/validator.js array-literal branch).
+    #[test]
+    fn array_literal_substitutes_zero_for_a_binding() {
+        for (name, call, expected) in [
+            ("tint", "text", vec![0.0, 0.25, 0.5]),
+            ("rotation", "meshRender", vec![0.0, 10.0, 20.0]),
+        ] {
+            let (params, diagnostics) = normalize_vector_argument(
+                name,
+                call,
+                Evaluated::Array(vec![
+                    Evaluated::Automation(sine_oscillator()),
+                    Evaluated::Number(expected[1] as f64),
+                    Evaluated::Number(expected[2] as f64),
+                ]),
+            );
+            assert_eq!(diagnostics.len(), 1, "{name}");
+            assert_eq!(diagnostics[0].code, "S002");
+            assert_eq!(
+                diagnostics[0].message,
+                format!("Array element must be a number for '{name}' in {call}()")
+            );
+            assert_eq!(params.get(name), Some(&ParamValue::Vector(expected)));
+        }
     }
 }
