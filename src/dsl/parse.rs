@@ -82,17 +82,55 @@ pub struct DslBinding {
     pub name: String,
     pub value: DslValue,
     pub loc: Location,
-    // Statement order (upstream 9cc041d0): the number of chain statements
-    // written before this `let`. A chain sees only the lets declared at or
-    // before its own statement index.
+    // Statement order (upstream 9cc041d0): the number of statements written
+    // before this `let`. A statement sees only the lets declared at or before
+    // its own statement index.
     pub plan_index: usize,
+}
+
+// One `elif` of an `if`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DslBranch {
+    pub condition: DslValue,
+    pub then: Vec<DslStatement>,
+    pub loc: Location,
+}
+
+// An `if` statement: its condition, its block, its `elif` branches and its
+// optional `else` block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DslIf {
+    pub condition: DslValue,
+    pub then: Vec<DslStatement>,
+    pub elif: Vec<DslBranch>,
+    pub otherwise: Option<Vec<DslStatement>>,
+    pub loc: Location,
+}
+
+// A statement of a program or of a block. A block holds lets, chains and
+// control flow, and no render directive (upstream Statement).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DslStatement {
+    Binding(DslBinding),
+    Chain(DslChain),
+    If(DslIf),
+    Return {
+        value: Option<DslValue>,
+        loc: Location,
+    },
+    Break {
+        loc: Location,
+    },
+    Continue {
+        loc: Location,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DslProgram {
     pub search: Vec<String>,
     pub bindings: Vec<DslBinding>,
-    pub chains: Vec<DslChain>,
+    pub statements: Vec<DslStatement>,
     pub render: Option<SurfaceRef>,
     pub loc: Location,
 }
@@ -184,7 +222,7 @@ impl Parser {
         let mut program = DslProgram {
             search: Vec::new(),
             bindings: Vec::new(),
-            chains: Vec::new(),
+            statements: Vec::new(),
             render: None,
             loc,
         };
@@ -214,10 +252,10 @@ impl Parser {
             if self.take_if(&["let"]) {
                 let start = self.tokens[self.current - 1].location();
                 let mut binding = self.parse_binding(start)?;
-                // Statement order (upstream 9cc041d0): a let's planIndex is
-                // the number of chain statements written before it; a chain
+                // Statement order (upstream 9cc041d0): a let's plan_index is
+                // the number of statements written before it; a statement
                 // sees only the lets declared at or before its own index.
-                binding.plan_index = program.chains.len();
+                binding.plan_index = program.statements.len();
                 program.bindings.push(binding);
             } else if self.take_if(&["render"]) {
                 let start = self.tokens[self.current - 1].location();
@@ -234,11 +272,118 @@ impl Parser {
                 self.take_if(&[";"]);
                 program.render = Some(surface);
             } else {
-                program.chains.push(self.parse_chain()?);
+                program.statements.push(self.parse_statement()?);
                 self.take_if(&[";"]);
             }
         }
         Ok(program)
+    }
+    // The keywords that start a control-flow statement. `elif` and `else` only
+    // continue an `if`.
+    fn at_control(&self) -> bool {
+        self.peek(0).kind == TokenKind::Keyword
+            && matches!(
+                self.peek(0).lexeme.as_str(),
+                "if" | "break" | "continue" | "return"
+            )
+    }
+    fn parse_statement(&mut self) -> Result<DslStatement, DslError> {
+        if self.at_control() {
+            return self.parse_control();
+        }
+        Ok(DslStatement::Chain(self.parse_chain()?))
+    }
+    fn parse_control(&mut self) -> Result<DslStatement, DslError> {
+        let start = self.tokens[self.current].clone();
+        self.current += 1;
+        let loc = start.location();
+        if start.lexeme == "if" {
+            self.consume("(", "Expected \"(\"")?;
+            let condition = self.parse_value_expression(0)?;
+            self.consume(")", "Expected \")\"")?;
+            let then = self.parse_block()?;
+            let mut elif = Vec::new();
+            while self.take_if(&["elif"]) {
+                let branch_loc = self.tokens[self.current - 1].location();
+                self.consume("(", "Expected \"(\"")?;
+                let branch_condition = self.parse_value_expression(0)?;
+                self.consume(")", "Expected \")\"")?;
+                elif.push(DslBranch {
+                    condition: branch_condition,
+                    then: self.parse_block()?,
+                    loc: branch_loc,
+                });
+            }
+            let otherwise = if self.take_if(&["else"]) {
+                Some(self.parse_block()?)
+            } else {
+                None
+            };
+            return Ok(DslStatement::If(DslIf {
+                condition,
+                then,
+                elif,
+                otherwise,
+                loc,
+            }));
+        }
+        if start.lexeme == "break" {
+            return Ok(DslStatement::Break { loc });
+        }
+        if start.lexeme == "continue" {
+            return Ok(DslStatement::Continue { loc });
+        }
+        if self.at_expression_start() {
+            return Ok(DslStatement::Return {
+                value: Some(self.parse_value_expression(0)?),
+                loc,
+            });
+        }
+        Ok(DslStatement::Return { value: None, loc })
+    }
+    // Upstream's Block ::= '{' ( Statement ';'* )* '}'. A block holds lets,
+    // chains and control flow, and no render directive.
+    fn parse_block(&mut self) -> Result<Vec<DslStatement>, DslError> {
+        self.consume("{", "Expected \"{\"")?;
+        let mut body = Vec::new();
+        loop {
+            if self.check("}") {
+                break;
+            }
+            if self.at_end() {
+                return Err(DslError::new("Expected '}'", &self.peek(0).location()));
+            }
+            if self.take_if(&["let"]) {
+                let start = self.tokens[self.current - 1].location();
+                body.push(DslStatement::Binding(self.parse_binding(start)?));
+            } else {
+                body.push(self.parse_statement()?);
+            }
+            while self.take_if(&[";"]) {
+                // trailing separators
+            }
+        }
+        self.consume("}", "Expected \"}\"")?;
+        Ok(body)
+    }
+    // The tokens that can begin an expression, so a bare `return` takes no
+    // value.
+    fn at_expression_start(&self) -> bool {
+        let token = self.peek(0);
+        if matches!(
+            token.kind,
+            TokenKind::Number
+                | TokenKind::String
+                | TokenKind::Color
+                | TokenKind::Surface
+                | TokenKind::Identifier
+        ) {
+            return true;
+        }
+        if token.kind == TokenKind::Keyword {
+            return token.lexeme == "true" || token.lexeme == "false";
+        }
+        matches!(token.lexeme.as_str(), "(" | "[" | "+" | "-")
     }
     fn parse_binding(&mut self, loc: Location) -> Result<DslBinding, DslError> {
         let name = self.identifier("Expected binding name after let")?;
@@ -710,7 +855,7 @@ impl Parser {
             }
             let mut path = name;
             while self.take_if(&["."]) {
-                let member = self.identifier("Expected enum member")?;
+                let member = self.enum_segment()?;
                 path.push('.');
                 path.push_str(&member.lexeme);
             }
@@ -720,6 +865,19 @@ impl Parser {
             });
         }
         Err(DslError::new("Expected DSL value", &token.location()))
+    }
+    // Upstream's Segment ::= Ident | SurfaceRef | ( Keyword - 'search' ): a
+    // member path may name a keyword, so reserving the control-flow words
+    // leaves `x.return` a path.
+    fn enum_segment(&mut self) -> Result<Token, DslError> {
+        let token = self.peek(0).clone();
+        if token.kind == TokenKind::Surface
+            || (token.kind == TokenKind::Keyword && token.lexeme != "search")
+        {
+            self.current += 1;
+            return Ok(token);
+        }
+        self.identifier("Expected enum member")
     }
     fn parse_surface(&mut self) -> Result<SurfaceRef, DslError> {
         let token = self.peek(0).clone();

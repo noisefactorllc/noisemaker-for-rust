@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value as JsonValue;
 
 use super::{
-    DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslError, DslProgram, DslValue,
-    Location, SurfaceRef, parse_dsl,
+    DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslError, DslProgram,
+    DslStatement, DslValue, Location, SurfaceRef, parse_dsl,
 };
 use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
@@ -76,13 +76,134 @@ pub struct CompiledChain {
     pub loc: Location,
 }
 
+// One `elif` of a compiled branch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompiledBranch {
+    pub condition: DslValue,
+    pub then: Vec<CompiledStatement>,
+    pub loc: Location,
+}
+
+// A compiled program statement. An `if` compiles to a branch that holds its
+// condition, its blocks and its `elif` branches. The plans keep their
+// conditions and return values as written: the runtime does not execute
+// control flow.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CompiledStatement {
+    Chain(CompiledChain),
+    Branch {
+        condition: DslValue,
+        then: Vec<CompiledStatement>,
+        elif: Vec<CompiledBranch>,
+        otherwise: Vec<CompiledStatement>,
+        loc: Location,
+    },
+    Return {
+        value: Option<DslValue>,
+        loc: Location,
+    },
+    Break {
+        loc: Location,
+    },
+    Continue {
+        loc: Location,
+    },
+}
+
+impl CompiledStatement {
+    // The steps of a chain statement; a control-flow statement holds none.
+    #[must_use]
+    pub fn steps(&self) -> &[RenderStep] {
+        match self {
+            CompiledStatement::Chain(chain) => &chain.steps,
+            _ => &[],
+        }
+    }
+}
+
+// The control-flow keyword the runtime refuses a statement for.
+#[must_use]
+pub fn control_flow_keyword(statement: &CompiledStatement) -> Option<&'static str> {
+    match statement {
+        CompiledStatement::Chain(_) => None,
+        CompiledStatement::Branch { .. } => Some("if"),
+        CompiledStatement::Return { .. } => Some("return"),
+        CompiledStatement::Break { .. } => Some("break"),
+        CompiledStatement::Continue { .. } => Some("continue"),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderPlan {
     pub search: Vec<String>,
-    pub chains: Vec<CompiledChain>,
-    pub render_surface: String,
+    pub statements: Vec<CompiledStatement>,
+    // The surface an explicit render() names. A program whose last statement
+    // is control flow keeps no render surface and never reaches the runtime.
+    pub render_surface: Option<String>,
     pub diagnostics: Vec<DslDiagnostic>,
     pub ast: DslProgram,
+}
+
+impl RenderPlan {
+    // The chain statements, in source order. A plan that holds control flow
+    // never reaches the renderer, so the chains a render runs are the plan's
+    // chains.
+    #[must_use]
+    pub fn chains(&self) -> Vec<&CompiledChain> {
+        self.statements
+            .iter()
+            .filter_map(|statement| match statement {
+                CompiledStatement::Chain(chain) => Some(chain),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // The chain statement at an index among the plan's chains.
+    #[must_use]
+    pub fn chain(&self, index: usize) -> &CompiledChain {
+        self.statements
+            .iter()
+            .filter_map(|statement| match statement {
+                CompiledStatement::Chain(chain) => Some(chain),
+                _ => None,
+            })
+            .nth(index)
+            .expect("the plan holds a chain at this index")
+    }
+}
+
+// The last surface a compiled statement writes, searching a branch's blocks
+// too: the render surface defaults to it when no render() names one.
+fn last_written_surface(statements: &[CompiledStatement]) -> Option<String> {
+    fn visit(statements: &[CompiledStatement], last: &mut Option<String>) {
+        for statement in statements {
+            match statement {
+                CompiledStatement::Branch {
+                    then,
+                    elif,
+                    otherwise,
+                    ..
+                } => {
+                    visit(then, last);
+                    for branch in elif {
+                        visit(&branch.then, last);
+                    }
+                    visit(otherwise, last);
+                }
+                _ => {
+                    for step in statement.steps() {
+                        if let RenderStep::Write { surface, .. } = step {
+                            *last = Some(surface.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut last = None;
+    visit(statements, &mut last);
+    last
 }
 
 // One compiler warning the pinned authority reports on the compiled program
@@ -252,14 +373,20 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         diagnostics: Vec::new(),
         enums: enum_tables(catalog),
     };
-    // Statement order (upstream 9cc041d0): a chain sees only the lets declared
-    // at or before its own statement index; a later `let` of the same name
-    // reassigns it for later statements; reading a pending name reports S003.
+    // Statement order (upstream 9cc041d0): a statement sees only the lets
+    // declared at or before its own statement index; a later `let` of the same
+    // name reassigns it for later statements; reading a pending name reports
+    // S003.
     let mut next_binding = 0usize;
-    let mut chains = Vec::new();
-    for (chain_index, chain) in ast.chains.iter().enumerate() {
-        declare_through(chain_index, &ast.bindings, &mut next_binding, &mut scope)?;
-        // pendingNames covers the whole chain compile, including inline
+    let mut statements = Vec::new();
+    for (statement_index, statement) in ast.statements.iter().enumerate() {
+        declare_through(
+            statement_index,
+            &ast.bindings,
+            &mut next_binding,
+            &mut scope,
+        )?;
+        // pendingNames covers the whole statement compile, including inline
         // chains: every argument position reports a pending read, as upstream
         // does.
         scope.pending_names = Some(
@@ -268,32 +395,30 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
                 .map(|binding| binding.name.clone())
                 .collect(),
         );
-        let compiled = compile_chain(chain, &mut scope, false);
+        let compiled = compile_statement(statement, &mut scope);
         scope.pending_names = None;
-        chains.push(compiled?);
+        statements.push(compiled?);
     }
     declare_through(usize::MAX, &ast.bindings, &mut next_binding, &mut scope)?;
-    let last_written = chains
-        .iter()
-        .flat_map(|chain| &chain.steps)
-        .fold(None, |last, step| match step {
-            RenderStep::Write { surface, .. } => Some(surface.clone()),
-            _ => last,
-        });
     let render_surface = ast
         .render
         .as_ref()
         .map(|surface| surface.name.clone())
-        .or(last_written)
-        .ok_or_else(|| {
-            DslError::new(
-                "No render surface specified and no write() found - add render(oN) or write(oN)",
-                &ast.loc,
-            )
-        })?;
+        .or_else(|| last_written_surface(&statements));
+    // Control flow reaches the expander's refusal even without an output.
+    if render_surface.is_none()
+        && !statements
+            .iter()
+            .any(|statement| control_flow_keyword(statement).is_some())
+    {
+        return Err(DslError::new(
+            "No render surface specified and no write() found - add render(oN) or write(oN)",
+            &ast.loc,
+        ));
+    }
     Ok(RenderPlan {
         search: ast.search.clone(),
-        chains,
+        statements,
         render_surface,
         diagnostics: scope.diagnostics,
         ast,
@@ -611,6 +736,253 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
         },
     );
     Ok(())
+}
+
+// Upstream validator.js stateValues: names a condition reads from the runtime
+// state when no let binds them.
+const CONDITION_STATE_NAMES: [&str; 17] = [
+    "time",
+    "frame",
+    "mouse",
+    "resolution",
+    "seed",
+    "a",
+    "u1",
+    "u2",
+    "u3",
+    "u4",
+    "s1",
+    "s2",
+    "b1",
+    "b2",
+    "a1",
+    "a2",
+    "deltaTime",
+];
+
+// Upstream resolveEnum for a condition's member path. A path headed by a value
+// binding follows the binding's own expression.
+fn resolve_condition_enum(
+    segments: &[&str],
+    scope: &CompileScope,
+    seen: &BTreeSet<String>,
+) -> Option<i64> {
+    let (head, rest) = segments.split_first()?;
+    if let Some(binding) = scope.bindings.get(*head) {
+        // Upstream `if (scope.has(head))`: an alias or a partial head is not a
+        // value binding, so its path does not resolve.
+        let Binding::Value { expr, .. } = binding else {
+            return None;
+        };
+        if seen.contains(*head) {
+            return None;
+        }
+        let DslValue::Identifier { name, .. } = expr else {
+            return None;
+        };
+        let mut next: Vec<&str> = name.split('.').collect();
+        next.extend_from_slice(rest);
+        let mut seen = seen.clone();
+        seen.insert((*head).to_string());
+        return resolve_condition_enum(&next, scope, &seen);
+    }
+    resolve_enum_path(segments, &scope.enums)
+}
+
+// Upstream reportReadsBeforeLet: a condition or return value that reads a name
+// a later let declares reports S003.
+fn check_pending_reads(value: &DslValue, scope: &CompileScope) -> Result<(), DslError> {
+    fn visit(value: &DslValue, scope: &CompileScope) -> Result<(), DslError> {
+        match value {
+            DslValue::Identifier { name, loc } => {
+                if !scope.bindings.contains_key(name)
+                    && scope
+                        .pending_names
+                        .as_ref()
+                        .is_some_and(|pending| pending.contains(name))
+                {
+                    return Err(DslError {
+                        code: Some("S003"),
+                        ..DslError::new(format!("Variable used before assignment: '{name}'"), loc)
+                    });
+                }
+                Ok(())
+            }
+            DslValue::Array { values, .. } | DslValue::Vector { values, .. } => {
+                for item in values {
+                    visit(item, scope)?;
+                }
+                Ok(())
+            }
+            DslValue::Unary { argument, .. } => visit(argument, scope),
+            DslValue::Binary { left, right, .. } => {
+                visit(left, scope)?;
+                visit(right, scope)
+            }
+            DslValue::Call(call) => visit_call(call, scope),
+            DslValue::Chain(chain) => {
+                for element in &chain.calls {
+                    if let DslChainElement::Call(call) = element {
+                        visit_call(call, scope)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+    fn visit_call(call: &DslCall, scope: &CompileScope) -> Result<(), DslError> {
+        for argument in &call.args {
+            visit(&argument.value, scope)?;
+        }
+        Ok(())
+    }
+    if scope
+        .pending_names
+        .as_ref()
+        .is_none_or(|pending| pending.is_empty())
+    {
+        return Ok(());
+    }
+    visit(value, scope)
+}
+
+// Upstream evalCondition's checks. A number, a boolean, a string, a chain or a
+// call is a condition without a diagnostic. A bare name must be a let or a
+// runtime state name (S003), and a member path must resolve as an enum (S001).
+fn check_condition(
+    value: &DslValue,
+    scope: &CompileScope,
+    seen: &mut BTreeSet<String>,
+) -> Result<(), DslError> {
+    let DslValue::Identifier { name, loc } = value else {
+        return Ok(());
+    };
+    if name.contains('.') {
+        let segments: Vec<&str> = name.split('.').collect();
+        if resolve_condition_enum(&segments, scope, seen).is_none() {
+            return Err(DslError {
+                code: Some("S001"),
+                ..DslError::new(format!("Unknown enum path: '{name}'"), loc)
+            });
+        }
+        return Ok(());
+    }
+    if let Some(binding) = scope.bindings.get(name) {
+        if !seen.insert(name.clone()) {
+            return Ok(());
+        }
+        match binding {
+            Binding::Alias(alias) => {
+                let alias = DslValue::Identifier {
+                    name: alias.clone(),
+                    loc: loc.clone(),
+                };
+                check_condition(&alias, scope, seen)
+            }
+            Binding::Value { expr, .. } => check_condition(expr, scope, seen),
+            Binding::Partial(_) => Ok(()),
+        }
+    } else if CONDITION_STATE_NAMES.contains(&name.as_str()) {
+        Ok(())
+    } else {
+        Err(DslError {
+            code: Some("S003"),
+            ..DslError::new(format!("Variable used before assignment: '{name}'"), loc)
+        })
+    }
+}
+
+// Upstream compileBlock: a let inside a block applies to the rest of that block
+// only, so a block cannot change how statements outside it compile.
+fn compile_block(
+    body: &[DslStatement],
+    scope: &mut CompileScope,
+) -> Result<Vec<CompiledStatement>, DslError> {
+    let mut shadowed: Vec<(String, Option<Binding>)> = Vec::new();
+    let mut result = Vec::new();
+    for statement in body {
+        if let DslStatement::Binding(binding) = statement {
+            if !shadowed.iter().any(|(name, _)| *name == binding.name) {
+                shadowed.push((
+                    binding.name.clone(),
+                    scope.bindings.get(&binding.name).cloned(),
+                ));
+            }
+            declare_binding(binding, scope)?;
+            continue;
+        }
+        result.push(compile_statement(statement, scope)?);
+    }
+    for (name, previous) in shadowed {
+        match previous {
+            Some(binding) => scope.bindings.insert(name, binding),
+            None => scope.bindings.remove(&name),
+        };
+    }
+    Ok(result)
+}
+
+// One branch of an `if`: its condition and its compiled block.
+fn compile_branch(
+    condition: &DslValue,
+    body: &[DslStatement],
+    scope: &mut CompileScope,
+) -> Result<(DslValue, Vec<CompiledStatement>), DslError> {
+    check_pending_reads(condition, scope)?;
+    check_condition(condition, scope, &mut BTreeSet::new())?;
+    Ok((condition.clone(), compile_block(body, scope)?))
+}
+
+// Upstream compileStmt for control flow. The plans keep their conditions and
+// return values as written: the runtime does not execute control flow.
+fn compile_statement(
+    statement: &DslStatement,
+    scope: &mut CompileScope,
+) -> Result<CompiledStatement, DslError> {
+    match statement {
+        DslStatement::Chain(chain) => Ok(CompiledStatement::Chain(compile_chain(
+            chain, scope, false,
+        )?)),
+        DslStatement::If(if_statement) => {
+            let (condition, then) =
+                compile_branch(&if_statement.condition, &if_statement.then, scope)?;
+            let mut elif = Vec::new();
+            for entry in &if_statement.elif {
+                let (condition, then) = compile_branch(&entry.condition, &entry.then, scope)?;
+                elif.push(CompiledBranch {
+                    condition,
+                    then,
+                    loc: entry.loc.clone(),
+                });
+            }
+            let otherwise = compile_block(if_statement.otherwise.as_deref().unwrap_or(&[]), scope)?;
+            Ok(CompiledStatement::Branch {
+                condition,
+                then,
+                elif,
+                otherwise,
+                loc: if_statement.loc.clone(),
+            })
+        }
+        DslStatement::Return { value, loc } => {
+            if let Some(value) = value {
+                check_pending_reads(value, scope)?;
+            }
+            Ok(CompiledStatement::Return {
+                value: value.clone(),
+                loc: loc.clone(),
+            })
+        }
+        DslStatement::Break { loc } => Ok(CompiledStatement::Break { loc: loc.clone() }),
+        DslStatement::Continue { loc } => Ok(CompiledStatement::Continue { loc: loc.clone() }),
+        // A let declares through the binding list, not as a statement; the
+        // parser never places one in a program's statement list.
+        DslStatement::Binding(binding) => unreachable!(
+            "a top-level let declares through the binding list: {}",
+            binding.name
+        ),
+    }
 }
 
 // Inspect a value alias without evaluating unused expressions or compiling chains.
@@ -2748,7 +3120,10 @@ mod tests {
             for binding in &ast.bindings {
                 declare_binding(binding, &mut scope).unwrap();
             }
-            let DslChainElement::Call(call) = &ast.chains[0].calls[0] else {
+            let DslStatement::Chain(chain) = &ast.statements[0] else {
+                unreachable!()
+            };
+            let DslChainElement::Call(call) = &chain.calls[0] else {
                 unreachable!()
             };
             let mut partial = match scope.bindings.get(&call.name) {

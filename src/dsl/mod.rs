@@ -13,11 +13,12 @@ pub struct Location {
 }
 
 pub use compile::{
-    CompiledChain, DslDiagnostic, InlineChain, RenderPlan, RenderStep, SurfaceBinding, compile_dsl,
+    CompiledBranch, CompiledChain, CompiledStatement, DslDiagnostic, InlineChain, RenderPlan,
+    RenderStep, SurfaceBinding, compile_dsl, control_flow_keyword,
 };
 pub use error::DslError;
 pub use parse::{
-    DslArgument, DslBinding, DslCall, DslChain, DslChainElement, DslProgram, DslSubchain, DslValue,
-    SurfaceRef, parse_dsl,
+    DslArgument, DslBinding, DslBranch, DslCall, DslChain, DslChainElement, DslIf, DslProgram,
+    DslStatement, DslSubchain, DslValue, SurfaceRef, parse_dsl,
 };
 pub use tokenize::{Token, TokenKind, tokenize_dsl};

@@ -31,8 +31,10 @@ pub use automation::{
 };
 pub use draw_ops::{draw_op_keys, execute_draw_pass, scatter_point_pixel};
 pub use dsl::{
-    DslCall, DslChain, DslChainElement, DslDiagnostic, DslError, DslProgram, DslValue, RenderPlan,
-    RenderStep, SurfaceBinding, Token, TokenKind, compile_dsl, parse_dsl, tokenize_dsl,
+    CompiledBranch, CompiledChain, CompiledStatement, DslBranch, DslCall, DslChain,
+    DslChainElement, DslDiagnostic, DslError, DslIf, DslProgram, DslStatement, DslValue,
+    RenderPlan, RenderStep, SurfaceBinding, Token, TokenKind, compile_dsl, control_flow_keyword,
+    parse_dsl, tokenize_dsl,
 };
 pub use error::{PngError, SurfaceError, VmError};
 pub use external_input::{

@@ -7,7 +7,9 @@ use thiserror::Error;
 use crate::catalog::{
     CatalogError, EffectCatalog, EffectDefinition, Expression, effect_catalog, shader_bundle,
 };
-use crate::dsl::{DslError, RenderPlan, RenderStep, SurfaceBinding, compile_dsl};
+use crate::dsl::{
+    DslError, RenderPlan, RenderStep, SurfaceBinding, compile_dsl, control_flow_keyword,
+};
 use crate::external_input::{ExternalInputs, MeshData, empty_mesh_data, flip_rgba_rows};
 use crate::iteration::{
     IterationStep, compute_groups_with_catalog, is_particle_state_name, iteration_schedule,
@@ -169,6 +171,8 @@ impl CpuTextureCache {
 pub enum RenderError {
     #[error(transparent)]
     Dsl(#[from] DslError),
+    #[error("The runtime does not yet execute control flow ('{keyword}')")]
+    ControlFlowUnsupported { keyword: String },
     #[error("surface {surface:?} has not been written in this render")]
     UnwrittenSurface { surface: String },
     #[error(
@@ -214,6 +218,18 @@ pub enum RenderError {
     Surface(#[from] SurfaceError),
     #[error(transparent)]
     Vm(#[from] VmError),
+}
+
+// The reference expander refuses control flow before any passes execute.
+fn refuse_control_flow(plan: &RenderPlan) -> Result<(), RenderError> {
+    for statement in &plan.statements {
+        if let Some(keyword) = control_flow_keyword(statement) {
+            return Err(RenderError::ControlFlowUnsupported {
+                keyword: keyword.to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 const AGENT_CHANNELS: [(&str, &str); 3] = [
@@ -442,10 +458,12 @@ impl CpuRenderer {
         started: Instant,
         mut observe_particle_group: impl FnMut(BTreeMap<String, Surface>),
     ) -> Result<RenderResult, RenderError> {
+        // The reference expander refuses control flow before any passes run.
+        refuse_control_flow(&plan)?;
         let mut surfaces = BTreeMap::<String, Surface>::new();
-        for chain in &plan.chains {
+        for statement in &plan.statements {
             self.execute_steps(
-                &chain.steps,
+                statement.steps(),
                 effect_catalog()?,
                 &mut surfaces,
                 options,
@@ -453,12 +471,17 @@ impl CpuRenderer {
             )?;
         }
 
-        let surface =
-            surfaces
-                .remove(&plan.render_surface)
-                .ok_or(RenderError::UnwrittenSurface {
-                    surface: plan.render_surface,
-                })?;
+        let render_surface = plan
+            .render_surface
+            .clone()
+            .ok_or(RenderError::UnwrittenSurface {
+                surface: String::new(),
+            })?;
+        let surface = surfaces
+            .remove(&render_surface)
+            .ok_or(RenderError::UnwrittenSurface {
+                surface: render_surface,
+            })?;
         Ok(RenderResult {
             surface,
             elapsed: started.elapsed(),
@@ -2674,7 +2697,7 @@ mod cache_tests {
         .unwrap();
         let mut cache = CpuTextureCache::new(0);
         let execution = execute_iteration_group(
-            &plan.chains[0].steps[1..2],
+            &plan.chain(0).steps[1..2],
             effect_catalog().unwrap(),
             &group_input,
             &BTreeMap::new(),
@@ -2702,7 +2725,7 @@ mod cache_tests {
         )
         .unwrap();
         let first = execute_iteration_group(
-            &emitter_plan.chains[0].steps[1..2],
+            &emitter_plan.chain(0).steps[1..2],
             effect_catalog().unwrap(),
             &group_input,
             &BTreeMap::new(),
@@ -2715,7 +2738,7 @@ mod cache_tests {
         let first_xyz = first.shared["global_xyz"].clone();
         let first_allocation = first.shared["global_xyz"].data().as_ptr();
         let changed = execute_iteration_group(
-            &emitter_plan.chains[0].steps[1..2],
+            &emitter_plan.chain(0).steps[1..2],
             effect_catalog().unwrap(),
             &group_input,
             &BTreeMap::new(),
@@ -2726,7 +2749,7 @@ mod cache_tests {
         )
         .unwrap();
         let repeated = execute_iteration_group(
-            &emitter_plan.chains[0].steps[1..2],
+            &emitter_plan.chain(0).steps[1..2],
             effect_catalog().unwrap(),
             &group_input,
             &BTreeMap::new(),

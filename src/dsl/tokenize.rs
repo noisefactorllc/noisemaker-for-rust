@@ -216,6 +216,8 @@ impl Scanner<'_> {
                     self.advance();
                 }
                 let lexeme = &self.source[start..self.index];
+                // The control-flow words are reserved too: they start statements
+                // and never name an effect or a binding.
                 let kind = if lexeme.starts_with('o')
                     && lexeme.len() > 1
                     && lexeme[1..].bytes().all(|byte| byte.is_ascii_digit())
@@ -223,7 +225,18 @@ impl Scanner<'_> {
                     TokenKind::Surface
                 } else if matches!(
                     lexeme,
-                    "search" | "let" | "render" | "true" | "false" | "subchain"
+                    "search"
+                        | "let"
+                        | "render"
+                        | "true"
+                        | "false"
+                        | "subchain"
+                        | "if"
+                        | "elif"
+                        | "else"
+                        | "break"
+                        | "continue"
+                        | "return"
                 ) {
                     TokenKind::Keyword
                 } else {

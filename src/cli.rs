@@ -628,8 +628,8 @@ fn compiled_params(
 ) -> Result<BTreeMap<String, ParamValue>, String> {
     let source = image_program(id, definition, assignments, seed_input)?;
     let plan = compile_dsl(&source, "<cli-params>").map_err(|error| error.to_string())?;
-    plan.chains
-        .iter()
+    plan.chains()
+        .into_iter()
         .flat_map(|chain| &chain.steps)
         .find_map(|step| match step {
             RenderStep::Effect {

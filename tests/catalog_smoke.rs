@@ -481,7 +481,7 @@ fn smoke_plan_keeps_particle_state_at_the_schema_minimum() {
     let source = smoke_program("points/flock", effect, None);
     assert!(source.contains("pointsEmit(stateSize:64,iterationCount:4)"));
     let plan = compile_dsl(&source, "<fixture-test>").unwrap();
-    assert!(plan.chains.iter().flat_map(|chain| &chain.steps).any(|step| {
+    assert!(plan.chains().into_iter().flat_map(|chain| &chain.steps).any(|step| {
         matches!(step, RenderStep::Effect { params, .. } if params.get("stateSize") == Some(&ParamValue::Int(64)))
     }));
 }

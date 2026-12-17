@@ -1,12 +1,16 @@
 use std::collections::BTreeMap;
 
 use noisemaker_cpu::{
-    AutomationField, DslChainElement, DslValue, ParamValue, RenderStep, SurfaceBinding, TokenKind,
-    catalog::effect_catalog, compile_dsl, parse_dsl, tokenize_dsl,
+    AutomationField, CompiledStatement, CpuRenderer, DslChainElement, DslValue, ParamValue,
+    RenderOptions, RenderStep, SurfaceBinding, TokenKind, catalog::effect_catalog, compile_dsl,
+    parse_dsl, tokenize_dsl,
 };
 
 fn first_call(ast: &noisemaker_cpu::DslProgram) -> &noisemaker_cpu::DslCall {
-    match &ast.chains[0].calls[0] {
+    let noisemaker_cpu::DslStatement::Chain(chain) = &ast.statements[0] else {
+        panic!("expected a top-level chain");
+    };
+    match &chain.calls[0] {
         DslChainElement::Call(call) => call,
         DslChainElement::Subchain(_) => panic!("expected a top-level call"),
     }
@@ -128,7 +132,7 @@ fn compiler_normalizes_catalog_hex_color_defaults_like_supplied_colors() {
         "default-color.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[1] else {
         panic!("expected text effect")
     };
     assert_eq!(params["color"], ParamValue::Vector(vec![1.0, 1.0, 1.0]));
@@ -165,7 +169,7 @@ fn parser_accepts_mixed_arguments_and_tracks_the_call_mode() {
         "mixed.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &mixed.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &mixed.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     assert_eq!(params["type"], ParamValue::Int(4));
@@ -240,9 +244,9 @@ fn surfaces_are_exactly_o0_through_o7() {
 fn effect_step(source: &str) -> RenderStep {
     compile_dsl(source, "compile.dsl")
         .unwrap()
-        .chains
+        .chains()
         .into_iter()
-        .flat_map(|chain| chain.steps)
+        .flat_map(|chain| chain.steps.clone())
         .find(|step| matches!(step, RenderStep::Effect { .. }))
         .unwrap()
 }
@@ -276,7 +280,7 @@ fn compiler_evaluates_values_and_partial_bindings_in_declaration_order() {
             ..
         },
         _,
-    ] = &expanded.chains[0].steps[..]
+    ] = &expanded.chain(0).steps[..]
     else {
         panic!("expanded shape")
     };
@@ -286,7 +290,7 @@ fn compiler_evaluates_values_and_partial_bindings_in_declaration_order() {
             ..
         },
         _,
-    ] = &partial.chains[0].steps[..]
+    ] = &partial.chain(0).steps[..]
     else {
         panic!("partial shape")
     };
@@ -298,7 +302,7 @@ fn compiler_evaluates_values_and_partial_bindings_in_declaration_order() {
         "reassign.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &reassigned.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &reassigned.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     assert_eq!(params["color"], ParamValue::Vector(vec![2.0, 0.0, 0.0]));
@@ -448,16 +452,16 @@ fn compiler_enforces_image_chain_and_render_target_rules() {
         "render.dsl",
     )
     .unwrap();
-    assert_eq!(plan.render_surface, "o1");
+    assert_eq!(plan.render_surface.as_deref(), Some("o1"));
     let explicit = compile_dsl(
         "search synth; solid().write(o0); solid().write(o1); render(o0)",
         "render.dsl",
     )
     .unwrap();
-    assert_eq!(explicit.render_surface, "o0");
+    assert_eq!(explicit.render_surface.as_deref(), Some("o0"));
     assert!(compile_dsl("search synth", "empty.dsl").is_err());
     let unwritten = compile_dsl("search synth; render(o7)", "unwritten.dsl").unwrap();
-    assert_eq!(unwritten.render_surface, "o7");
+    assert_eq!(unwritten.render_surface.as_deref(), Some("o7"));
 }
 
 #[test]
@@ -467,7 +471,7 @@ fn compiler_allows_surface_only_mixer_to_begin_a_chain() {
         "surface-only.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { surface_params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { surface_params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected surface-only mixer")
     };
     assert_eq!(surface_params.len(), 3);
@@ -577,7 +581,7 @@ fn float_choice_names_compile_to_their_numeric_choice_values() {
                 continue;
             }
             let plan = compile_dsl(&program.replace('%', choice), "choices.dsl").unwrap();
-            let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+            let RenderStep::Effect { params, .. } = &plan.chain(0).steps[1] else {
                 panic!("expected the {} effect step", effect_id);
             };
             let ParamValue::Float(resolved) = params[name] else {
@@ -611,7 +615,7 @@ fn a_named_palette_compiles_to_its_numeric_choice_value() {
         "palette.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[1] else {
         panic!("expected the cellNoise effect step");
     };
     let resolved = match &params["palette"] {
@@ -637,7 +641,7 @@ fn midi_and_audio_calls_compile_but_leave_the_offline_parameter_default() {
     let RenderStep::Effect {
         params: baseline_params,
         ..
-    } = &baseline.chains[0].steps[0]
+    } = &baseline.chain(0).steps[0]
     else {
         panic!("expected an effect step");
     };
@@ -650,7 +654,7 @@ fn midi_and_audio_calls_compile_but_leave_the_offline_parameter_default() {
             format!("search synth\nlet rate = {call}\nnoise(scaleX: rate).write(o0)\nrender(o0)\n"),
         ] {
             let plan = compile_dsl(&source, "midi.dsl").unwrap();
-            let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
                 panic!("expected an effect step for {call}");
             };
             assert_eq!(params["scaleX"], baseline_params["scaleX"], "{call}");
@@ -671,7 +675,7 @@ fn unsupported_input_inside_oscillator_fields_takes_the_field_fallback() {
         "osc-field.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     let ParamValue::Automation(noisemaker_cpu::AutomationValue::Oscillator {
@@ -696,10 +700,10 @@ fn a_chain_uses_the_latest_let_declared_before_it_and_reassignment_is_allowed() 
         "let-order.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params: first, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params: first, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
-    let RenderStep::Effect { params: second, .. } = &plan.chains[1].steps[0] else {
+    let RenderStep::Effect { params: second, .. } = &plan.chain(1).steps[0] else {
         panic!("expected an effect step");
     };
     assert_eq!(first["scaleX"], ParamValue::Float(10.0));
@@ -727,7 +731,7 @@ fn a_let_may_reference_a_later_let_inside_its_value_expression() {
         "let-order.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     // Arithmetic no longer resolves let names at parse time, so the value
@@ -761,7 +765,7 @@ fn a_value_call_may_reference_a_later_let_in_its_arguments() {
         "let-order.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     let ParamValue::Automation(noisemaker_cpu::AutomationValue::Oscillator {
@@ -843,7 +847,7 @@ fn arithmetic_refuses_let_names_and_non_numeric_operands_while_literal_arithmeti
         ),
     ] {
         let plan = compile_dsl(body, "arithmetic.dsl").unwrap();
-        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
             panic!("expected an effect step");
         };
         assert_eq!(params["scaleX"], ParamValue::Float(expected), "{body}");
@@ -968,8 +972,8 @@ fn non_cyclic_partial_lets_shadowed_rebindings_overridden_kwargs_and_array_liter
 // --- GAP-045: subchain blocks -------------------------------------------------
 
 fn step_ids(plan: &noisemaker_cpu::RenderPlan) -> Vec<String> {
-    plan.chains
-        .iter()
+    plan.chains()
+        .into_iter()
         .flat_map(|chain| &chain.steps)
         .map(|step| match step {
             RenderStep::Read { .. } => "read".into(),
@@ -1099,7 +1103,7 @@ fn write3d_and_read3d_store_and_restore_the_volume_and_geometry_surfaces() {
     );
     let RenderStep::Write3d {
         volume, geometry, ..
-    } = &plan.chains[0].steps[1]
+    } = &plan.chain(0).steps[1]
     else {
         panic!("expected a write3d step");
     };
@@ -1107,7 +1111,7 @@ fn write3d_and_read3d_store_and_restore_the_volume_and_geometry_surfaces() {
     // A one-argument read3d(vol) names a volume (or geometry) for a parameter.
     let named = |source: &str| {
         let plan = compile_dsl(source, "read3d.dsl").unwrap();
-        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
             panic!("expected an effect step");
         };
         params.clone()
@@ -1131,7 +1135,7 @@ fn a_triple_quoted_string_keeps_its_raw_content_newlines_and_quotes_included() {
             "search synth, filter\nsolid(color: #000).text(text: {literal}).write(o0)\nrender(o0)\n"
         );
         let plan = compile_dsl(&source, "text.dsl").unwrap();
-        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+        let RenderStep::Effect { params, .. } = &plan.chain(0).steps[1] else {
             panic!("expected the text effect step");
         };
         let ParamValue::String(value) = &params["text"] else {
@@ -1151,7 +1155,7 @@ fn a_triple_quoted_string_keeps_its_raw_content_newlines_and_quotes_included() {
             "search synth, filter\nsolid(color: #000).text({literal}).write(o0)\nrender(o0)\n"
         );
         let plan = compile_dsl(&source, "text.dsl").unwrap();
-        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+        let RenderStep::Effect { params, .. } = &plan.chain(0).steps[1] else {
             panic!("expected the text effect step");
         };
         let ParamValue::String(value) = &params["text"] else {
@@ -1278,7 +1282,7 @@ fn a_chain_argument_that_the_authority_rejects_still_fails() {
 fn a_chain_argument_compiles_to_a_hidden_inline_chain_on_the_consuming_step() {
     let source = "search synth, mixer\nnoise(seed: 1).blendMode(tex: solid(color: #ff0000), mode: screen).write(o0)\nrender(o0)\n";
     let plan = compile_dsl(source, "inline.dsl").unwrap();
-    let RenderStep::Effect { inline_chains, .. } = &plan.chains[0].steps[1] else {
+    let RenderStep::Effect { inline_chains, .. } = &plan.chain(0).steps[1] else {
         panic!("expected an effect step");
     };
     assert_eq!(inline_chains.len(), 1);
@@ -1286,8 +1290,10 @@ fn a_chain_argument_compiles_to_a_hidden_inline_chain_on_the_consuming_step() {
     assert_eq!(
         step_ids(&noisemaker_cpu::RenderPlan {
             search: Vec::new(),
-            chains: vec![inline_chains[0].chain.clone()],
-            render_surface: "inline:0".into(),
+            statements: vec![noisemaker_cpu::CompiledStatement::Chain(
+                inline_chains[0].chain.clone(),
+            )],
+            render_surface: Some("inline:0".into()),
             diagnostics: Vec::new(),
             ast: plan.ast.clone(),
         }),
@@ -1302,7 +1308,7 @@ fn math_pi_evaluates_to_the_same_number_as_the_authority_parser_folds() {
         "pi.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     let ParamValue::Float(scale_x) = params["scaleX"] else {
@@ -1342,20 +1348,20 @@ n().write(o5)";
         &[Some("v"), None, None],
         &[Some("base_2"), None],
     ];
-    for (chain, ids) in plan.chains.iter().zip(expected) {
+    for (chain, ids) in plan.chains().into_iter().zip(expected) {
         assert_eq!(
             chain.steps.iter().map(id).collect::<Vec<_>>(),
             ids.iter().map(|v| v.map(str::to_owned)).collect::<Vec<_>>()
         );
     }
     assert!(
-        matches!(&plan.chains[1].steps[0], RenderStep::Read { skip: true, surface, .. } if surface == "o1")
+        matches!(&plan.chain(1).steps[0], RenderStep::Read { skip: true, surface, .. } if surface == "o1")
     );
     assert!(matches!(
-        &plan.chains[3].steps[0],
+        &plan.chain(3).steps[0],
         RenderStep::Read3d { skip: true, .. }
     ));
-    let RenderStep::Effect { inline_chains, .. } = &plan.chains[1].steps[1] else {
+    let RenderStep::Effect { inline_chains, .. } = &plan.chain(1).steps[1] else {
         unreachable!()
     };
     assert!(
@@ -1374,15 +1380,15 @@ fn invalid_ids_are_discarded_without_evaluating_their_values() {
         );
         let plan = compile_dsl(&source, "id.dsl").unwrap();
         assert!(matches!(
-            plan.chains[0].steps[0],
+            plan.chain(0).steps[0],
             RenderStep::Effect { id: None, .. }
         ));
         assert!(matches!(
-            plan.chains[0].steps[1],
+            plan.chain(0).steps[1],
             RenderStep::Write { id: None, .. }
         ));
         assert!(matches!(
-            plan.chains[1].steps[0],
+            plan.chain(1).steps[0],
             RenderStep::Read {
                 id: None,
                 skip: false,
@@ -1412,7 +1418,7 @@ fn invalid_ids_are_discarded_without_evaluating_their_values() {
     // positional I/O targets').
     for call in ["noise(1,_id:'n').write(o0)", "noise(_id:'n',1).write(o0)"] {
         let plan = compile_dsl(&format!("search synth; {call}"), "io.dsl").unwrap();
-        let RenderStep::Effect { id, params, .. } = &plan.chains[0].steps[0] else {
+        let RenderStep::Effect { id, params, .. } = &plan.chain(0).steps[0] else {
             panic!("expected an effect step for {call}");
         };
         assert_eq!(id.as_deref(), Some("n"), "{call}");
@@ -1424,7 +1430,7 @@ fn invalid_ids_are_discarded_without_evaluating_their_values() {
     )
     .unwrap();
     assert!(
-        matches!(&plan.chains[0].steps[1], RenderStep::Effect { surface_params, .. } if surface_params["tex"] == SurfaceBinding::Surface("o1".into()))
+        matches!(&plan.chain(0).steps[1], RenderStep::Effect { surface_params, .. } if surface_params["tex"] == SurfaceBinding::Surface("o1".into()))
     );
 }
 
@@ -1490,7 +1496,7 @@ fn trailing_commas_and_partial_arguments_keep_their_original_slots() {
     )
     .unwrap();
     assert!(
-        matches!(&plan.chains[0].steps[1], RenderStep::Effect { explicit_params, surface_params, .. }
+        matches!(&plan.chain(0).steps[1], RenderStep::Effect { explicit_params, surface_params, .. }
         if explicit_params.as_slice() == ["heightTex","stride"] && surface_params["heightTex"] == SurfaceBinding::Surface("o2".into()))
     );
     for source in [
@@ -1520,7 +1526,7 @@ noise().u(_id:'mix').write(o0)";
         inline_chains,
         params,
         ..
-    } = &plan.chains[0].steps[1]
+    } = &plan.chain(0).steps[1]
     else {
         unreachable!()
     };
@@ -1606,7 +1612,7 @@ fn remap_semantic_uniforms_preserve_authored_precision_and_packed_values_round_t
 
 fn nonfinite_param(source: &str, effect_id: &str, param: &str) -> ParamValue {
     let plan = compile_dsl(source, "nonfinite.dsl").unwrap();
-    for chain in &plan.chains {
+    for chain in plan.chains() {
         for step in &chain.steps {
             if let RenderStep::Effect {
                 effect_id: step_effect,
@@ -1822,7 +1828,7 @@ fn runtime_renders_nonfinite_and_null_member_and_palette_values_without_throwing
 
 fn step_params(source: &str, step_index: usize) -> BTreeMap<String, ParamValue> {
     let plan = compile_dsl(source, "mixed.dsl").unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[step_index] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[step_index] else {
         panic!("expected an effect step");
     };
     params.clone()
@@ -1850,7 +1856,7 @@ fn ordinary_calls_accept_mixed_arguments_and_bind_positionals_to_unclaimed_slots
             params,
             inline_chains,
             ..
-        } = &plan.chains[0].steps[1]
+        } = &plan.chain(0).steps[1]
         else {
             panic!("expected an effect step for {body}");
         };
@@ -1893,7 +1899,7 @@ fn ordinary_calls_accept_mixed_arguments_and_bind_positionals_to_unclaimed_slots
         "mixed.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     let ParamValue::Automation(noisemaker_cpu::AutomationValue::Oscillator {
@@ -1942,7 +1948,7 @@ fn ordinary_calls_accept_mixed_arguments_and_bind_positionals_to_unclaimed_slots
         "mixed.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { inline_chains, .. } = &excess_call.chains[0].steps[0] else {
+    let RenderStep::Effect { inline_chains, .. } = &excess_call.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     assert!(inline_chains.is_empty());
@@ -1972,7 +1978,7 @@ fn hex_colors_bind_rgb_slots_in_mixed_calls() {
         "rgb.dsl",
     )
     .unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     assert_eq!(
@@ -2005,7 +2011,7 @@ fn unresolved_type_diagnostic(label: Option<&str>) -> noisemaker_cpu::DslDiagnos
 
 fn noise_param(source: &str, name: &str) -> ParamValue {
     let plan = compile_dsl(source, "osc.dsl").unwrap();
-    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+    let RenderStep::Effect { params, .. } = &plan.chain(0).steps[0] else {
         panic!("expected an effect step");
     };
     params[name].clone()
@@ -2199,8 +2205,8 @@ fn a_non_oscillator_osc_call_falls_back_by_parameter_type() {
     let palette_fallback = compile("noise().palette(index: osc(sine)).write(o0)").unwrap();
     let palette_default = compile("noise().palette().write(o0)").unwrap();
     let param = |plan: &noisemaker_cpu::RenderPlan, func: &str, name: &str| {
-        plan.chains
-            .iter()
+        plan.chains()
+            .into_iter()
             .flat_map(|chain| &chain.steps)
             .find_map(|step| match step {
                 RenderStep::Effect {
@@ -2394,7 +2400,7 @@ fn string_parameters_with_choices_resolve_valid_values_and_reject_unknowns() {
         ),
     ] {
         let plan = compile_text(args).unwrap_or_else(|err| panic!("{args}: {err}"));
-        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[1] else {
+        let RenderStep::Effect { params, .. } = &plan.chain(0).steps[1] else {
             panic!("expected filter/text step");
         };
         assert_eq!(
@@ -2568,7 +2574,7 @@ fn value_let_bindings_sharing_effect_names_keep_calls_callable() {
     )
     .unwrap();
     assert!(matches!(
-        &blur_plan.chains[0].steps[1],
+        &blur_plan.chain(0).steps[1],
         RenderStep::Effect { effect_id, params, .. }
             if effect_id == "filter/blur" && params["radiusX"] == ParamValue::Float(4.0)
     ));
@@ -2621,7 +2627,7 @@ fn value_let_bindings_sharing_effect_names_keep_calls_callable() {
         let plan = compile_dsl(source, "palette.dsl").unwrap();
         assert!(
             matches!(
-                &plan.chains[0].steps[1],
+                &plan.chain(0).steps[1],
                 RenderStep::Effect { effect_id, params, .. }
                     if effect_id == "filter/palette" && params["index"] == ParamValue::Int(expected)
             ),
@@ -2644,7 +2650,7 @@ fn value_let_bindings_sharing_effect_names_keep_calls_callable() {
         let plan = compile_dsl(source, "palette.dsl").unwrap();
         assert!(
             matches!(
-                &plan.chains[0].steps[1],
+                &plan.chain(0).steps[1],
                 RenderStep::Effect { effect_id, params, .. }
                     if effect_id == "filter/palette" && params["index"] == ParamValue::Int(expected)
             ),
@@ -2695,7 +2701,7 @@ fn value_let_bindings_sharing_effect_names_keep_calls_callable() {
     .unwrap();
     assert!(
         matches!(
-            &plan.chains[0].steps[1],
+            &plan.chain(0).steps[1],
             RenderStep::Effect { effect_id, params, .. }
                 if effect_id == "filter/palette" && params["index"] == ParamValue::Int(3)
         ),
@@ -2724,12 +2730,12 @@ fn value_let_bindings_sharing_effect_names_keep_calls_callable() {
     )
     .unwrap();
     assert!(matches!(
-        &invert_plan.chains[0].steps[0],
+        &invert_plan.chain(0).steps[0],
         RenderStep::Effect { effect_id, params, .. }
             if effect_id == "synth/noise" && params["scaleX"] == ParamValue::Float(2.0)
     ));
     assert!(matches!(
-        &invert_plan.chains[0].steps[1],
+        &invert_plan.chain(0).steps[1],
         RenderStep::Effect { effect_id, .. } if effect_id == "filter/invert"
     ));
 
@@ -2763,4 +2769,315 @@ fn value_let_bindings_sharing_effect_names_keep_calls_callable() {
     assert_eq!(nope_error.message, "Binding \"nope\" is not callable");
     assert_eq!((nope_error.line, nope_error.column), (3, 1));
     assert_eq!(nope_error.code, None);
+}
+
+// --- DSL control flow (the pinned CPU range 558af8c4..8827c2f9) -----------------
+
+// The compiled top-level statement kinds, with a chain named as the authority
+// names it.
+fn control_kinds(plan: &noisemaker_cpu::RenderPlan) -> Vec<&'static str> {
+    plan.statements
+        .iter()
+        .map(|statement| match statement {
+            CompiledStatement::Chain(_) => "chain",
+            CompiledStatement::Branch { .. } => "branch",
+            CompiledStatement::Return { .. } => "return",
+            CompiledStatement::Break { .. } => "break",
+            CompiledStatement::Continue { .. } => "continue",
+        })
+        .collect()
+}
+
+const UNARY_PLUS_CHANCE: &str = "search synth, filter\nnoise().write(o0)\nif (+chance(0.5)) {\n  noise().write(o1)\n}\nrender(o0)";
+
+#[test]
+fn control_flow_statements_compile_into_plans_as_the_authority_accepts_them() {
+    let accepted: &[(&str, &[&str])] = &[
+        (
+            "search synth\nlet x = synth.noise\nlet y = x\nif (y.type.simplex) {}\nrender(o0)",
+            &["branch"],
+        ),
+        (
+            "search synth\nlet x = synth.noise.type\nlet y = x\nif (y.simplex) {}\nrender(o0)",
+            &["branch"],
+        ),
+        (UNARY_PLUS_CHANCE, &["chain", "branch"]),
+        (
+            "search synth\nnoise().write(o0)\nif (chance(0.5)) {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (1) {\n  let x = 2\n  noise(scaleX: x).write(o1)\n} elif (0) {\n  break\n} else {\n  return\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nreturn\nrender(o0)",
+            &["chain", "return"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nreturn undefinedName\nrender(o0)",
+            &["chain", "return"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\ncontinue\nrender(o0)",
+            &["chain", "continue"],
+        ),
+        (
+            "search synth\nlet a = 3\nnoise().write(o0)\nif (a) {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (time) {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (\"s\") {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (oscKind.sine) {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (synth.noise.type.simplex) {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (palette.blueSkies) {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (bogusEffect().blur()) {\n  noise().write(o1)\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (1) {\n  if (0) {\n    noise().write(o1)\n  } else {\n    continue\n  }\n}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (1) {} elif (0) {} else {}\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth;\nnoise().write(o0);\nif (1) { noise().write(o1);; };\nrender(o0)",
+            &["chain", "branch"],
+        ),
+        (
+            "search synth\nlet x = foo.return\nnoise().write(o0)\nrender(o0)",
+            &["chain"],
+        ),
+    ];
+    for (source, kinds) in accepted {
+        let plan =
+            compile_dsl(source, "control.dsl").unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(control_kinds(&plan), *kinds, "{source}");
+        assert_eq!(plan.render_surface.as_deref(), Some("o0"), "{source}");
+    }
+}
+
+#[test]
+fn an_if_keeps_its_condition_branches_and_block_scoped_lets() {
+    let program = compile_dsl(
+        "search synth\nlet x = 5\nnoise().write(o0)\nif (1) {\n  let x = 2\n  noise(scaleX: x).write(o1)\n} elif (0) {\n  break\n} else {\n  return 3\n}\nnoise(scaleX: x).write(o2)\nrender(o0)",
+        "branch.dsl",
+    )
+    .unwrap();
+    assert_eq!(control_kinds(&program), ["chain", "branch", "chain"]);
+    let CompiledStatement::Branch {
+        condition,
+        then,
+        elif,
+        otherwise,
+        ..
+    } = &program.statements[1]
+    else {
+        panic!("expected a branch");
+    };
+    assert_eq!(condition, &DslValue::Number(1.0));
+    let CompiledStatement::Chain(first) = &then[0] else {
+        panic!("expected a chain in the then block");
+    };
+    let RenderStep::Effect { params, .. } = &first.steps[0] else {
+        panic!("expected an effect step");
+    };
+    assert_eq!(params["scaleX"], ParamValue::Float(2.0));
+    assert_eq!(elif.len(), 1);
+    assert_eq!(elif[0].condition, DslValue::Number(0.0));
+    assert_eq!(control_kinds_of(&elif[0].then), ["break"]);
+    let CompiledStatement::Return { value, .. } = &otherwise[0] else {
+        panic!("expected a return in the else block");
+    };
+    assert_eq!(value, &Some(DslValue::Number(3.0)));
+    // The block's `let x = 2` does not reach the statement after the block.
+    let RenderStep::Effect { params, .. } = &program.chain(1).steps[0] else {
+        panic!("expected an effect step after the block");
+    };
+    assert_eq!(params["scaleX"], ParamValue::Float(5.0));
+}
+
+// The kinds of one compiled block, for branch bodies.
+fn control_kinds_of(statements: &[CompiledStatement]) -> Vec<&'static str> {
+    statements
+        .iter()
+        .map(|statement| match statement {
+            CompiledStatement::Chain(_) => "chain",
+            CompiledStatement::Branch { .. } => "branch",
+            CompiledStatement::Return { .. } => "return",
+            CompiledStatement::Break { .. } => "break",
+            CompiledStatement::Continue { .. } => "continue",
+        })
+        .collect()
+}
+
+#[test]
+fn the_render_surface_defaults_to_the_last_write_including_writes_inside_control_flow() {
+    let plan = compile_dsl(
+        "search synth\nif (true) {\n  noise().write(o1)\n}",
+        "surface.dsl",
+    )
+    .unwrap();
+    assert_eq!(plan.render_surface.as_deref(), Some("o1"));
+}
+
+#[test]
+fn control_flow_errors_follow_the_authority_and_a_unary_minus_on_a_call_is_still_refused() {
+    let refused: &[(&str, Option<&str>, &str)] = &[
+        (
+            "search synth\nlet a = noise\nif (a.type.simplex) {}\nrender(o0)",
+            Some("S001"),
+            "Unknown enum path: 'a.type.simplex'",
+        ),
+        (
+            "search synth\nlet x = noise\nlet y = x\nif (y) {}\nrender(o0)",
+            Some("S003"),
+            "Variable used before assignment: 'noise'",
+        ),
+        (
+            "search synth\nif (noise(scaleX: t)) {}\nlet t = 4\nrender(o0)",
+            Some("S003"),
+            "Variable used before assignment: 't'",
+        ),
+        (
+            "search synth\nif (1) { let x = 5 } elif (x) {}\nrender(o0)",
+            Some("S003"),
+            "Variable used before assignment: 'x'",
+        ),
+        (
+            "search synth\nif (oscKind.return) {}\nrender(o0)",
+            Some("S001"),
+            "Unknown enum path: 'oscKind.return'",
+        ),
+        (
+            "search synth\nif (oscKind.o0) {}\nrender(o0)",
+            Some("S001"),
+            "Unknown enum path: 'oscKind.o0'",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (-chance(0.5)) {\n  noise().write(o1)\n}\nrender(o0)",
+            None,
+            "Expected number",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (undefinedName) {\n  noise().write(o1)\n}\nrender(o0)",
+            Some("S003"),
+            "Variable used before assignment: 'undefinedName'",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (b) {\n  noise().write(o1)\n}\nlet b = 1\nrender(o0)",
+            Some("S003"),
+            "Variable used before assignment: 'b'",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nreturn b\nlet b = 1\nrender(o0)",
+            Some("S003"),
+            "Variable used before assignment: 'b'",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (noise) {\n  noise().write(o1)\n}\nrender(o0)",
+            Some("S003"),
+            "Variable used before assignment: 'noise'",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (oscKind.bogus) {\n  noise().write(o1)\n}\nrender(o0)",
+            Some("S001"),
+            "Unknown enum path: 'oscKind.bogus'",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nelif (1) {\n}\nrender(o0)",
+            None,
+            "Expected effect or IO function name",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif 1 {\n}\nrender(o0)",
+            None,
+            "Expected \"(\"",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (1) {\n  render(o0)\n}",
+            None,
+            "Expected effect or IO function name",
+        ),
+        (
+            "search synth\nnoise().write(o0)\nif (1) {\n  noise().write(o1)\n",
+            None,
+            "Expected '}'",
+        ),
+        (
+            "search synth\nlet if = 1\nnoise().write(o0)\nrender(o0)",
+            None,
+            "Expected binding name after let",
+        ),
+    ];
+    for (source, code, message) in refused {
+        let error = match compile_dsl(source, "control.dsl") {
+            Err(error) => error,
+            Ok(_) => panic!("{source} must be refused"),
+        };
+        assert_eq!(error.code, *code, "{source}");
+        assert!(
+            error.message.contains(message),
+            "{source}: {}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn control_flow_without_a_surface_compiles_but_fails_before_rendering() {
+    let options = RenderOptions {
+        width: 2,
+        height: 2,
+        ..RenderOptions::default()
+    };
+    let mut renderer = CpuRenderer::new().unwrap();
+    for statement in ["if (true) {}", "return", "continue", "break"] {
+        let source = format!("search synth\n{statement}");
+        let plan = compile_dsl(&source, "control.dsl").unwrap();
+        assert_eq!(plan.render_surface, None, "{source}");
+        let keyword = statement.split(' ').next().unwrap();
+        let message = format!("The runtime does not yet execute control flow ('{keyword}')");
+        let error = renderer.render(&source, &options).unwrap_err();
+        assert_eq!(error.to_string(), message, "{source}");
+    }
+}
+
+#[test]
+fn a_program_with_control_flow_does_not_render_as_the_authority_runtime_refuses_it() {
+    let options = RenderOptions {
+        width: 2,
+        height: 2,
+        ..RenderOptions::default()
+    };
+    let mut renderer = CpuRenderer::new().unwrap();
+    let error = renderer.render(UNARY_PLUS_CHANCE, &options).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "The runtime does not yet execute control flow ('if')"
+    );
+    let source = "search synth\nnoise().write(o0)\nreturn\nrender(o0)";
+    let error = renderer.render(source, &options).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "The runtime does not yet execute control flow ('return')"
+    );
 }
