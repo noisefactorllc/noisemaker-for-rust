@@ -61,6 +61,48 @@ fn pass(
     }
 }
 
+fn pass_with_execution(execution: &[(&str, serde_json::Value)]) -> RenderPass {
+    RenderPass {
+        name: "synthetic".into(),
+        program: "synthetic".into(),
+        key: None,
+        inputs: BTreeMap::new(),
+        outputs: BTreeMap::from([("fragColor".into(), "target".into())]),
+        execution: execution
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect(),
+    }
+}
+
+fn constant_program(color: &[f64]) -> ProgramIr {
+    output_program(
+        &["fragColor"],
+        vec![],
+        vec![(id("vec4", "fragColor", "global"), vec_construct(color))],
+    )
+}
+
+fn red_attachment(width: u32, height: u32) -> Surface {
+    Surface::from_f32(
+        width,
+        height,
+        [1.0, 0.0, 0.0, 1.0].repeat((width * height) as usize),
+    )
+    .unwrap()
+}
+
+fn pixel(surface: &Surface, x: u32, y: u32) -> [f32; 4] {
+    let offset = ((y * surface.width() + x) * 4) as usize;
+    let data = surface.data();
+    [
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ]
+}
+
 #[test]
 fn parameters_use_defaults_coerce_values_and_render_seed_inherits() {
     let catalog = effect_catalog().unwrap();
@@ -1018,4 +1060,144 @@ fn attachment_writes_preserve_non_finite_shader_lanes_for_format_conversion() {
     )
     .unwrap();
     assert!(resources["out"].data().iter().all(|value| value.is_nan()));
+}
+
+#[test]
+fn viewport_keeps_the_attachment_size_and_writes_only_its_rectangle() {
+    // The attachment stays 8x8; the viewport rectangle alone is written and
+    // every other texel keeps its previous value. The viewport y counts from
+    // the bottom of the attachment, so a y of 0 writes the bottom storage rows.
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let program = constant_program(&[0.0, 1.0, 0.0, 1.0]);
+    let cases = [
+        (json!({"x": 0, "y": 0, "w": 4, "h": 4}), (0, 4)),
+        (json!({"x": 2, "y": 2, "width": 4, "height": 4}), (2, 2)),
+    ];
+    for (viewport, (left, top)) in cases {
+        let render_pass = pass_with_execution(&[("viewport", viewport.clone())]);
+        let mut resources = BTreeMap::from([("target".into(), red_attachment(8, 8))]);
+        execute_pass(
+            &program,
+            &render_pass,
+            &BTreeMap::new(),
+            &mut resources,
+            8,
+            8,
+            &BTreeMap::new(),
+            None,
+            false,
+        )
+        .unwrap();
+        let target = &resources["target"];
+        assert_eq!((target.width(), target.height()), (8, 8));
+        let mut written = 0;
+        for y in 0..8 {
+            for x in 0..8 {
+                let inside = (left..left + 4).contains(&x) && (top..top + 4).contains(&y);
+                let expected = if inside {
+                    written += 1;
+                    green
+                } else {
+                    [1.0, 0.0, 0.0, 1.0]
+                };
+                assert_eq!(pixel(target, x, y), expected, "{viewport} at ({x}, {y})");
+            }
+        }
+        assert_eq!(written, 16);
+    }
+}
+
+#[test]
+fn clear_empties_the_whole_attachment_outside_the_viewport() {
+    let program = constant_program(&[0.0, 1.0, 0.0, 1.0]);
+    let viewport = json!({"x": 2, "y": 2, "width": 4, "height": 4});
+    let render_pass = pass_with_execution(&[("viewport", viewport), ("clear", json!(true))]);
+    let mut resources = BTreeMap::from([("target".into(), red_attachment(8, 8))]);
+    execute_pass(
+        &program,
+        &render_pass,
+        &BTreeMap::new(),
+        &mut resources,
+        8,
+        8,
+        &BTreeMap::new(),
+        None,
+        false,
+    )
+    .unwrap();
+    let target = &resources["target"];
+    assert_eq!((target.width(), target.height()), (8, 8));
+    for y in 0..8 {
+        for x in 0..8 {
+            let inside = (2..6).contains(&x) && (2..6).contains(&y);
+            let expected = if inside {
+                [0.0, 1.0, 0.0, 1.0]
+            } else {
+                [0.0, 0.0, 0.0, 0.0]
+            };
+            assert_eq!(pixel(target, x, y), expected, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn fragment_blend_combines_the_output_with_the_attachment_backdrop() {
+    let program = constant_program(&[0.0, 1.0, 0.0, 1.0]);
+    let backdrop = || Surface::from_f32(2, 2, [0.5, 0.0, 0.0, 1.0].repeat(4)).unwrap();
+    let run = |execution: &[(&str, serde_json::Value)]| {
+        let render_pass = pass_with_execution(execution);
+        let mut resources = BTreeMap::from([("target".into(), backdrop())]);
+        execute_pass(
+            &program,
+            &render_pass,
+            &BTreeMap::new(),
+            &mut resources,
+            2,
+            2,
+            &BTreeMap::new(),
+            None,
+            false,
+        )
+        .unwrap();
+        resources.remove("target").unwrap()
+    };
+
+    // Additive one/one keeps the red backdrop and adds the alpha.
+    let blended = run(&[("blend", json!(["one", "one"]))]);
+    for y in 0..2 {
+        for x in 0..2 {
+            assert_eq!(pixel(&blended, x, y), [0.5, 1.0, 0.0, 2.0], "({x}, {y})");
+        }
+    }
+
+    // The same blend over a cleared attachment starts from transparent black.
+    let cleared = run(&[("blend", json!(["one", "one"])), ("clear", json!(true))]);
+    for y in 0..2 {
+        for x in 0..2 {
+            assert_eq!(pixel(&cleared, x, y), [0.0, 1.0, 0.0, 1.0], "({x}, {y})");
+        }
+    }
+
+    // The blend applies only inside the viewport; the rest keeps the backdrop.
+    let viewport = json!({"x": 1, "y": 0, "w": 1, "h": 1});
+    let bounded = run(&[("blend", json!(["one", "one"])), ("viewport", viewport)]);
+    for y in 0..2 {
+        for x in 0..2 {
+            let inside = x == 1 && y == 1;
+            let expected = if inside {
+                [0.5, 1.0, 0.0, 2.0]
+            } else {
+                [0.5, 0.0, 0.0, 1.0]
+            };
+            assert_eq!(pixel(&bounded, x, y), expected, "({x}, {y})");
+        }
+    }
+
+    // A boolean blend is the backend's default additive blend.
+    let additive = run(&[("blend", json!(true))]);
+    for y in 0..2 {
+        for x in 0..2 {
+            assert_eq!(pixel(&additive, x, y), [0.5, 1.0, 0.0, 2.0], "({x}, {y})");
+        }
+    }
 }

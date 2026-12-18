@@ -814,3 +814,38 @@ fn wormhole_end_to_end_matches_oracle_and_dimension_mismatch_is_typed_graph_erro
             .contains("wormhole deposit requires matching source and destination dimensions")
     );
 }
+
+#[test]
+fn draw_pass_clear_starts_the_attachment_at_transparent_black() {
+    // The deposit adapter adds to its destination, so a cleared destination
+    // shows the deposit alone and keeps no previous texel.
+    let xyz = state(2, 1, &[[0.5, 0.5, 0.0, 1.0], [0.25, 0.25, 0.0, 0.0]]);
+    let uniforms = BTreeMap::from([("depositAmount".into(), Value::Float(0.25))]);
+    let formats = BTreeMap::from([("global_lenia_density".into(), TextureFormat::Rgba32f)]);
+    let draw = |clear: bool| {
+        let mut pass = draw_pass("points/lenia", "deposit").clone();
+        pass.execution
+            .insert("clear".into(), serde_json::Value::Bool(clear));
+        let mut resources = BTreeMap::from([
+            ("global_xyz".into(), xyz.clone()),
+            (
+                "global_lenia_density".into(),
+                state(1, 1, &[[1.0, 0.0, 0.0, 1.0]]),
+            ),
+        ]);
+        execute_draw_pass(
+            "points/lenia:deposit",
+            &pass,
+            &uniforms,
+            &mut resources,
+            1,
+            1,
+            &formats,
+        )
+        .unwrap();
+        resources["global_lenia_density"].data().to_vec()
+    };
+
+    assert_eq!(draw(false), vec![1.25, 0.0, 0.0, 2.0]);
+    assert_eq!(draw(true), vec![0.25, 0.0, 0.0, 1.0]);
+}

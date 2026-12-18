@@ -278,6 +278,219 @@ pub fn texture_dimensions(
     ))
 }
 
+/// The attachment sub-rectangle a pass writes, in top-down storage rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PassViewport {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+impl PassViewport {
+    fn full(width: u32, height: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
+    }
+
+    fn columns(self) -> std::ops::Range<u32> {
+        self.x..self.x + self.width
+    }
+
+    fn rows(self) -> std::ops::Range<u32> {
+        self.y..self.y + self.height
+    }
+}
+
+/// Resolve an authored pass `viewport` to the attachment rectangle it writes.
+/// The spec resolves against the frame dimensions as the authority resolves
+/// it, then clamps to the attachment, whose own size never changes.
+fn resolve_viewport(
+    spec: Option<&JsonValue>,
+    params: &BTreeMap<String, Value>,
+    frame_width: u32,
+    frame_height: u32,
+    resources: &BTreeMap<String, Surface>,
+    attachment_width: u32,
+    attachment_height: u32,
+) -> Result<PassViewport, RenderError> {
+    let Some(spec) = spec.filter(|spec| spec.is_object()) else {
+        return Ok(PassViewport::full(attachment_width, attachment_height));
+    };
+    let x = offset_component(spec.get("x"), params, frame_width, resources, true)?;
+    let y = offset_component(spec.get("y"), params, frame_height, resources, false)?;
+    let width_spec = spec
+        .get("w")
+        .filter(|value| !value.is_null())
+        .or_else(|| spec.get("width"));
+    let height_spec = spec
+        .get("h")
+        .filter(|value| !value.is_null())
+        .or_else(|| spec.get("height"));
+    let width =
+        size_component(width_spec, params, frame_width, resources, true)?.min(attachment_width);
+    let height =
+        size_component(height_spec, params, frame_height, resources, false)?.min(attachment_height);
+    let x = x.min(attachment_width);
+    let y = y.min(attachment_height);
+    let width = width.min(attachment_width - x);
+    let height = height.min(attachment_height - y);
+    // The backend viewport's y counts from the bottom of the attachment, and
+    // storage rows are top-down.
+    Ok(PassViewport {
+        x,
+        y: attachment_height - y - height,
+        width,
+        height,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlendFactor {
+    Zero,
+    One,
+    SourceColor,
+    OneMinusSourceColor,
+    DestinationColor,
+    OneMinusDestinationColor,
+    SourceAlpha,
+    OneMinusSourceAlpha,
+    DestinationAlpha,
+    OneMinusDestinationAlpha,
+    SourceAlphaSaturate,
+    ConstantColor,
+    OneMinusConstantColor,
+    ConstantAlpha,
+    OneMinusConstantAlpha,
+}
+
+impl BlendFactor {
+    fn from_json(spec: &JsonValue) -> Self {
+        if let Some(number) = spec.as_f64() {
+            // Raw WebGL blend constants resolve to the same factors.
+            return match number as i64 {
+                0 => Self::Zero,
+                0x0300 => Self::SourceColor,
+                0x0301 => Self::OneMinusSourceColor,
+                0x0302 => Self::SourceAlpha,
+                0x0303 => Self::OneMinusSourceAlpha,
+                0x0304 => Self::DestinationAlpha,
+                0x0305 => Self::OneMinusDestinationAlpha,
+                0x0306 => Self::DestinationColor,
+                0x0307 => Self::OneMinusDestinationColor,
+                0x0308 => Self::SourceAlphaSaturate,
+                0x8001 => Self::ConstantColor,
+                0x8002 => Self::OneMinusConstantColor,
+                0x8003 => Self::ConstantAlpha,
+                0x8004 => Self::OneMinusConstantAlpha,
+                _ => Self::One,
+            };
+        }
+        let Some(name) = spec.as_str() else {
+            return Self::One;
+        };
+        match name.to_ascii_lowercase().replace('_', "-").as_str() {
+            "zero" => Self::Zero,
+            "src-color" | "src" => Self::SourceColor,
+            "one-minus-src-color" | "one-minus-src" => Self::OneMinusSourceColor,
+            "dst-color" | "dst" => Self::DestinationColor,
+            "one-minus-dst-color" | "one-minus-dst" => Self::OneMinusDestinationColor,
+            "src-alpha" => Self::SourceAlpha,
+            "one-minus-src-alpha" => Self::OneMinusSourceAlpha,
+            "dst-alpha" => Self::DestinationAlpha,
+            "one-minus-dst-alpha" => Self::OneMinusDestinationAlpha,
+            "src-alpha-saturate" => Self::SourceAlphaSaturate,
+            "constant-color" => Self::ConstantColor,
+            "one-minus-constant-color" => Self::OneMinusConstantColor,
+            "constant-alpha" => Self::ConstantAlpha,
+            "one-minus-constant-alpha" => Self::OneMinusConstantAlpha,
+            _ => Self::One,
+        }
+    }
+
+    fn weight(self, source: [f64; 4], destination: [f64; 4], channel: usize) -> f64 {
+        match self {
+            Self::Zero => 0.0,
+            Self::One => 1.0,
+            Self::SourceColor => source[channel],
+            Self::OneMinusSourceColor => 1.0 - source[channel],
+            Self::DestinationColor => destination[channel],
+            Self::OneMinusDestinationColor => 1.0 - destination[channel],
+            Self::SourceAlpha => source[3],
+            Self::OneMinusSourceAlpha => 1.0 - source[3],
+            Self::DestinationAlpha => destination[3],
+            Self::OneMinusDestinationAlpha => 1.0 - destination[3],
+            Self::SourceAlphaSaturate => {
+                if channel == 3 {
+                    1.0
+                } else {
+                    source[3].min(1.0 - destination[3])
+                }
+            }
+            // The pipeline never sets a blend color, so the constant factors
+            // keep the default (0, 0, 0, 0): color 0 and alpha 0.
+            Self::ConstantColor | Self::ConstantAlpha => 0.0,
+            Self::OneMinusConstantColor | Self::OneMinusConstantAlpha => 1.0,
+        }
+    }
+}
+
+/// A pass's fragment blend: `source * source_factor + destination * destination_factor`.
+#[derive(Clone, Copy, Debug)]
+struct PassBlend {
+    source: BlendFactor,
+    destination: BlendFactor,
+}
+
+impl PassBlend {
+    fn from_execution(execution: &BTreeMap<String, JsonValue>) -> Option<Self> {
+        // A truthy non-array blend enables the backend's default additive blend.
+        let additive = Some(Self {
+            source: BlendFactor::One,
+            destination: BlendFactor::One,
+        });
+        match execution.get("blend")? {
+            JsonValue::Null | JsonValue::Bool(false) => None,
+            JsonValue::Array(factors) => Some(Self {
+                source: factors
+                    .first()
+                    .map_or(BlendFactor::One, BlendFactor::from_json),
+                destination: factors
+                    .get(1)
+                    .map_or(BlendFactor::One, BlendFactor::from_json),
+            }),
+            JsonValue::String(text) if text.is_empty() => None,
+            JsonValue::Number(number) if number.as_f64().is_some_and(|value| value == 0.0) => None,
+            _ => additive,
+        }
+    }
+
+    fn apply(self, source: [f32; 4], destination: [f32; 4]) -> [f32; 4] {
+        let source = source.map(f64::from);
+        let destination = destination.map(f64::from);
+        std::array::from_fn(|channel| {
+            let blended = source[channel] * self.source.weight(source, destination, channel)
+                + destination[channel] * self.destination.weight(source, destination, channel);
+            blended as f32
+        })
+    }
+}
+
+/// A `clear` execution field clears the whole attachment to transparent black
+/// before the pass writes inside its viewport.
+pub(crate) fn pass_clears(execution: &BTreeMap<String, JsonValue>) -> bool {
+    match execution.get("clear") {
+        Some(JsonValue::Bool(value)) => *value,
+        Some(JsonValue::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0),
+        Some(JsonValue::String(text)) => !text.is_empty(),
+        _ => false,
+    }
+}
+
 /// Execute one fragment pass and replace each named output attachment.
 #[allow(clippy::too_many_arguments)]
 pub fn execute_pass(
@@ -349,25 +562,27 @@ pub(crate) fn execute_pass_with_shaders(
                 })
                 .collect::<Result<Vec<_>, _>>()?
         };
-    let viewport = render_pass.execution.get("viewport");
+    let viewport_spec = render_pass
+        .execution
+        .get("viewport")
+        .filter(|spec| spec.is_object());
     let fallback_dimensions = texture_dimensions(
-        viewport.unwrap_or(&JsonValue::Null),
+        viewport_spec.unwrap_or(&JsonValue::Null),
         uniforms,
         width,
         height,
         resources,
     )?;
+    // A pass viewport only limits the rectangle the pass writes. The
+    // attachment keeps the size it already has, and an attachment that does
+    // not exist yet keeps the size its dimension spec implies.
     let destination_dimensions = attachment_names
         .iter()
         .map(|name| {
-            let dimensions = if viewport.is_none() {
-                resources
-                    .get(name)
-                    .map(|surface| (surface.width(), surface.height()))
-                    .unwrap_or(fallback_dimensions)
-            } else {
-                fallback_dimensions
-            };
+            let dimensions = resources
+                .get(name)
+                .map(|surface| (surface.width(), surface.height()))
+                .unwrap_or(fallback_dimensions);
             (name.clone(), dimensions.0, dimensions.1)
         })
         .collect::<Vec<_>>();
@@ -476,10 +691,37 @@ pub(crate) fn execute_pass_with_shaders(
         context.uniforms.insert(uniform.name.clone(), sampler);
     }
 
-    let mut surfaces = output_names
-        .iter()
-        .map(|_| Surface::new(pass_width, pass_height))
-        .collect::<Result<Vec<_>, _>>()?;
+    let viewport = resolve_viewport(
+        viewport_spec,
+        uniforms,
+        width,
+        height,
+        resources,
+        pass_width,
+        pass_height,
+    )?;
+    let blend = PassBlend::from_execution(&render_pass.execution);
+    // Outside the viewport the pass keeps the attachment's previous texels,
+    // and a clear starts the pass from transparent black everywhere.
+    let mut surfaces = if pass_clears(&render_pass.execution) {
+        output_names
+            .iter()
+            .map(|_| Surface::new(pass_width, pass_height).map_err(RenderError::from))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        output_names
+            .iter()
+            .zip(&attachment_names)
+            .map(|(_, attachment)| -> Result<Surface, RenderError> {
+                if let Some(surface) = resources.get(attachment).filter(|surface| {
+                    surface.width() == pass_width && surface.height() == pass_height
+                }) {
+                    return Ok(surface.clone());
+                }
+                Ok(Surface::new(pass_width, pass_height)?)
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
     if derivatives {
         render_derivative(
             program,
@@ -489,6 +731,8 @@ pub(crate) fn execute_pass_with_shaders(
             &mut surfaces,
             pass_width,
             pass_height,
+            viewport,
+            blend,
         )?;
     } else {
         let mut vm = ShaderVm::new(program, runtime)?;
@@ -511,9 +755,9 @@ pub(crate) fn execute_pass_with_shaders(
             render_pass.key.as_deref() == Some("synth/pattern:pattern"),
         );
         let mut outputs = ShaderOutputs::new();
-        for storage_y in 0..pass_height {
+        for storage_y in viewport.rows() {
             let shader_y = pass_height - storage_y;
-            for x in 0..pass_width {
+            for x in viewport.columns() {
                 bind_pixel(&mut context, x, shader_y - 1, pass_width, pass_height);
                 match vm.run_pixel(&context, &mut outputs) {
                     Ok(()) => write_outputs(
@@ -523,6 +767,7 @@ pub(crate) fn execute_pass_with_shaders(
                         x,
                         storage_y,
                         pass_width,
+                        blend,
                     )?,
                     Err(crate::VmError::Discarded) => {}
                     Err(error) => return Err(error.into()),
@@ -561,6 +806,7 @@ fn write_outputs(
     x: u32,
     storage_y: u32,
     width: u32,
+    blend: Option<PassBlend>,
 ) -> Result<(), RenderError> {
     let offset = ((storage_y * width + x) * 4) as usize;
     for (name, surface) in output_names.iter().zip(surfaces) {
@@ -573,11 +819,18 @@ fn write_outputs(
                 message: format!("shader output {name:?} is not vec4"),
             });
         }
-        surface.data_mut()[offset..offset + 4].copy_from_slice(lanes);
+        let source = [lanes[0], lanes[1], lanes[2], lanes[3]];
+        let target = &mut surface.data_mut()[offset..offset + 4];
+        let written = match blend {
+            Some(blend) => blend.apply(source, [target[0], target[1], target[2], target[3]]),
+            None => source,
+        };
+        target.copy_from_slice(&written);
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_derivative(
     program: &ProgramIr,
     runtime: Runtime,
@@ -586,11 +839,13 @@ fn render_derivative(
     surfaces: &mut [Surface],
     width: u32,
     height: u32,
+    viewport: PassViewport,
+    blend: Option<PassBlend>,
 ) -> Result<(), RenderError> {
     let mut lane_cache: BTreeMap<(u32, u32), QuadLogs> = BTreeMap::new();
-    for storage_y in 0..height {
+    for storage_y in viewport.rows() {
         let pixel_y = height - 1 - storage_y;
-        for x in 0..width {
+        for x in viewport.columns() {
             let quad = (x / 2, pixel_y / 2);
             if let std::collections::btree_map::Entry::Vacant(entry) = lane_cache.entry(quad) {
                 let mut logs = [const { Vec::new() }; 4];
@@ -620,7 +875,9 @@ fn render_derivative(
             bind_pixel(&mut pixel_context, x, pixel_y, width, height);
             let mut outputs = ShaderOutputs::new();
             match vm.run_pixel(&pixel_context, &mut outputs) {
-                Ok(()) => write_outputs(&outputs, output_names, surfaces, x, storage_y, width)?,
+                Ok(()) => {
+                    write_outputs(&outputs, output_names, surfaces, x, storage_y, width, blend)?
+                }
                 Err(crate::VmError::Discarded) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -636,13 +893,51 @@ fn size_component(
     resources: &BTreeMap<String, Surface>,
     width: bool,
 ) -> Result<u32, RenderError> {
-    let Some(spec) = spec else { return Ok(full) };
+    checked_dimension(dimension_number(
+        spec,
+        params,
+        full,
+        resources,
+        width,
+        f64::from(full),
+    )?)
+}
+
+/// A viewport offset resolves like a dimension, but a missing or unrecognized
+/// spec means zero and negative results clamp to zero.
+fn offset_component(
+    spec: Option<&JsonValue>,
+    params: &BTreeMap<String, Value>,
+    full: u32,
+    resources: &BTreeMap<String, Surface>,
+    width: bool,
+) -> Result<u32, RenderError> {
+    let value = dimension_number(spec, params, full, resources, width, 0.0)?;
+    if !value.is_finite() {
+        return Ok(0);
+    }
+    Ok(value.round().max(0.0).min(f64::from(u32::MAX)) as u32)
+}
+
+/// Resolve one dimension spec to its raw pixel count, without the rounding and
+/// bounds that a texture size and a viewport offset apply differently.
+fn dimension_number(
+    spec: Option<&JsonValue>,
+    params: &BTreeMap<String, Value>,
+    full: u32,
+    resources: &BTreeMap<String, Surface>,
+    width: bool,
+    missing: f64,
+) -> Result<f64, RenderError> {
+    let Some(spec) = spec.filter(|spec| !spec.is_null()) else {
+        return Ok(missing);
+    };
     if let Some(number) = spec.as_f64() {
-        return checked_dimension(number.round());
+        return Ok(number.round());
     }
     if let Some(text) = spec.as_str() {
         if matches!(text, "input" | "screen" | "auto" | "resolution" | "100%") {
-            return Ok(full);
+            return Ok(f64::from(full));
         }
         if let Some(percent) = text
             .strip_suffix('%')
@@ -650,19 +945,19 @@ fn size_component(
         {
             let computed = f64::from(full) * percent / 100.0;
             if computed.is_finite() {
-                return checked_dimension(computed.round());
+                return Ok(computed.round());
             }
         }
-        return Ok(full);
+        return Ok(missing);
     }
     if let Some(object) = spec.as_object() {
         if let Some(name) = object.get("inputOverride").and_then(JsonValue::as_str) {
             if let Some(surface) = resource_surface(resources, name) {
-                return Ok(if width {
+                return Ok(f64::from(if width {
                     surface.width()
                 } else {
                     surface.height()
-                });
+                }));
             }
         }
         if let Some(name) = object.get("param").and_then(JsonValue::as_str) {
@@ -687,11 +982,11 @@ fn size_component(
                 .filter(|value| value.is_finite())
                 .or(authored_dimension)
                 .unwrap_or_else(|| compute(param_default.unwrap_or(64.0)));
-            return if computed.is_finite() {
-                checked_dimension(computed.round())
+            return Ok(if computed.is_finite() {
+                computed.round()
             } else {
-                Ok(full)
-            };
+                missing
+            });
         }
         if let Some(name) = object.get("screenDivide").and_then(JsonValue::as_str) {
             let usable_divisor = |value: &f64| value.is_finite() && *value > 0.0;
@@ -707,7 +1002,7 @@ fn size_component(
                 })
                 .unwrap_or(1.0)
                 .max(1.0);
-            return checked_dimension((f64::from(full) / divisor).ceil());
+            return Ok((f64::from(full) / divisor).ceil());
         }
         if let Some(scale) = object.get("scale") {
             let mut computed = scale
@@ -724,10 +1019,10 @@ fn size_component(
                     computed = computed.min(max);
                 }
             }
-            return checked_dimension(computed.floor());
+            return Ok(computed.floor());
         }
     }
-    Ok(full)
+    Ok(missing)
 }
 
 fn checked_dimension(value: f64) -> Result<u32, RenderError> {

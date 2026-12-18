@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::catalog::RenderPass;
 use crate::external_input::{MeshData, empty_mesh_data};
-use crate::pass_runner::texture_dimensions;
+use crate::pass_runner::{pass_clears, texture_dimensions};
 use crate::texture_format::truncate_to_binary16;
 use crate::{
     FilterMode, RenderError, Surface, TextureFormat, Value, quantize_texture, sample_bilinear,
@@ -374,11 +374,16 @@ pub fn execute_draw_pass_with(
             .map(|surface| (surface.width(), surface.height()))
             .unwrap_or(fallback_dimensions)
     };
-    let mut destination = resources
-        .get(&attachment)
-        .filter(|surface| surface.width() == pass_width && surface.height() == pass_height)
-        .cloned()
-        .unwrap_or(Surface::new(pass_width, pass_height)?);
+    let mut destination = if pass_clears(&pass.execution) {
+        // A clearing draw pass starts its attachment at transparent black.
+        Surface::new(pass_width, pass_height)?
+    } else {
+        resources
+            .get(&attachment)
+            .filter(|surface| surface.width() == pass_width && surface.height() == pass_height)
+            .cloned()
+            .unwrap_or(Surface::new(pass_width, pass_height)?)
+    };
     let pixels = match key {
         "filter/wormhole:deposit" => wormhole(pass, uniforms, resources, &mut destination)?,
         "filter3d/flow3d:deposit" => flow3d(pass, uniforms, resources, &mut destination)?,
