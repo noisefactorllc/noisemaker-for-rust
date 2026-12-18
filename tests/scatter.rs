@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use noisemaker_cpu::catalog::{RenderPass, effect_catalog};
-use noisemaker_cpu::draw_ops::{billboard_hash, billboard_shape_alpha, compute_clip_center};
+use noisemaker_cpu::draw_ops::{
+    billboard_hash, billboard_shape_alpha, compute_clip_center, round_mantissa,
+};
 use noisemaker_cpu::{
     CpuRenderer, RenderOptions, Surface, TextureFormat, Value, draw_op_keys, execute_draw_pass,
     scatter_point_pixel,
@@ -609,7 +611,12 @@ fn billboard_hash_shapes_sprite_rotation_and_both_blends_are_exact() {
     .unwrap();
     assert_eq!(
         &sprite["global_billboard_trail"].data()[16..20],
-        &[0.1, 0.1, 0.6, 0.4]
+        &[
+            round_mantissa(0.1),
+            round_mantissa(0.1),
+            round_mantissa(0.6),
+            round_mantissa(0.4)
+        ]
     );
 }
 
@@ -685,6 +692,74 @@ fn billboard_alpha_uses_order_texture_for_overlapping_nonflat_particles() {
 }
 
 #[test]
+fn billboard_deposit_rounds_its_fragment_output_to_the_fixed_2048_ulp_mantissa_grid() {
+    // deposit.frag/deposit.wgsl `roundMantissa`: (bits + 0x400) & 0xFFFFF800. Rounding is
+    // half-up on the low 11 mantissa bits, so two values that differ only inside one step
+    // collapse onto the same texel the authority blends.
+    assert_eq!(round_mantissa(1.0).to_bits() & 0x7ff, 0);
+    assert_eq!(round_mantissa(1.0), 1.0);
+    assert_eq!(round_mantissa(0.0), 0.0);
+    let base = 0.137_359_62_f32; // a grid value: 0x3e0ca800 has its low 11 mantissa bits clear
+    let step = 2.0_f32.powi(-15); // one 2048-ULP step at this exponent
+    assert_eq!(round_mantissa(base), base);
+    assert_eq!(
+        round_mantissa(base + 2.0_f32.powi(-17)),
+        base,
+        "a sub-step difference must collapse onto the grid"
+    );
+    assert_eq!(
+        round_mantissa(base + step),
+        base + step,
+        "a full step must land on the next grid value"
+    );
+
+    // The adapter stores the rounded fragment output, not the raw fragment value.
+    let xyz = state(1, 1, &[[0.4375, 0.4375, 0.0, 1.0]]);
+    let rgba = state(1, 1, &[[0.37, 0.11, 0.0, 0.53]]);
+    let mut resources = BTreeMap::from([
+        ("global_xyz".into(), xyz),
+        ("global_rgba".into(), rgba),
+        ("tex".into(), Surface::new(1, 1).unwrap()),
+    ]);
+    let uniforms = BTreeMap::from([
+        ("density".into(), Value::Float(100.0)),
+        ("shapeMode".into(), Value::Int(3)),
+        ("depositOpacity".into(), Value::Float(100.0)),
+        ("seed".into(), Value::Int(42)),
+        ("sizeVariation".into(), Value::Float(0.0)),
+        ("rotationVar".into(), Value::Float(0.0)),
+        ("pointSize".into(), Value::Float(4.0)),
+        ("viewMode".into(), Value::Int(0)),
+        ("rotateX".into(), Value::Float(0.0)),
+        ("rotateY".into(), Value::Float(0.0)),
+        ("rotateZ".into(), Value::Float(0.0)),
+        ("posX".into(), Value::Float(0.0)),
+        ("posY".into(), Value::Float(0.0)),
+        ("viewScale".into(), Value::Float(1.0)),
+    ]);
+    let formats = BTreeMap::from([("global_billboard_trail".into(), TextureFormat::Rgba32f)]);
+    execute_draw_pass(
+        "render/pointsBillboardRender:deposit",
+        named_pass("render/pointsBillboardRender", "deposit_0"),
+        &uniforms,
+        &mut resources,
+        8,
+        8,
+        &formats,
+    )
+    .unwrap();
+    let raw = [0.37_f32, 0.11, 0.0, 0.53];
+    let center = &resources["global_billboard_trail"].data()[140..144];
+    for channel in 0..4 {
+        assert_eq!(
+            center[channel],
+            round_mantissa(raw[channel]),
+            "center channel {channel} must store the rounded value"
+        );
+    }
+}
+
+#[test]
 fn billboard_additive_defocus_layer_uses_sprite_mean_and_blur_weight() {
     let uniforms = BTreeMap::from([
         ("density".into(), Value::Float(100.0)),
@@ -725,8 +800,8 @@ fn billboard_additive_defocus_layer_uses_sprite_mean_and_blur_weight() {
     .unwrap();
     let blur_pixels = 20.0_f64 * 39.0 / 79.0;
     let expansion = 1.0 + blur_pixels;
-    let expected = (1.0 / (0.19724318 * expansion * expansion)) as f32;
-    assert!((resources["defocus"].data()[48] - expected).abs() < 1e-6);
+    let expected = round_mantissa((1.0 / (0.19724318 * expansion * expansion)) as f32);
+    assert_eq!(resources["defocus"].data()[48], expected);
 
     resources.insert("defocus".into(), Surface::new(2, 2).unwrap());
     execute_draw_pass(
