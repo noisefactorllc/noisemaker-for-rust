@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::catalog::RenderPass;
 use crate::external_input::{MeshData, empty_mesh_data};
-use crate::pass_runner::{pass_clears, texture_dimensions};
+use crate::pass_runner::{PassViewport, pass_clears, resolve_viewport, texture_dimensions};
 use crate::texture_format::truncate_to_binary16;
 use crate::{
     FilterMode, RenderError, Surface, TextureFormat, Value, quantize_texture, sample_bilinear,
@@ -139,6 +139,29 @@ pub fn scatter_point_pixel(
     }
     let storage_row = i64::from(destination_height) - 1 - gl_row;
     Some(((storage_row * i64::from(destination_width) + gl_col) * 4) as usize)
+}
+
+/// Map a clip-space point to the storage offset it lands on, and drop the point
+/// when the pass viewport does not cover that texel.
+fn scatter_point_pixel_in_view(
+    viewport: PassViewport,
+    clip_x: f32,
+    clip_y: f32,
+    clip_w: f32,
+    destination_width: u32,
+    destination_height: u32,
+) -> Option<usize> {
+    let offset = scatter_point_pixel(
+        clip_x,
+        clip_y,
+        clip_w,
+        destination_width,
+        destination_height,
+    )?;
+    let texel = (offset / 4) as u32;
+    viewport
+        .contains(texel % destination_width, texel / destination_width)
+        .then_some(offset)
 }
 
 fn vector3(uniforms: &BTreeMap<String, Value>, name: &str) -> Result<[f32; 3], RenderError> {
@@ -353,10 +376,10 @@ pub fn execute_draw_pass_with(
             pass: pass.name.clone(),
         });
     }
-    let viewport = pass
+    let viewport_spec = pass
         .execution
         .get("viewport")
-        .unwrap_or(&serde_json::Value::Null);
+        .filter(|spec| spec.is_object());
     let attachment =
         pass.outputs
             .values()
@@ -365,15 +388,29 @@ pub fn execute_draw_pass_with(
             .ok_or_else(|| RenderError::InvalidGraph {
                 message: format!("draw pass {:?} has no output", pass.name),
             })?;
-    let fallback_dimensions = texture_dimensions(viewport, uniforms, width, height, resources)?;
-    let (pass_width, pass_height) = if pass.execution.contains_key("viewport") {
-        fallback_dimensions
-    } else {
-        resources
-            .get(&attachment)
-            .map(|surface| (surface.width(), surface.height()))
-            .unwrap_or(fallback_dimensions)
-    };
+    let fallback_dimensions = texture_dimensions(
+        viewport_spec.unwrap_or(&serde_json::Value::Null),
+        uniforms,
+        width,
+        height,
+        resources,
+    )?;
+    // A pass viewport only limits the rectangle the pass writes. The
+    // attachment keeps the size it already has, and an attachment that does
+    // not exist yet keeps the size its dimension spec implies.
+    let (pass_width, pass_height) = resources
+        .get(&attachment)
+        .map(|surface| (surface.width(), surface.height()))
+        .unwrap_or(fallback_dimensions);
+    let viewport = resolve_viewport(
+        viewport_spec,
+        uniforms,
+        width,
+        height,
+        resources,
+        pass_width,
+        pass_height,
+    )?;
     let mut destination = if pass_clears(&pass.execution) {
         // A clearing draw pass starts its attachment at transparent black.
         Surface::new(pass_width, pass_height)?
@@ -385,25 +422,30 @@ pub fn execute_draw_pass_with(
             .unwrap_or(Surface::new(pass_width, pass_height)?)
     };
     let pixels = match key {
-        "filter/wormhole:deposit" => wormhole(pass, uniforms, resources, &mut destination)?,
-        "filter3d/flow3d:deposit" => flow3d(pass, uniforms, resources, &mut destination)?,
-        "points/dla:depositGrid" => dla(pass, uniforms, resources, &mut destination)?,
+        "filter/wormhole:deposit" => {
+            wormhole(pass, uniforms, resources, &mut destination, viewport)?
+        }
+        "filter3d/flow3d:deposit" => flow3d(pass, uniforms, resources, &mut destination, viewport)?,
+        "points/dla:depositGrid" => dla(pass, uniforms, resources, &mut destination, viewport)?,
         "points/lenia:deposit" => lenia(
             pass,
             uniforms,
             resources,
             &mut destination,
             formats.get(&attachment).copied().unwrap_or_default(),
+            viewport,
         )?,
-        "points/physarum:deposit" => physarum(pass, uniforms, resources, &mut destination)?,
+        "points/physarum:deposit" => {
+            physarum(pass, uniforms, resources, &mut destination, viewport)?
+        }
         "render/meshRender:render" => {
-            mesh_render_triangles(uniforms, external_inputs, &mut destination)?
+            mesh_render_triangles(uniforms, external_inputs, &mut destination, viewport)?
         }
         "render/pointsRender:deposit" => {
-            points_render(pass, uniforms, resources, &mut destination)?
+            points_render(pass, uniforms, resources, &mut destination, viewport)?
         }
         "render/pointsBillboardRender:deposit" => {
-            billboard(pass, uniforms, resources, &mut destination)?
+            billboard(pass, uniforms, resources, &mut destination, viewport)?
         }
         _ => unreachable!(),
     };
@@ -431,6 +473,7 @@ fn dla(
     uniforms: &BTreeMap<String, Value>,
     resources: &BTreeMap<String, Surface>,
     destination: &mut Surface,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     let xyz = input(pass, resources, "xyzTex")?;
     let vel = input(pass, resources, "velTex")?;
@@ -442,7 +485,8 @@ fn dla(
             return Ok(());
         }
         let position = texel_fetch_agent(xyz, sx, sy);
-        let Some(offset) = scatter_point_pixel(
+        let Some(offset) = scatter_point_pixel_in_view(
+            viewport,
             position[0] * 2.0 - 1.0,
             position[1] * 2.0 - 1.0,
             1.0,
@@ -469,6 +513,7 @@ fn lenia(
     resources: &BTreeMap<String, Surface>,
     destination: &mut Surface,
     format: TextureFormat,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     let xyz = input(pass, resources, "xyzTex")?;
     let amount = scalar(uniforms, "depositAmount")?;
@@ -480,7 +525,8 @@ fn lenia(
         if position[3] < 0.5 {
             return Ok(());
         }
-        let Some(offset) = scatter_point_pixel(
+        let Some(offset) = scatter_point_pixel_in_view(
+            viewport,
             position[0] * 2.0 - 1.0,
             position[1] * 2.0 - 1.0,
             1.0,
@@ -511,6 +557,7 @@ fn physarum(
     uniforms: &BTreeMap<String, Value>,
     resources: &BTreeMap<String, Surface>,
     destination: &mut Surface,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     let xyz = input(pass, resources, "xyzTex")?;
     let rgba = input(pass, resources, "rgbaTex")?;
@@ -521,7 +568,8 @@ fn physarum(
         if position[3] < 0.5 {
             return Ok(());
         }
-        let Some(offset) = scatter_point_pixel(
+        let Some(offset) = scatter_point_pixel_in_view(
+            viewport,
             position[0] * 2.0 - 1.0,
             position[1] * 2.0 - 1.0,
             1.0,
@@ -547,6 +595,7 @@ fn points_render(
     uniforms: &BTreeMap<String, Value>,
     resources: &BTreeMap<String, Surface>,
     destination: &mut Surface,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     let xyz = input(pass, resources, "xyzTex")?;
     let rgba = input(pass, resources, "rgbaTex")?;
@@ -594,7 +643,8 @@ fn points_render(
             return Ok(());
         };
         let [clip_x, clip_y] = view.map_or([clip_x, clip_y], |v| v.image_to_clip(clip_x, clip_y));
-        let Some(offset) = scatter_point_pixel(
+        let Some(offset) = scatter_point_pixel_in_view(
+            viewport,
             clip_x,
             clip_y,
             1.0,
@@ -618,6 +668,7 @@ fn flow3d(
     uniforms: &BTreeMap<String, Value>,
     resources: &BTreeMap<String, Surface>,
     destination: &mut Surface,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     let state1 = input(pass, resources, "stateTex1")?;
     let state2 = input(pass, resources, "stateTex2")?;
@@ -666,6 +717,9 @@ fn flow3d(
         }
         let offset =
             ((i64::from(atlas_height) - 1 - gl_row) * i64::from(volume_size) + gl_col) as usize * 4;
+        if !viewport.contains(gl_col as u32, (i64::from(atlas_height) - 1 - gl_row) as u32) {
+            continue;
+        }
         let data = destination.data_mut();
         for channel in 0..3 {
             data[offset + channel] += color[channel];
@@ -703,6 +757,7 @@ fn wormhole(
     uniforms: &BTreeMap<String, Value>,
     resources: &BTreeMap<String, Surface>,
     destination: &mut Surface,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     const TAU: f32 = 6.28318530717959;
     let source = input(pass, resources, "inputTex")?;
@@ -741,6 +796,9 @@ fn wormhole(
                 destination_y = wrap_repeat(destination_y, height);
             }
             let destination_row = height - 1 - destination_y;
+            if !viewport.contains(destination_x as u32, destination_row as u32) {
+                continue;
+            }
             let destination_offset = ((destination_row * width + destination_x) * 4) as usize;
             let weight = lightness * lightness;
             for channel in 0..3 {
@@ -929,6 +987,7 @@ fn billboard(
     uniforms: &BTreeMap<String, Value>,
     resources: &BTreeMap<String, Surface>,
     destination: &mut Surface,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     const TAU_APPROX: f64 = 6.283185;
     let xyz = input(pass, resources, "xyzTex")?;
@@ -1126,6 +1185,9 @@ fn billboard(
                 };
                 let destination_offset =
                     ((storage_row * i64::from(destination_width) + column) * 4) as usize;
+                if !viewport.contains(column as u32, storage_row as u32) {
+                    continue;
+                }
                 if premultiplied {
                     let inverse_alpha = 1.0 - source[3];
                     for channel in 0..4 {
@@ -1176,6 +1238,7 @@ fn mesh_render_triangles(
     uniforms: &BTreeMap<String, Value>,
     external_inputs: &crate::external_input::ExternalInputs,
     destination: &mut Surface,
+    viewport: PassViewport,
 ) -> Result<usize, RenderError> {
     // With no mesh_data, draw the zero mesh upstream samples before an upload.
     let mesh_data: &MeshData = if let Some(mesh_data) = &external_inputs.mesh_data {
@@ -1284,6 +1347,9 @@ fn mesh_render_triangles(
             let cy = py_gl as f32 + 0.5;
             for px_gl in min_x..=max_x {
                 let cx = px_gl as f32 + 0.5;
+                if !viewport.contains(px_gl as u32, row as u32) {
+                    continue;
+                }
                 // Barycentric coordinates via edge functions (CCW, positive area).
                 let b0 = ((v1.px - v0.px) * (cy - v0.py) - (v1.py - v0.py) * (cx - v0.px)) / area;
                 let b1 = ((v2.px - v1.px) * (cy - v1.py) - (v2.py - v1.py) * (cx - v1.px)) / area;

@@ -849,3 +849,102 @@ fn draw_pass_clear_starts_the_attachment_at_transparent_black() {
     assert_eq!(draw(false), vec![1.25, 0.0, 0.0, 2.0]);
     assert_eq!(draw(true), vec![0.25, 0.0, 0.0, 1.0]);
 }
+
+#[test]
+fn draw_pass_viewport_keeps_the_attachment_size_and_clips_writes() {
+    // One lenia agent at the clip origin lands on storage texel (4, 3) of an
+    // 8x8 attachment. A viewport over that texel keeps the deposit, a viewport
+    // elsewhere drops it, and the attachment keeps its 8x8 size in both cases.
+    let uniforms = BTreeMap::from([("depositAmount".into(), Value::Float(0.25))]);
+    let formats = BTreeMap::from([("global_lenia_density".into(), TextureFormat::Rgba32f)]);
+    let draw = |agents: &[[f32; 4]], viewport: Option<serde_json::Value>, clear: bool| {
+        let mut pass = draw_pass("points/lenia", "deposit").clone();
+        if let Some(viewport) = viewport {
+            pass.execution.insert("viewport".into(), viewport);
+        }
+        if clear {
+            pass.execution
+                .insert("clear".into(), serde_json::Value::Bool(true));
+        }
+        let mut resources = BTreeMap::from([
+            ("global_xyz".into(), state(agents.len() as u32, 1, agents)),
+            (
+                "global_lenia_density".into(),
+                state(8, 8, &[[1.0, 0.0, 0.0, 1.0]; 64]),
+            ),
+        ]);
+        execute_draw_pass(
+            "points/lenia:deposit",
+            &pass,
+            &uniforms,
+            &mut resources,
+            8,
+            8,
+            &formats,
+        )
+        .unwrap();
+        let surface = &resources["global_lenia_density"];
+        assert_eq!((surface.width(), surface.height()), (8, 8));
+        surface.data().to_vec()
+    };
+    let texel =
+        |data: &[f32], x: usize, y: usize| data[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].to_vec();
+    let centre = [[0.5, 0.5, 0.0, 1.0]];
+
+    // Both viewport spellings cover the deposit texel and touch nothing else.
+    for viewport in [
+        serde_json::json!({"x": 4, "y": 4, "w": 1, "h": 1}),
+        serde_json::json!({"x": 2, "y": 2, "width": 4, "height": 4}),
+    ] {
+        let data = draw(&centre, Some(viewport), false);
+        assert_eq!(texel(&data, 4, 3), vec![1.25, 0.0, 0.0, 2.0]);
+        assert_eq!(texel(&data, 5, 3), vec![1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(texel(&data, 0, 7), vec![1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            data.chunks(4)
+                .filter(|t| t[0] != 1.0 || t[3] != 1.0)
+                .count(),
+            1
+        );
+    }
+
+    // A viewport that does not cover the deposit drops it entirely.
+    let outside = draw(
+        &centre,
+        Some(serde_json::json!({"x": 0, "y": 0, "w": 4, "h": 3})),
+        false,
+    );
+    assert_eq!(outside, [1.0_f32, 0.0, 0.0, 1.0].repeat(64));
+
+    // A second agent that lands outside the viewport writes nothing, so the
+    // texels the viewport does cover match the single-agent result.
+    let pair = draw(
+        &[[0.5, 0.5, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]],
+        Some(serde_json::json!({"x": 2, "y": 2, "width": 4, "height": 4})),
+        false,
+    );
+    assert_eq!(
+        pair,
+        draw(
+            &centre,
+            Some(serde_json::json!({"x": 2, "y": 2, "width": 4, "height": 4})),
+            false
+        )
+    );
+
+    // A clearing pass with a viewport starts the whole attachment at
+    // transparent black, including every texel outside the viewport.
+    let cleared = draw(
+        &centre,
+        Some(serde_json::json!({"x": 4, "y": 4, "w": 1, "h": 1})),
+        true,
+    );
+    assert_eq!(texel(&cleared, 4, 3), vec![0.25, 0.0, 0.0, 1.0]);
+    assert_eq!(
+        cleared
+            .chunks(4)
+            .filter(|t| t.iter().any(|c| *c != 0.0))
+            .count(),
+        1
+    );
+}

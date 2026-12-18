@@ -280,7 +280,7 @@ pub fn texture_dimensions(
 
 /// The attachment sub-rectangle a pass writes, in top-down storage rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PassViewport {
+pub(crate) struct PassViewport {
     x: u32,
     y: u32,
     width: u32,
@@ -288,13 +288,17 @@ struct PassViewport {
 }
 
 impl PassViewport {
-    fn full(width: u32, height: u32) -> Self {
+    pub(crate) fn full(width: u32, height: u32) -> Self {
         Self {
             x: 0,
             y: 0,
             width,
             height,
         }
+    }
+
+    pub(crate) fn contains(self, x: u32, y: u32) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
     fn columns(self) -> std::ops::Range<u32> {
@@ -309,7 +313,7 @@ impl PassViewport {
 /// Resolve an authored pass `viewport` to the attachment rectangle it writes.
 /// The spec resolves against the frame dimensions as the authority resolves
 /// it, then clamps to the attachment, whose own size never changes.
-fn resolve_viewport(
+pub(crate) fn resolve_viewport(
     spec: Option<&JsonValue>,
     params: &BTreeMap<String, Value>,
     frame_width: u32,
