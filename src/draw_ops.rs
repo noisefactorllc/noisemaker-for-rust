@@ -687,11 +687,8 @@ pub fn billboard_hash(value: f32, seed: f32) -> f64 {
     f64::from(hash_uint32((value + seed).to_bits())) / 4_294_967_295.0
 }
 
-/// `roundMantissa` from deposit.frag / deposit.wgsl: round to a fixed mantissa so both
-/// backends feed the blend unit identical texels. The GPU's own fragment rounding differs
-/// by a few low bits, so the fragment output is snapped to a 2048-ULP grid (half-up on the
-/// low 11 mantissa bits) before it is blended. `&` on a `u32` gives GLSL `uint` arithmetic,
-/// which wraps modulo 2^32.
+/// `round_mantissa` from deposit.frag / deposit.wgsl: round to a fixed mantissa so both backends
+/// feed the blend unit identical texels; the GPU's own fragment rounding differs by a few low bits.
 #[must_use]
 pub fn round_mantissa(value: f32) -> f32 {
     f32::from_bits(value.to_bits().wrapping_add(0x400) & 0xFFFF_F800)
@@ -1049,8 +1046,6 @@ fn billboard(
                         blur_radius,
                     )
                 };
-                // deposit.frag/deposit.wgsl round the fragment output before the blend unit
-                // sees it.
                 let source = source.map(round_mantissa);
                 let destination_offset =
                     ((storage_row * i64::from(destination_width) + column) * 4) as usize;

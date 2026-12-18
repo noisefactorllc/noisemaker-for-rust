@@ -693,9 +693,6 @@ fn billboard_alpha_uses_order_texture_for_overlapping_nonflat_particles() {
 
 #[test]
 fn billboard_deposit_rounds_its_fragment_output_to_the_fixed_2048_ulp_mantissa_grid() {
-    // deposit.frag/deposit.wgsl `roundMantissa`: (bits + 0x400) & 0xFFFFF800. Rounding is
-    // half-up on the low 11 mantissa bits, so two values that differ only inside one step
-    // collapse onto the same texel the authority blends.
     assert_eq!(round_mantissa(1.0).to_bits() & 0x7ff, 0);
     assert_eq!(round_mantissa(1.0), 1.0);
     assert_eq!(round_mantissa(0.0), 0.0);
