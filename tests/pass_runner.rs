@@ -1201,3 +1201,95 @@ fn fragment_blend_combines_the_output_with_the_attachment_backdrop() {
         }
     }
 }
+
+#[test]
+fn adapter_pass_honors_viewport_blend_and_clear() {
+    // The median adapter computes a full-surface result. The pass must still
+    // keep the attachment size, write only its viewport, keep the backdrop
+    // outside it, and blend each written texel against that backdrop.
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let program = constant_program(&[0.0, 0.0, 0.0, 0.0]);
+    let uniforms = BTreeMap::from([
+        ("RADIUS".into(), Value::Float(0.0)),
+        ("threshold".into(), Value::Float(0.0)),
+    ]);
+    let run = |execution: &[(&str, serde_json::Value)]| {
+        let mut render_pass = pass(
+            BTreeMap::from([("inputTex".into(), "source".into())]),
+            BTreeMap::from([("fragColor".into(), "target".into())]),
+            None,
+        );
+        render_pass.key = Some("filter/median:median".into());
+        for (name, value) in execution {
+            render_pass
+                .execution
+                .insert((*name).to_string(), value.clone());
+        }
+        let mut resources = BTreeMap::from([
+            ("target".into(), red_attachment(8, 8)),
+            (
+                "source".into(),
+                Surface::from_f32(8, 8, green.repeat(64)).unwrap(),
+            ),
+        ]);
+        execute_pass(
+            &program,
+            &render_pass,
+            &uniforms,
+            &mut resources,
+            8,
+            8,
+            &BTreeMap::new(),
+            None,
+            false,
+        )
+        .unwrap();
+        resources.remove("target").unwrap()
+    };
+
+    // Both viewport spellings keep the 8x8 size and write only their rectangle.
+    for (viewport, left, top) in [
+        (json!({"x": 0, "y": 0, "w": 4, "h": 4}), 0, 4),
+        (json!({"x": 2, "y": 2, "width": 4, "height": 4}), 2, 2),
+    ] {
+        let surface = run(&[("viewport", viewport.clone())]);
+        assert_eq!((surface.width(), surface.height()), (8, 8));
+        for y in 0..8 {
+            for x in 0..8 {
+                let inside = (left..left + 4).contains(&x) && (top..top + 4).contains(&y);
+                let expected = if inside { green } else { [1.0, 0.0, 0.0, 1.0] };
+                assert_eq!(pixel(&surface, x, y), expected, "{viewport} ({x}, {y})");
+            }
+        }
+    }
+
+    // A one/one blend adds the adapter output to the backdrop inside the viewport.
+    let blended = run(&[
+        ("blend", json!(["one", "one"])),
+        ("viewport", json!({"x": 2, "y": 2, "width": 4, "height": 4})),
+    ]);
+    for y in 0..8 {
+        for x in 0..8 {
+            let inside = (2..6).contains(&x) && (2..6).contains(&y);
+            let expected = if inside {
+                [1.0, 1.0, 0.0, 2.0]
+            } else {
+                [1.0, 0.0, 0.0, 1.0]
+            };
+            assert_eq!(pixel(&blended, x, y), expected, "({x}, {y})");
+        }
+    }
+
+    // A clear adapter pass starts at transparent black outside the viewport.
+    let cleared = run(&[
+        ("clear", json!(true)),
+        ("viewport", json!({"x": 2, "y": 2, "width": 4, "height": 4})),
+    ]);
+    for y in 0..8 {
+        for x in 0..8 {
+            let inside = (2..6).contains(&x) && (2..6).contains(&y);
+            let expected = if inside { green } else { [0.0, 0.0, 0.0, 0.0] };
+            assert_eq!(pixel(&cleared, x, y), expected, "({x}, {y})");
+        }
+    }
+}

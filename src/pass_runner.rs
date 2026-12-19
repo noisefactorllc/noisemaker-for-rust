@@ -611,6 +611,17 @@ pub(crate) fn execute_pass_with_shaders(
         .first()
         .map(|destination| (destination.1, destination.2))
         .unwrap_or(fallback_dimensions);
+    let viewport = resolve_viewport(
+        viewport_spec,
+        uniforms,
+        width,
+        height,
+        resources,
+        pass_width,
+        pass_height,
+    )?;
+    let blend = PassBlend::from_execution(&render_pass.execution);
+    let clears = pass_clears(&render_pass.execution);
     if let Some(key) = &render_pass.key {
         let adapted = execute_semantic_fragment_adapter(
             key,
@@ -630,7 +641,16 @@ pub(crate) fn execute_pass_with_shaders(
             pass_height,
             shaders,
         )?);
-        if let Some((attachment, mut surface)) = adapted {
+        if let Some((attachment, output)) = adapted {
+            // The adapter computes the fragment value for every texel. The
+            // pass still writes only inside its viewport, keeps the backdrop
+            // elsewhere, and blends each written texel against that backdrop.
+            let mut surface = compose_pass_output(
+                output,
+                pass_backdrop(&attachment, resources, pass_width, pass_height, clears)?,
+                viewport,
+                blend,
+            )?;
             quantize_texture(
                 &mut surface,
                 formats.get(&attachment).copied().unwrap_or_default(),
@@ -695,37 +715,12 @@ pub(crate) fn execute_pass_with_shaders(
         context.uniforms.insert(uniform.name.clone(), sampler);
     }
 
-    let viewport = resolve_viewport(
-        viewport_spec,
-        uniforms,
-        width,
-        height,
-        resources,
-        pass_width,
-        pass_height,
-    )?;
-    let blend = PassBlend::from_execution(&render_pass.execution);
     // Outside the viewport the pass keeps the attachment's previous texels,
     // and a clear starts the pass from transparent black everywhere.
-    let mut surfaces = if pass_clears(&render_pass.execution) {
-        output_names
-            .iter()
-            .map(|_| Surface::new(pass_width, pass_height).map_err(RenderError::from))
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        output_names
-            .iter()
-            .zip(&attachment_names)
-            .map(|(_, attachment)| -> Result<Surface, RenderError> {
-                if let Some(surface) = resources.get(attachment).filter(|surface| {
-                    surface.width() == pass_width && surface.height() == pass_height
-                }) {
-                    return Ok(surface.clone());
-                }
-                Ok(Surface::new(pass_width, pass_height)?)
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let mut surfaces = attachment_names
+        .iter()
+        .map(|attachment| pass_backdrop(attachment, resources, pass_width, pass_height, clears))
+        .collect::<Result<Vec<_>, _>>()?;
     if derivatives {
         render_derivative(
             program,
@@ -801,6 +796,67 @@ fn bind_pixel(context: &mut PixelContext, x: u32, shader_y: u32, width: u32, hei
     for name in ["v_texCoord", "vTexCoord", "texCoord"] {
         context.varyings.insert(name.into(), uv.clone());
     }
+}
+
+/// Seed a pass output from its previous attachment, or from transparent black
+/// when the pass clears.
+fn pass_backdrop(
+    attachment: &str,
+    resources: &BTreeMap<String, Surface>,
+    width: u32,
+    height: u32,
+    clears: bool,
+) -> Result<Surface, RenderError> {
+    if !clears {
+        if let Some(surface) = resources
+            .get(attachment)
+            .filter(|surface| surface.width() == width && surface.height() == height)
+        {
+            return Ok(surface.clone());
+        }
+    }
+    Ok(Surface::new(width, height)?)
+}
+
+/// Write a full-surface fragment result into the pass backdrop, restricted to
+/// the pass viewport and blended with the pass blend factors.
+fn compose_pass_output(
+    output: Surface,
+    mut backdrop: Surface,
+    viewport: PassViewport,
+    blend: Option<PassBlend>,
+) -> Result<Surface, RenderError> {
+    if (output.width(), output.height()) != (backdrop.width(), backdrop.height()) {
+        return Err(RenderError::InvalidGraph {
+            message: format!(
+                "adapter output is {}x{} for a {}x{} attachment",
+                output.width(),
+                output.height(),
+                backdrop.width(),
+                backdrop.height()
+            ),
+        });
+    }
+    let width = output.width();
+    for storage_y in viewport.rows() {
+        for x in viewport.columns() {
+            let offset = ((storage_y * width + x) * 4) as usize;
+            let data = output.data();
+            let source = [
+                data[offset],
+                data[offset + 1],
+                data[offset + 2],
+                data[offset + 3],
+            ];
+            let target = &mut backdrop.data_mut()[offset..offset + 4];
+            let written = match blend {
+                Some(blend) => blend.apply(source, [target[0], target[1], target[2], target[3]]),
+                None => source,
+            };
+            target.copy_from_slice(&written);
+        }
+    }
+    Ok(backdrop)
 }
 
 fn write_outputs(
