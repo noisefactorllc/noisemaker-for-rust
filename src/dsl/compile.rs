@@ -1296,15 +1296,13 @@ fn evaluate_value(
                     random::child(value, scope, 0, resolving, &format!("c{index}"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            // A component is a number or an `osc(...)` binding. Upstream's
-            // validator accepts a binding per component of a vec3 parameter
-            // and resolves it at run time (lang/validator.js vec3 branch:
-            // `compileAutomationDescriptor(arg)`).
-            if values.len() != *width
-                || values
-                    .iter()
-                    .any(|value| !matches!(value, Evaluated::Number(_) | Evaluated::Automation(_)))
-            {
+            // The constructor keeps every component: a vec3 parameter accepts an
+            // `osc(...)` binding and resolves it at run time (lang/validator.js
+            // vec3 branch: `compileAutomationDescriptor(arg)`), and the vec2,
+            // vec4 and color branches report a component that is not a number as
+            // S002 and substitute 0. The parameter decides which applies, so
+            // only the component count is checked here.
+            if values.len() != *width {
                 return Err(DslError::new(
                     format!("vec{width} requires {width} numeric values"),
                     loc,

@@ -2398,6 +2398,16 @@ fn non_numeric_color_elements_report_s002_and_substitute_zero() {
             "search synth\nsolid(color: vec3(osc(min: 0, max: 1), 0.25, 0.5)).write(o0)\n",
             "Argument out of range for 'color' in solid()",
         ),
+        // A component that is neither a number nor an `osc(...)` binding takes
+        // the same S002 branch, in a constructor and in an array literal.
+        (
+            "search synth\nsolid(color: vec3(true, 0.25, 0.5)).write(o0)\n",
+            "Argument out of range for 'color' in solid()",
+        ),
+        (
+            "search synth\nsolid(color: [true, 0.25, 0.5]).write(o0)\n",
+            "Array element must be a number for 'color' in solid()",
+        ),
     ] {
         let plan = compile_dsl(source, "color-element.dsl")
             .unwrap_or_else(|error| panic!("{source}: {error}"));
