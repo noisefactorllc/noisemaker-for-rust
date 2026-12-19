@@ -1807,6 +1807,48 @@ fn compiler_keeps_let_bound_negative_zero_on_a_float_parameter() {
 }
 
 #[test]
+fn a_vector_parameter_takes_its_default_from_an_automation_argument() {
+    // An osc()/midi() value is not an array, so the vec2, vec4 and color
+    // branches report S002 and keep the declared default.
+    for (body, effect_id, param, default) in [
+        (
+            "media(imageSize: osc(sine))",
+            "synth/media",
+            "imageSize",
+            ParamValue::Vector(vec![1024.0, 1024.0]),
+        ),
+        (
+            "remap(zone7_bounds: osc(sine))",
+            "synth/remap",
+            "zone7_bounds",
+            ParamValue::Vector64(vec![0.0, 0.0, 1.0, 1.0]),
+        ),
+        (
+            "remap(bgColor: osc(sine))",
+            "synth/remap",
+            "bgColor",
+            ParamValue::Vector64(vec![0.0, 0.0, 0.0]),
+        ),
+    ] {
+        let source = format!("search synth\n{body}.write(o0)\nrender(o0)");
+        let plan = compile_dsl(&source, "automation.dsl").unwrap();
+        assert_eq!(
+            plan.diagnostics
+                .iter()
+                .map(|entry| entry.code)
+                .collect::<Vec<_>>(),
+            ["S002"],
+            "{body}"
+        );
+        assert_eq!(
+            nonfinite_param(&source, effect_id, param),
+            default,
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn a_let_bound_number_stays_a_number_on_a_scalar_parameter() {
     // Only an array literal takes the array path; a let-bound scalar reaches
     // the numeric branch as a number.
