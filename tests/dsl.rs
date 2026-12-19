@@ -1808,8 +1808,6 @@ fn compiler_keeps_let_bound_negative_zero_on_a_float_parameter() {
 
 #[test]
 fn a_vector_parameter_takes_its_default_from_an_automation_argument() {
-    // An osc()/midi() value is not an array, so the vec2, vec4 and color
-    // branches report S002 and keep the declared default.
     for (body, effect_id, param, default) in [
         (
             "media(imageSize: osc(sine))",
