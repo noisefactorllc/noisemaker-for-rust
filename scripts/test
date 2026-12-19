@@ -48,7 +48,7 @@ fi
 # the slice fails: skipped cases must not count as passes.
 parity_triggered() {
   [ -n "${NM_CHANGED_FILES-}" ] \
-    && [ -n "$(changed_match '^(scripts/test$|scripts/upstream-param-contract[.]json$|scripts/parity[.]py$|scripts/parity-summary$|src/generated/|src/renderer[.]rs$|src/runtime[.]rs$|src/vm[.]rs$|src/pass_runner[.]rs$|src/iteration[.]rs$)')" ]
+    && [ -n "$(changed_match '^(scripts/test$|scripts/upstream-param-contract[.]json$|scripts/parity[.]py$|scripts/parity-summary$|src/generated/|src/renderer[.]rs$|src/runtime[.]rs$|src/vm[.]rs$|src/pass_runner[.]rs$|src/iteration[.]rs$|src/param[.]rs$)')" ]
 }
 resolve_oracle() {
   for candidate in "${NOISEMAKER_JS_CPU_DIR-}" \
@@ -156,8 +156,8 @@ if command -v cargo >/dev/null 2>&1; then
     echo "changed paths touch no Rust sources; rust checks are enforced by the exact-source ci workflow"
     if parity_triggered; then
       if [ -n "${NM_SHARD_COUNT-}" ] && [ -n "${NM_SHARD_INDEX-}" ] \
-        && [ "${NM_SHARD_COUNT}" -ge 4 ] && [ "${NM_SHARD_INDEX}" -ge 3 ]; then
-        run_parity_slice $((${NM_SHARD_INDEX} - 3)) $((${NM_SHARD_COUNT} - 3))
+        && [ "${NM_SHARD_COUNT}" -ge 8 ] && [ "${NM_SHARD_INDEX}" -ge 6 ]; then
+        run_parity_slice $((${NM_SHARD_INDEX} - 6)) $((${NM_SHARD_COUNT} - 6))
       elif [ -z "${NM_SHARD_COUNT-}" ] && [ -z "${NM_SHARD_INDEX-}" ]; then
         run_parity_slice 0 1
       fi
@@ -166,7 +166,8 @@ if command -v cargo >/dev/null 2>&1; then
     # Sharded invocation: the test runner runs each shard within its 5-minute
     # limit; together the shards run every Rust check and, for contract or
     # provenance changes, every rendered parity case (see .nm-test-shards:
-    # shards 0-2 carry the Rust checks, later shards carry parity slices).
+    # shards 0-1 carry the format, lint and MSRV checks, shards 2-5 carry the
+    # release test targets in bounded groups, shards 6-7 carry parity slices).
     case "${NM_SHARD_INDEX}" in
       0)
         cargo fmt --all -- --check
@@ -176,11 +177,32 @@ if command -v cargo >/dev/null 2>&1; then
         cargo +1.85.0 check --all-targets --all-features
         ;;
       2)
-        cargo test --release --locked --all-features
+        cargo test --release --locked --all-features --lib --bins
         ;;
-      3|4|5|6|7)
-        if [ "${NM_SHARD_COUNT}" -ge 4 ] && parity_triggered; then
-          run_parity_slice $((${NM_SHARD_INDEX} - 3)) $((${NM_SHARD_COUNT} - 3))
+      3)
+        # The fast integration targets in one invocation, after the doc tests.
+        cargo test --release --locked --all-features --doc
+        cargo test --release --locked --all-features \
+          --test adapters --test catalog --test catalog_smoke \
+          --test catalog_validation --test cli --test cpu_runtime_sync \
+          --test dsl --test fractal_precision --test full_parity \
+          --test iteration --test overlay --test package --test parity_spine \
+          --test pass_runner --test png --test render_effect --test runtime \
+          --test runtime_conformance --test runtime_inventory --test sampler \
+          --test scatter --test surface --test value --test vm
+        ;;
+      4)
+        # The slow seeded and volume targets, split from shard 5 to stay
+        # inside the 5-minute limit.
+        cargo test --release --locked --all-features \
+          --test cpu_seeded_sync --test volume
+        ;;
+      5)
+        cargo test --release --locked --all-features --test renderer
+        ;;
+      6|7)
+        if [ "${NM_SHARD_COUNT}" -ge 8 ] && parity_triggered; then
+          run_parity_slice $((${NM_SHARD_INDEX} - 6)) $((${NM_SHARD_COUNT} - 6))
         else
           echo "rendered parity gate not triggered by the changed paths"
         fi

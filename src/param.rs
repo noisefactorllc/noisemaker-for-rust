@@ -585,6 +585,17 @@ fn coerce(
                 }
                 _ => return Err(bad()),
             };
+            // The authority's classic palette expansion accepts any number and
+            // expands only an integer index. A non-integer or non-finite index
+            // is bound as it is, so paletteAmp/Freq/Offset/Phase/Mode keep their
+            // defaults.
+            if spec.parameter_type == "palette" && (!number.is_finite() || number.fract() != 0.0) {
+                return Ok(Value::Float(if keep_precision {
+                    number
+                } else {
+                    f64::from(number as f32)
+                }));
+            }
             validate_parameter_number(name, spec, number, true)
                 .map_err(|message| RenderError::InvalidParameter { message })?;
             Ok(Value::Int(number as i32))
@@ -855,5 +866,44 @@ mod tests {
         for (name, value) in palette {
             assert_eq!(graph.uniforms[&name], value);
         }
+    }
+
+    #[test]
+    fn classic_palette_expansion_ignores_non_integer_and_non_finite_indices() {
+        let effect: EffectDefinition = serde_json::from_value(json!({
+            "namespace":"classicNoisedeck","func":"probe","kind":"generator","domain":"image","passes":[],
+            "paramNames":["palette"],
+            "params":{"palette":{"type":"palette","default":1}}
+        }))
+        .unwrap();
+        let palette_uniforms = |value: ParamValue| {
+            let supplied = BTreeMap::from([("palette".to_owned(), value)]);
+            let normalized = normalize_plan_graph_parameters(&effect, &supplied, 1).unwrap();
+            [
+                "paletteAmp",
+                "paletteFreq",
+                "paletteOffset",
+                "palettePhase",
+                "paletteMode",
+            ]
+            .map(|name| normalized.uniforms.get(name).cloned())
+        };
+        let baseline = palette_uniforms(ParamValue::Int(0));
+        assert_eq!(baseline, [None, None, None, None, None]);
+        for value in [
+            ParamValue::Float(1.5),
+            ParamValue::Float(f32::NAN),
+            ParamValue::Float(f32::INFINITY),
+            ParamValue::Float(f32::NEG_INFINITY),
+            ParamValue::Float64(1.5),
+            ParamValue::Float64(f64::NAN),
+        ] {
+            assert_eq!(palette_uniforms(value.clone()), baseline, "{value:?}");
+        }
+        assert!(palette_uniforms(ParamValue::Int(2))[0].is_some());
+
+        let supplied = BTreeMap::from([("palette".to_owned(), ParamValue::Null)]);
+        let graph = normalize_plan_graph_parameters(&effect, &supplied, 1).unwrap();
+        assert!(!graph.uniforms.contains_key("paletteAmp"));
     }
 }
