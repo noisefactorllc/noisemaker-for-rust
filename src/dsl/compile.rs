@@ -9,10 +9,7 @@ use super::{
 use crate::ParamValue;
 use crate::automation::{AutomationField, AutomationValue};
 use crate::catalog::{EffectCatalog, EffectDefinition, ParameterSpec, effect_catalog};
-use crate::param::{
-    resolve_string_choice, uses_authored_precision, validate_parameter_number,
-    validate_parameter_vector,
-};
+use crate::param::{resolve_string_choice, uses_authored_precision, validate_parameter_number};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceBinding {
@@ -1727,6 +1724,309 @@ fn effect_arguments(
     positional
 }
 
+// Parameter types whose value is a fixed-width vector. The pinned validator
+// takes its own branch for each type: a constructor of the matching width
+// supplies the components, a non-finite component reports S002 and the
+// parameter takes its declared default, and any other form reports S002 and
+// falls back as the branch describes.
+fn vector_width(parameter_type: &str) -> Option<usize> {
+    match parameter_type {
+        "vec2" => Some(2),
+        "vec3" => Some(3),
+        "vec4" => Some(4),
+        _ => None,
+    }
+}
+
+fn is_vector_parameter(parameter_type: &str) -> bool {
+    vector_width(parameter_type).is_some()
+}
+
+fn vector_fallback(param: Option<&ParameterSpec>, width: usize) -> Evaluated {
+    match param.and_then(|param| json_default(&param.default)) {
+        Some(Evaluated::Array(values))
+            if values
+                .iter()
+                .all(|value| matches!(value, Evaluated::Number(_))) =>
+        {
+            Evaluated::Array(values)
+        }
+        _ => Evaluated::Array(
+            (0..width)
+                .map(|index| Evaluated::Number(if width == 4 && index == 3 { 1.0 } else { 0.0 }))
+                .collect(),
+        ),
+    }
+}
+
+fn declared_default(param: &ParameterSpec) -> Evaluated {
+    json_default(&param.default).unwrap_or(Evaluated::Undefined)
+}
+
+fn range_warning(scope: &mut CompileScope, name: &str, call: &str) {
+    scope.diagnostics.push(DslDiagnostic {
+        code: "S002",
+        severity: "warning",
+        message: format!("Argument out of range for '{name}' in {call}()"),
+    });
+}
+
+fn finite_warning(scope: &mut CompileScope, name: &str, call: &str, value: f64) {
+    scope.diagnostics.push(DslDiagnostic {
+        code: "S002",
+        severity: "warning",
+        message: format!(
+            "Argument out of range for '{name}' in {call}() (got {}, requires a finite number)",
+            format_number(value)
+        ),
+    });
+}
+
+// The pinned validator's vector branches collect finite components and replace
+// a non-number component with 0 (S002). When any component is non-finite the
+// branch reports S002 and substitutes the declared default for the whole
+// vector; it returns None here so the caller applies its own fallback.
+// `array_element` selects the array-literal wording of the non-number warning.
+fn check_vector_components(
+    components: &[Evaluated],
+    scope: &mut CompileScope,
+    call: &str,
+    name: &str,
+    array_element: bool,
+) -> Option<Evaluated> {
+    let mut values = Vec::with_capacity(components.len());
+    let mut non_finite = false;
+    for component in components {
+        match component {
+            Evaluated::Number(number) => {
+                if number.is_finite() {
+                    values.push(Evaluated::Number(*number));
+                } else {
+                    finite_warning(scope, name, call, *number);
+                    non_finite = true;
+                }
+            }
+            _ => {
+                if array_element {
+                    scope.diagnostics.push(DslDiagnostic {
+                        code: "S002",
+                        severity: "warning",
+                        message: format!("Array element must be a number for '{name}' in {call}()"),
+                    });
+                } else {
+                    range_warning(scope, name, call);
+                }
+                values.push(Evaluated::Number(0.0));
+            }
+        }
+    }
+    if non_finite {
+        return None;
+    }
+    Some(Evaluated::Array(values))
+}
+
+// A vector constructor's components without the generic vector check, which
+// the pinned validator replaces with its per-type parameter branch.
+fn vector_parameter_value(
+    param: &ParameterSpec,
+    node: &DslValue,
+    scope: &mut CompileScope,
+    call: &str,
+    name: &str,
+) -> Result<Evaluated, DslError> {
+    let DslValue::Vector { width, values, .. } = node else {
+        unreachable!("caller passes a vector node");
+    };
+    let declared_width = vector_width(&param.parameter_type).unwrap_or(*width);
+    let components = values
+        .iter()
+        .map(|value| evaluate_value(value, scope, 0, &[], None))
+        .collect::<Result<Vec<_>, _>>()?;
+    let matches = if param.parameter_type == "color" {
+        matches!(*width, 3 | 4) && components.len() == *width
+    } else {
+        *width == declared_width && components.len() == declared_width
+    };
+    if !matches {
+        range_warning(scope, name, call);
+        return Ok(if param.parameter_type == "color" {
+            declared_default(param)
+        } else {
+            vector_fallback(Some(param), declared_width)
+        });
+    }
+    match check_vector_components(&components, scope, call, name, false) {
+        Some(value) => Ok(value),
+        None if param.parameter_type == "color" => Ok(declared_default(param)),
+        None => Ok(vector_fallback(Some(param), declared_width)),
+    }
+}
+
+// Mirrors the pinned validator's per-parameter branches for vector, color and
+// numeric parameters: a division by zero result reports S002 and the parameter
+// takes its default instead of leaking a non-finite value into a step.
+#[allow(clippy::too_many_arguments)]
+fn parameter_contract(
+    param: &ParameterSpec,
+    node: Option<&DslValue>,
+    resolved: Evaluated,
+    scope: &mut CompileScope,
+    call: &str,
+    name: &str,
+    argument_loc: &Location,
+    resolved_by_name: &BTreeMap<String, Evaluated>,
+    aliases: Option<&BTreeMap<String, String>>,
+) -> Result<Evaluated, DslError> {
+    let parameter_type = param.parameter_type.as_str();
+    if parameter_type == "surface" {
+        return Ok(resolved);
+    }
+    // An array literal takes its own branch before the per-type branches: an
+    // element that is not a number becomes 0 with S002, and a non-finite
+    // element replaces the whole value with the declared default.
+    if let Some(DslValue::Array {
+        hex_color: false,
+        values,
+        ..
+    }) = node
+    {
+        let components = values
+            .iter()
+            .map(|value| evaluate_value(value, scope, 0, &[], None))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(
+            match check_vector_components(&components, scope, call, name, true) {
+                Some(value) => value,
+                None => declared_default(param),
+            },
+        );
+    }
+    if matches!(parameter_type, "float" | "int") {
+        // A vector constructor, array or hex color is not a number: the
+        // reference numeric branch reports S002 and keeps the declared default.
+        if matches!(resolved, Evaluated::Array(_)) {
+            range_warning(scope, name, call);
+            return Ok(declared_default(param));
+        }
+        if let Evaluated::Number(number) = resolved {
+            if !number.is_finite() {
+                finite_warning(scope, name, call, number);
+                // The reference reads a `defaultFrom` sibling's own resolved
+                // value first, then the declared default.
+                if let Some(source) = param
+                    .metadata
+                    .get("defaultFrom")
+                    .and_then(JsonValue::as_str)
+                {
+                    let referenced = aliases
+                        .and_then(|aliases| aliases.get(source))
+                        .map_or(source, String::as_str);
+                    if let Some(value) = resolved_by_name.get(referenced) {
+                        return Ok(value.clone());
+                    }
+                }
+                return Ok(declared_default(param));
+            }
+        }
+        return Ok(resolved);
+    }
+    let width = vector_width(parameter_type);
+    if width.is_none() && parameter_type != "color" {
+        return Ok(resolved);
+    }
+    let width = width.unwrap_or(3);
+    match node {
+        // A quoted string literal is S001 on every vector and color parameter.
+        Some(DslValue::String(_)) => Err(DslError {
+            code: Some("S001"),
+            ..DslError::new(
+                format!("String literal not allowed for {parameter_type} parameter '{name}'"),
+                argument_loc,
+            )
+        }),
+        Some(vector @ DslValue::Vector { .. }) => {
+            vector_parameter_value(param, vector, scope, call, name)
+        }
+        // A hex color on a vector parameter always carries its alpha
+        // component upstream: vec3 takes the first three, vec4 keeps all
+        // four, and vec2 reports S002 and takes the default.
+        Some(DslValue::Array {
+            hex_color: true, ..
+        }) => {
+            if parameter_type == "color" {
+                return Ok(resolved);
+            }
+            if parameter_type == "vec2" {
+                range_warning(scope, name, call);
+                return Ok(vector_fallback(Some(param), width));
+            }
+            let Evaluated::Array(mut components) = resolved else {
+                return Ok(resolved);
+            };
+            if components.len() == 3 {
+                components.push(Evaluated::Number(1.0));
+            }
+            if parameter_type == "vec3" {
+                components.truncate(3);
+            }
+            Ok(Evaluated::Array(components))
+        }
+        Some(DslValue::Identifier {
+            name: identifier,
+            loc,
+        }) if matches!(resolved, Evaluated::String(_)) => {
+            // A bound name was substituted by its value; the reference reads
+            // the value's own node type, so a let-bound string is S001.
+            if scope.bindings.contains_key(identifier) {
+                return Err(DslError {
+                    code: Some("S001"),
+                    ..DslError::new(
+                        format!(
+                            "String literal not allowed for {parameter_type} parameter '{name}'"
+                        ),
+                        loc,
+                    )
+                });
+            }
+            let Evaluated::String(state) = resolved else {
+                unreachable!("the guard requires a string");
+            };
+            if parameter_type == "vec2" {
+                if !CONDITION_STATE_NAMES.contains(&state.as_str()) {
+                    return Err(DslError {
+                        code: Some("S003"),
+                        ..DslError::new(format!("Variable used before assignment: '{state}'"), loc)
+                    });
+                }
+                // A state name is an Ident the vec2 branch does not accept.
+                range_warning(scope, name, call);
+                return Ok(vector_fallback(Some(param), width));
+            }
+            Ok(if parameter_type == "color" {
+                declared_default(param)
+            } else {
+                vector_fallback(Some(param), width)
+            })
+        }
+        _ => {
+            if matches!(resolved, Evaluated::Array(_)) {
+                return Ok(resolved);
+            }
+            if parameter_type == "color" {
+                if node.is_some() {
+                    range_warning(scope, name, call);
+                }
+                return Ok(declared_default(param));
+            }
+            if node.is_some() {
+                range_warning(scope, name, call);
+            }
+            Ok(vector_fallback(Some(param), width))
+        }
+    }
+}
+
 fn resolve_args(
     call: &DslCall,
     definition: Option<&EffectDefinition>,
@@ -1738,6 +2038,9 @@ fn resolve_args(
     let mut positional = 0usize;
     let mut diagnostic_groups: Vec<(i64, Vec<DslDiagnostic>)> = Vec::new();
     let mut resolved_args = Vec::new();
+    // The parameters resolved so far, keyed by canonical name: a numeric
+    // `defaultFrom` reads its sibling's own resolved value first.
+    let mut resolved_by_name: BTreeMap<String, Evaluated> = BTreeMap::new();
     for argument in &call.args {
         let diagnostic_start = scope.diagnostics.len();
         let written = argument.name.clone().or_else(|| {
@@ -1778,8 +2081,51 @@ fn resolve_args(
             &argument.value,
             DslValue::Identifier { name, .. } if !scope.bindings.contains_key(name)
         );
-        let mut value = evaluate_value(&argument.value, scope, 0, &[], Some(&mut from_string))?;
-        value = resolve_argument_value(&argument.value, scope, value);
+        // A vector constructor bound to the parameter type takes the vector
+        // branch directly, so a `let` that names a constructor is read as the
+        // constructor it binds.
+        let vector_node = match (definition, name.as_ref()) {
+            (Some(definition), Some(name))
+                if definition
+                    .params
+                    .get(name.as_str())
+                    .is_some_and(|param| is_vector_parameter(&param.parameter_type)) =>
+            {
+                match bound_expression(&argument.value, scope) {
+                    vector @ DslValue::Vector { .. } => Some((vector.clone(), name.clone())),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let mut value = if let Some((vector, name)) = &vector_node {
+            from_string = false;
+            let param = &definition.expect("a vector node needs a definition").params[name];
+            vector_parameter_value(param, vector, scope, &call.name, name)?
+        } else {
+            let value = evaluate_value(&argument.value, scope, 0, &[], Some(&mut from_string))?;
+            resolve_argument_value(&argument.value, scope, value)
+        };
+        if vector_node.is_none() {
+            if let (Some(definition), Some(name)) = (definition, &name) {
+                if let Some(param) = definition.params.get(name.as_str()) {
+                    value = parameter_contract(
+                        param,
+                        Some(&argument.value),
+                        value,
+                        scope,
+                        &call.name,
+                        name,
+                        &argument.loc,
+                        &resolved_by_name,
+                        definition.param_aliases.as_ref(),
+                    )?;
+                }
+            }
+        }
+        if let (Some(name), false) = (&name, matches!(value, Evaluated::Undefined)) {
+            resolved_by_name.insert(name.clone(), value.clone());
+        }
         if let Evaluated::EffectCall = value {
             if let (Some(definition), Some(name)) = (definition, &name) {
                 let param = definition.params.get(name.as_str());
@@ -1974,23 +2320,14 @@ fn evaluate_value(
                 Ok(Evaluated::String(name.clone()))
             }
         },
-        DslValue::Vector { width, values, loc } => {
-            let values = values
-                .iter()
-                .map(|value| evaluate_value(value, scope, 0, resolving, None))
-                .collect::<Result<Vec<_>, _>>()?;
-            if values.len() != *width
-                || values
-                    .iter()
-                    .any(|value| !matches!(value, Evaluated::Number(_)))
-            {
-                return Err(DslError::new(
-                    format!("vec{width} requires {width} numeric values"),
-                    loc,
-                ));
-            }
-            Ok(Evaluated::Array(values))
-        }
+        // Components keep their evaluated form; the parameter contract reports a
+        // non-number component (S002, replaced by 0) as upstream's vector
+        // branches do.
+        DslValue::Vector { values, .. } => values
+            .iter()
+            .map(|value| evaluate_value(value, scope, 0, resolving, None))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Evaluated::Array),
         DslValue::Unary {
             operator,
             argument,
@@ -2410,6 +2747,20 @@ fn apply_parameter(
     is_default: bool,
 ) -> Result<(), DslError> {
     let fail = |message: String| DslError::new(format!("Parameter {name:?} {message}"), loc);
+    // An array literal may supply any parameter: the reference's array-literal
+    // branch precedes the per-type branches and the compile path has already
+    // checked its elements, so it passes through as an array.
+    if let Evaluated::Array(values) = &value {
+        let components = values
+            .iter()
+            .map(|value| match value {
+                Evaluated::Number(value) if value.is_finite() => Ok(*value),
+                _ => Err(fail(format!("must be a {}", spec.parameter_type))),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        params.insert(name.into(), ParamValue::vector(components, keep_precision));
+        return Ok(());
+    }
     // An `osc(...)` automation value (numeric params only, matching upstream's
     // uniformSpecs contract) is kept as-is here and resolved to a concrete
     // number per render in the renderer; static values validate as before.
@@ -2550,8 +2901,10 @@ fn apply_parameter(
                     _ => Err(fail(format!("must be a {}", spec.parameter_type))),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            validate_parameter_vector(name, spec, &components)
-                .map_err(|message| DslError::new(message, loc))?;
+            // The contract already reported a non-number or non-finite
+            // component; an array literal keeps its own length and the
+            // runtime gives a vector its declared width, as the pinned
+            // validator's array-literal branch does.
             params.insert(name.into(), ParamValue::vector(components, keep_precision));
         }
         "string" => {
@@ -2800,8 +3153,19 @@ fn osc_type_label(raw_type: &Evaluated, node: Option<&&DslValue>, scope: &Compil
 }
 
 // Formats a number like upstream's String(number): integers without a
-// fractional part, everything else in its shortest round-trip form.
+// fractional part, everything else in its shortest round-trip form, and the
+// non-finite values by name.
 fn format_number(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "-Infinity".into()
+        } else {
+            "Infinity".into()
+        };
+    }
     if value == value.trunc() && value.abs() < 1.0e15 {
         return format!("{}", value as i64);
     }
@@ -3150,6 +3514,340 @@ mod tests {
             for (name, number) in definition.param_names.iter().zip(expected) {
                 assert_eq!(result.params[name], ParamValue::Float(number), "{source}");
             }
+        }
+    }
+
+    fn finite_probe() -> EffectDefinition {
+        let spec = |parameter_type: &str, default: JsonValue| ParameterSpec {
+            parameter_type: parameter_type.into(),
+            default,
+            uniform: None,
+            define: None,
+            metadata: BTreeMap::new(),
+        };
+        let bounded = |parameter_type: &str, default: JsonValue| {
+            let mut spec = spec(parameter_type, default);
+            spec.metadata.insert("min".into(), serde_json::json!(0));
+            spec.metadata.insert("max".into(), serde_json::json!(10));
+            spec
+        };
+        let mut sweeping = spec("float", serde_json::json!(2));
+        sweeping
+            .metadata
+            .insert("defaultFrom".into(), serde_json::json!("f"));
+        let params = BTreeMap::from([
+            ("f".to_string(), spec("float", serde_json::json!(1))),
+            ("fb".to_string(), bounded("float", serde_json::json!(1))),
+            ("df".to_string(), sweeping),
+            ("i".to_string(), bounded("int", serde_json::json!(1))),
+            ("v2".to_string(), spec("vec2", serde_json::json!([0, 0]))),
+            ("v3".to_string(), spec("vec3", serde_json::json!([0, 0, 0]))),
+            (
+                "v4".to_string(),
+                spec("vec4", serde_json::json!([0, 0, 0, 1])),
+            ),
+            (
+                "col".to_string(),
+                spec("color", serde_json::json!([1, 1, 1])),
+            ),
+        ]);
+        EffectDefinition {
+            namespace: "synth".into(),
+            func: "finiteprobe".into(),
+            kind: "generator".into(),
+            domain: "image".into(),
+            param_names: params.keys().cloned().collect(),
+            params,
+            texture_order: vec![],
+            output_tex: None,
+            output_xyz: None,
+            output_vel: None,
+            output_rgba: None,
+            textures: BTreeMap::new(),
+            passes: vec![],
+            iterated: false,
+            external_texture: None,
+            output_tex3d: None,
+            output_geo: None,
+            loop_role: None,
+            param_aliases: None,
+        }
+    }
+
+    // Compiles one probe call through the argument resolver and the parameter
+    // normalizer, the two stages the pinned validator's contract spans.
+    type ProbeResult = (BTreeMap<String, ParamValue>, Vec<(String, String)>);
+
+    fn probe_compile(body: &str) -> Result<ProbeResult, DslError> {
+        let source = format!("search synth\n{body}.write(o0)\nrender(o0)");
+        let definition = finite_probe();
+        let ast = parse_dsl(&source, "probe.dsl")?;
+        let mut scope = CompileScope {
+            catalog: effect_catalog().unwrap(),
+            search: ast.search.clone(),
+            bindings: BTreeMap::new(),
+            pending_names: None,
+            pending: None,
+            inline_count: 0,
+            diagnostics: Vec::new(),
+            enums: enum_tables(effect_catalog().unwrap()),
+        };
+        for binding in &ast.bindings {
+            declare_binding(binding, &mut scope)?;
+        }
+        let DslStatement::Chain(chain) = &ast.statements[0] else {
+            unreachable!("probe source starts with a chain")
+        };
+        let DslChainElement::Call(call) = &chain.calls[0] else {
+            unreachable!("probe source starts with a call")
+        };
+        let mut call = call.clone();
+        call.args = effect_arguments(&call, &definition, &scope, None);
+        let args = resolve_args(&call, Some(&definition), &mut scope)?;
+        let normalized = normalize_arguments(
+            "synth/finiteprobe",
+            &definition,
+            &args,
+            &scope.bindings,
+            &loc(),
+        )?;
+        Ok((
+            normalized.params,
+            scope
+                .diagnostics
+                .iter()
+                .map(|entry| (entry.code.to_string(), entry.message.clone()))
+                .collect(),
+        ))
+    }
+
+    fn probe_vector(
+        body: &str,
+        key: &str,
+    ) -> Result<(ParamValue, Vec<(String, String)>), DslError> {
+        probe_compile(body).map(|(params, diagnostics)| (params[key].clone(), diagnostics))
+    }
+
+    #[test]
+    fn numeric_parameters_take_their_default_on_a_non_finite_result() {
+        for (body, key, expected, got) in [
+            (
+                "finiteprobe(f: 1 / 0)",
+                "f",
+                ParamValue::Float(1.0),
+                "Infinity",
+            ),
+            (
+                "finiteprobe(f: -1 / 0)",
+                "f",
+                ParamValue::Float(1.0),
+                "-Infinity",
+            ),
+            ("finiteprobe(f: 0 / 0)", "f", ParamValue::Float(1.0), "NaN"),
+            (
+                "finiteprobe(fb: 0 / 0)",
+                "fb",
+                ParamValue::Float(1.0),
+                "NaN",
+            ),
+            ("finiteprobe(i: 1 / 0)", "i", ParamValue::Int(1), "Infinity"),
+        ] {
+            let (params, diagnostics) = probe_compile(body).unwrap();
+            assert_eq!(params[key], expected, "{body}");
+            assert_eq!(
+                diagnostics,
+                [(
+                    "S002".to_string(),
+                    format!(
+                        "Argument out of range for '{key}' in finiteprobe() (got {got}, requires a finite number)"
+                    ),
+                )],
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_numeric_default_from_reads_the_referenced_argument_first() {
+        let sibling = probe_compile("finiteprobe(f: 4, df: 1 / 0)").unwrap();
+        assert_eq!(sibling.0["f"], ParamValue::Float(4.0));
+        assert_eq!(sibling.0["df"], ParamValue::Float(4.0));
+        assert_eq!(
+            sibling
+                .1
+                .iter()
+                .map(|(code, _)| code.as_str())
+                .collect::<Vec<_>>(),
+            ["S002"]
+        );
+        let alone = probe_compile("finiteprobe(df: 1 / 0)").unwrap();
+        assert_eq!(alone.0["f"], ParamValue::Float(1.0));
+        assert_eq!(alone.0["df"], ParamValue::Float(2.0));
+    }
+
+    #[test]
+    fn vec2_parameters_validate_their_constructor_and_other_forms() {
+        for (body, expected, warnings) in [
+            ("finiteprobe(v2: 5)", ParamValue::Vector(vec![0.0, 0.0]), 1),
+            (
+                "finiteprobe(v2: true)",
+                ParamValue::Vector(vec![0.0, 0.0]),
+                1,
+            ),
+            (
+                "finiteprobe(v2: vec2(1 / 0, 0 / 0))",
+                ParamValue::Vector(vec![0.0, 0.0]),
+                2,
+            ),
+            (
+                "finiteprobe(v2: vec2(32, 1 / 0))",
+                ParamValue::Vector(vec![0.0, 0.0]),
+                1,
+            ),
+            (
+                "finiteprobe(v2: vec2(\"x\", 256))",
+                ParamValue::Vector(vec![0.0, 256.0]),
+                1,
+            ),
+            (
+                "finiteprobe(v2: vec2(32, 24))",
+                ParamValue::Vector(vec![32.0, 24.0]),
+                0,
+            ),
+        ] {
+            let (value, diagnostics) = probe_vector(body, "v2").unwrap();
+            assert_eq!(value, expected, "{body}");
+            assert_eq!(diagnostics.len(), warnings, "{body}");
+            assert!(diagnostics.iter().all(|(code, _)| code == "S002"), "{body}");
+        }
+        for (body, code, message) in [
+            (
+                "finiteprobe(v2: \"bad\")",
+                "S001",
+                "String literal not allowed for vec2 parameter 'v2'",
+            ),
+            (
+                "finiteprobe(v2: missingVar)",
+                "S003",
+                "Variable used before assignment: 'missingVar'",
+            ),
+            (
+                "let z = \"x\"\nfiniteprobe(v2: z)",
+                "S001",
+                "String literal not allowed for vec2 parameter 'v2'",
+            ),
+        ] {
+            let error = probe_compile(body).unwrap_err();
+            assert_eq!(error.code, Some(code), "{body}");
+            assert!(error.message.contains(message), "{body}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn array_literals_keep_their_length_and_a_hex_color_supplies_alpha() {
+        let (wide, diagnostics) = probe_vector("finiteprobe(v3: [1, 2])", "v3").unwrap();
+        assert_eq!(wide, ParamValue::Vector(vec![1.0, 2.0]));
+        assert!(diagnostics.is_empty());
+        let (extra, _) = probe_vector("finiteprobe(v4: [1, 2, 3, 4, 5])", "v4").unwrap();
+        assert_eq!(extra, ParamValue::Vector(vec![1.0, 2.0, 3.0, 4.0, 5.0]));
+        for (body, key, expected) in [
+            (
+                "finiteprobe(v3: #ff000080)",
+                "v3",
+                ParamValue::Vector(vec![1.0, 0.0, 0.0]),
+            ),
+            (
+                "finiteprobe(v3: #ff0000)",
+                "v3",
+                ParamValue::Vector(vec![1.0, 0.0, 0.0]),
+            ),
+            (
+                "finiteprobe(v4: #ff0000)",
+                "v4",
+                ParamValue::Vector(vec![1.0, 0.0, 0.0, 1.0]),
+            ),
+            (
+                "finiteprobe(v4: #ff000080)",
+                "v4",
+                ParamValue::Vector(vec![1.0, 0.0, 0.0, 128.0 / 255.0]),
+            ),
+        ] {
+            let (value, diagnostics) = probe_vector(body, key).unwrap();
+            assert_eq!(value, expected, "{body}");
+            assert!(diagnostics.is_empty(), "{body}: {diagnostics:?}");
+        }
+        let (replaced, diagnostics) = probe_vector("finiteprobe(v3: [1, \"x\", 3])", "v3").unwrap();
+        assert_eq!(replaced, ParamValue::Vector(vec![1.0, 0.0, 3.0]));
+        assert_eq!(
+            diagnostics
+                .iter()
+                .map(|(code, _)| code.as_str())
+                .collect::<Vec<_>>(),
+            ["S002"]
+        );
+    }
+
+    #[test]
+    fn an_array_literal_supplies_any_parameter_type() {
+        // The reference's array-literal branch precedes its per-type branches,
+        // so a numeric parameter keeps the array and a non-number element
+        // becomes 0 with S002.
+        let (value, diagnostics) = probe_vector("finiteprobe(f: [1, 2])", "f").unwrap();
+        assert_eq!(value, ParamValue::Vector(vec![1.0, 2.0]));
+        assert!(diagnostics.is_empty());
+        let (value, diagnostics) = probe_vector("finiteprobe(i: ['x'])", "i").unwrap();
+        assert_eq!(value, ParamValue::Vector(vec![0.0]));
+        assert_eq!(
+            diagnostics
+                .iter()
+                .map(|(code, _)| code.as_str())
+                .collect::<Vec<_>>(),
+            ["S002"]
+        );
+    }
+
+    #[test]
+    fn vector_and_color_parameters_take_a_fresh_default_on_a_non_finite_component() {
+        for (body, key, expected) in [
+            (
+                "finiteprobe(v2: vec2(1 / 0, 0 / 0))",
+                "v2",
+                ParamValue::Vector(vec![0.0, 0.0]),
+            ),
+            (
+                "finiteprobe(v3: vec3(1 / 0, 0 / 0, 1))",
+                "v3",
+                ParamValue::Vector(vec![0.0, 0.0, 0.0]),
+            ),
+            (
+                "finiteprobe(v4: vec4(1 / 0, 0 / 0, 1, 1))",
+                "v4",
+                ParamValue::Vector(vec![0.0, 0.0, 0.0, 1.0]),
+            ),
+            (
+                "finiteprobe(col: [1 / 0, 0 / 0, 0])",
+                "col",
+                ParamValue::Vector(vec![1.0, 1.0, 1.0]),
+            ),
+            (
+                "finiteprobe(col: vec3(1 / 0, 0 / 0, 0))",
+                "col",
+                ParamValue::Vector(vec![1.0, 1.0, 1.0]),
+            ),
+            (
+                "finiteprobe(col: vec4(1 / 0, 0 / 0, 0, 1))",
+                "col",
+                ParamValue::Vector(vec![1.0, 1.0, 1.0]),
+            ),
+        ] {
+            let (value, diagnostics) = probe_vector(body, key).unwrap();
+            assert_eq!(value, expected, "{body}");
+            assert!(!diagnostics.is_empty(), "{body}");
+            assert!(
+                diagnostics.iter().all(|(code, message)| code == "S002"
+                    && message.contains("requires a finite number")),
+                "{body}: {diagnostics:?}"
+            );
         }
     }
 

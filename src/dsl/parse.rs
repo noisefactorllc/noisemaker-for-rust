@@ -389,11 +389,16 @@ impl Parser {
         let name = self.identifier("Expected binding name after let")?;
         self.consume("=", "Expected \"=\"")?;
         let value = if self.peek(0).kind == TokenKind::Identifier && self.peek(1).lexeme == "(" {
-            let call = self.parse_call()?;
-            if matches!(call.name.as_str(), "read" | "read3d") && self.is_punctuation(".") {
-                self.parse_expression_chain(call)?
+            // A vector constructor is a value, not an effect partial.
+            if matches!(self.peek(0).lexeme.as_str(), "vec2" | "vec3" | "vec4") {
+                self.parse_value_expression(0)?
             } else {
-                DslValue::Call(Box::new(call))
+                let call = self.parse_call()?;
+                if matches!(call.name.as_str(), "read" | "read3d") && self.is_punctuation(".") {
+                    self.parse_expression_chain(call)?
+                } else {
+                    DslValue::Call(Box::new(call))
+                }
             }
         } else {
             self.parse_value_expression(0)?

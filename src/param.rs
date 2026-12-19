@@ -238,6 +238,7 @@ fn normalize_bindings(
                 Some(&ParamValue::Int(render_seed)),
                 keep_precision,
                 false,
+                mode == BindingMode::Graph,
             )?
         } else {
             coerce(
@@ -246,6 +247,7 @@ fn normalize_bindings(
                 supplied.get(name),
                 keep_precision,
                 allow_non_finite,
+                mode == BindingMode::Graph,
             )?
         };
         // The packed GLSL block consumes f32 values. The native remap adapter
@@ -435,6 +437,7 @@ fn coerce(
     supplied: Option<&ParamValue>,
     keep_precision: bool,
     allow_non_finite: bool,
+    pad_vector_arrays: bool,
 ) -> Result<Value, RenderError> {
     // Validate numeric catalog defaults at their original f64 precision. A
     // round-trip through ParamValue::Float would move some decimal boundary
@@ -503,6 +506,35 @@ fn coerce(
                     }
                 }
                 _ => return Err(bad()),
+            };
+            // A compiled step keeps a vector's own component count; a uniform
+            // needs the declared width, so a short vector takes the remaining
+            // components from the declared default and extra ones are dropped.
+            let declared_width = match spec.parameter_type.as_str() {
+                "vec2" => Some(2),
+                "vec3" => Some(3),
+                "vec4" => Some(4),
+                _ => None,
+            };
+            let values = match declared_width {
+                Some(width) if pad_vector_arrays && values.len() != width => {
+                    let fallback: Vec<f64> = match &spec.default {
+                        JsonValue::Array(items) => {
+                            items.iter().filter_map(JsonValue::as_f64).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    (0..width)
+                        .map(|index| {
+                            values
+                                .get(index)
+                                .copied()
+                                .or_else(|| fallback.get(index).copied())
+                                .unwrap_or(0.0)
+                        })
+                        .collect()
+                }
+                _ => values,
             };
             validate_parameter_vector(name, spec, &values)
                 .map_err(|message| RenderError::InvalidParameter { message })?;
@@ -905,5 +937,32 @@ mod tests {
         let supplied = BTreeMap::from([("palette".to_owned(), ParamValue::Null)]);
         let graph = normalize_plan_graph_parameters(&effect, &supplied, 1).unwrap();
         assert!(!graph.uniforms.contains_key("paletteAmp"));
+    }
+
+    #[test]
+    fn graph_binding_gives_a_vector_its_declared_width() {
+        let effect: crate::catalog::EffectDefinition = serde_json::from_value(json!({
+            "namespace":"synth","func":"vectorprobe","kind":"generator","domain":"image","passes":[],
+            "paramNames":["v3","v4"],
+            "params":{
+                "v3":{"type":"vec3","default":[0,0,0],"uniform":"v3"},
+                "v4":{"type":"vec4","default":[0,0,0,1],"uniform":"v4"}
+            }
+        }))
+        .unwrap();
+        let supplied = BTreeMap::from([
+            ("v3".to_string(), ParamValue::Vector(vec![1.0, 2.0])),
+            (
+                "v4".to_string(),
+                ParamValue::Vector(vec![1.0, 2.0, 3.0, 4.0, 5.0]),
+            ),
+        ]);
+        // A compiled step keeps the vector's own component count; the uniform
+        // takes the declared width, filling from the declared default.
+        let graph = normalize_plan_graph_parameters(&effect, &supplied, 1).unwrap();
+        assert_eq!(graph.uniforms["v3"], Value::Vec(vec![1.0, 2.0, 0.0]));
+        assert_eq!(graph.uniforms["v4"], Value::Vec(vec![1.0, 2.0, 3.0, 4.0]));
+        // The direct parameter path keeps strict width validation.
+        assert!(normalize_parameters(&effect, &supplied, 1).is_err());
     }
 }

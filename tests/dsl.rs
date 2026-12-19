@@ -389,12 +389,45 @@ fn compiler_strictly_coerces_enums_bools_colors_vectors_ranges_and_finiteness() 
     for source in [
         "search synth; noise(scaleX:0).write(o0)",
         "search synth; noise(octaves:1.5).write(o0)",
-        "search synth; solid(color:vec2(1,0)).write(o0)",
-        "search synth; noise(scaleX:1/0).write(o0)",
         "search synth; solid(alpha:2).write(o0)",
         "search synth; solid(nope:1).write(o0)",
     ] {
         assert!(compile_dsl(source, "strict.dsl").is_err(), "{source}");
+    }
+    // A non-finite numeric result and a vector constructor on a color
+    // parameter report S002 and take the declared default instead of failing.
+    for (source, effect_id, param, expected) in [
+        (
+            "search synth; noise(scaleX:1/0).write(o0)",
+            "synth/noise",
+            "scaleX",
+            75.0,
+        ),
+        (
+            "search synth; solid(color:vec2(1,0)).write(o0)",
+            "synth/solid",
+            "color",
+            0.0,
+        ),
+    ] {
+        let plan = compile_dsl(source, "strict.dsl").unwrap();
+        assert_eq!(
+            plan.diagnostics
+                .iter()
+                .map(|entry| entry.code)
+                .collect::<Vec<_>>(),
+            ["S002"],
+            "{source}"
+        );
+        let value = nonfinite_param(source, effect_id, param);
+        if param == "color" {
+            assert!(
+                matches!(value, ParamValue::Vector(ref lanes) if lanes.len() >= 3),
+                "{source}: {value:?}"
+            );
+        } else {
+            assert_eq!(value, ParamValue::Float(expected), "{source}");
+        }
     }
 }
 
@@ -1774,16 +1807,164 @@ fn compiler_keeps_let_bound_negative_zero_on_a_float_parameter() {
 }
 
 #[test]
-fn compiler_keeps_strict_validation_for_other_numeric_parameter_types() {
-    // A let-bound non-finite number is still a non-finite number, which float
-    // and int parameters reject; direct Infinity to an int parameter stays a
-    // strict integer error.
-    for source in [
-        "search synth\nlet x = 1 / 0\nnoise(scaleX: x).write(o0)\nrender(o0)",
-        "search synth\nnoise(octaves: 1 / 0).write(o0)\nrender(o0)",
+fn a_let_bound_number_stays_a_number_on_a_scalar_parameter() {
+    // Only an array literal takes the array path; a let-bound scalar reaches
+    // the numeric branch as a number.
+    let source = "search synth\nlet x = 2\nnoise(scaleX: x).write(o0)\nrender(o0)";
+    assert_eq!(
+        nonfinite_param(source, "synth/noise", "scaleX"),
+        ParamValue::Float(2.0)
+    );
+    let source = "search synth\nlet x = 2\nnoise(octaves: x).write(o0)\nrender(o0)";
+    assert_eq!(
+        nonfinite_param(source, "synth/noise", "octaves"),
+        ParamValue::Int(2)
+    );
+}
+
+#[test]
+fn identifiers_beginning_with_a_surface_reference_prefix_lex_as_one_identifier() {
+    for name in [
+        "o0_mix",
+        "s1_scale",
+        "s2d",
+        "vol1_thresh",
+        "geo0_scale",
+        "xyz0_pos",
+        "vel0_damp",
+        "rgba0_tint",
+        "mesh0_rot",
+        "o8_val",
     ] {
-        assert!(compile_dsl(source, "strict.dsl").is_err(), "{source}");
+        let tokens = tokenize_dsl(name, "prefix.dsl").unwrap();
+        assert_eq!(tokens[0].kind, TokenKind::Identifier, "{name}");
+        assert_eq!(tokens[0].lexeme, name, "{name}");
+        assert_eq!((tokens[0].line, tokens[0].column), (1, 1), "{name}");
+        assert_eq!(tokens[1].kind, TokenKind::Eof, "{name}");
+        let source =
+            format!("search synth\nlet {name} = 2\nnoise(scaleX: {name}).write(o0)\nrender(o0)");
+        assert_eq!(
+            nonfinite_param(&source, "synth/noise", "scaleX"),
+            ParamValue::Float(2.0),
+            "{name}"
+        );
     }
+}
+
+#[test]
+fn a_vector_argument_of_the_wrong_width_falls_back_across_partial_merges() {
+    // The authority's vec2 branch accepts only a matching constructor: a
+    // direct, let-bound or partial-supplied vec3 reports S002 and the
+    // parameter takes its declared default [1024, 1024].
+    for source in [
+        "search synth\nlet v = vec3(1,2,3)\nmedia(imageSize: v).write(o0)\nrender(o0)",
+        "search synth\nmedia(imageSize: vec3(1,2,3)).write(o0)\nrender(o0)",
+        "search synth\nlet m = media(imageSize: vec3(1,2,3))\nm().write(o0)\nrender(o0)",
+    ] {
+        let plan = compile_dsl(source, "vec2.dsl").unwrap();
+        assert_eq!(
+            plan.diagnostics
+                .iter()
+                .map(|entry| entry.code)
+                .collect::<Vec<_>>(),
+            ["S002"],
+            "{source}"
+        );
+        assert_eq!(
+            nonfinite_param(source, "synth/media", "imageSize"),
+            ParamValue::Vector(vec![1024.0, 1024.0]),
+            "{source}"
+        );
+    }
+    let plan = compile_dsl(
+        "search synth\nlet m = media(imageSize: vec3(1,2,3))\nm(imageSize: vec2(1,2)).write(o0)\nrender(o0)",
+        "vec2.dsl",
+    )
+    .unwrap();
+    assert!(plan.diagnostics.is_empty());
+    assert_eq!(
+        nonfinite_param(
+            "search synth\nlet m = media(imageSize: vec3(1,2,3))\nm(imageSize: vec2(1,2)).write(o0)\nrender(o0)",
+            "synth/media",
+            "imageSize"
+        ),
+        ParamValue::Vector(vec![1.0, 2.0])
+    );
+}
+
+#[test]
+fn an_array_literal_keeps_its_components_on_a_scalar_parameter() {
+    // The authority's array-literal branch precedes the numeric branches, so a
+    // scalar parameter keeps the array and a non-number element becomes 0.
+    assert_eq!(
+        nonfinite_param(
+            "search synth\nnoise(scaleX: [1, 2]).write(o0)\nrender(o0)",
+            "synth/noise",
+            "scaleX"
+        ),
+        ParamValue::Vector(vec![1.0, 2.0])
+    );
+    let plan = compile_dsl(
+        "search synth\nnoise(scaleX: ['x']).write(o0)\nrender(o0)",
+        "array.dsl",
+    )
+    .unwrap();
+    assert_eq!(
+        plan.diagnostics
+            .iter()
+            .map(|entry| entry.code)
+            .collect::<Vec<_>>(),
+        ["S002"]
+    );
+    assert_eq!(
+        nonfinite_param(
+            "search synth\nnoise(scaleX: ['x']).write(o0)\nrender(o0)",
+            "synth/noise",
+            "scaleX"
+        ),
+        ParamValue::Vector(vec![0.0])
+    );
+}
+
+#[test]
+fn compiler_falls_back_to_the_declared_default_for_non_finite_numeric_arguments() {
+    // A let-bound or direct non-finite number reports S002 and the numeric
+    // parameter takes its declared default; an int parameter keeps strict
+    // integer validation for a finite non-integer value.
+    for (source, param, expected) in [
+        (
+            "search synth\nlet x = 1 / 0\nnoise(scaleX: x).write(o0)\nrender(o0)",
+            "scaleX",
+            ParamValue::Float(75.0),
+        ),
+        (
+            "search synth\nnoise(octaves: 1 / 0).write(o0)\nrender(o0)",
+            "octaves",
+            ParamValue::Int(2),
+        ),
+    ] {
+        let plan = compile_dsl(source, "strict.dsl").unwrap();
+        assert_eq!(
+            plan.diagnostics
+                .iter()
+                .map(|entry| entry.code)
+                .collect::<Vec<_>>(),
+            ["S002"],
+            "{source}"
+        );
+        assert_eq!(
+            nonfinite_param(source, "synth/noise", param),
+            expected,
+            "{source}"
+        );
+    }
+    assert!(
+        compile_dsl(
+            "search synth\nnoise(octaves: 1.5).write(o0)\nrender(o0)",
+            "strict.dsl"
+        )
+        .is_err()
+    );
 }
 
 #[test]

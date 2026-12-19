@@ -372,6 +372,7 @@ pub(crate) struct ChainBundle {
 
 pub struct CpuRenderer {
     cpu_texture_cache: CpuTextureCache,
+    mesh_depth_targets: crate::draw_ops::MeshDepthTargets,
 }
 
 impl CpuRenderer {
@@ -380,6 +381,7 @@ impl CpuRenderer {
         crate::catalog::shader_bundle()?;
         Ok(Self {
             cpu_texture_cache: CpuTextureCache::new(64 * 1024 * 1024),
+            mesh_depth_targets: crate::draw_ops::MeshDepthTargets::new(),
         })
     }
 
@@ -388,6 +390,7 @@ impl CpuRenderer {
         crate::catalog::shader_bundle()?;
         Ok(Self {
             cpu_texture_cache: CpuTextureCache::new(byte_limit),
+            mesh_depth_targets: crate::draw_ops::MeshDepthTargets::new(),
         })
     }
 
@@ -398,6 +401,7 @@ impl CpuRenderer {
 
     pub fn clear_cpu_texture_cache(&mut self) {
         self.cpu_texture_cache.clear();
+        self.mesh_depth_targets.clear();
     }
 
     pub fn dispose(&mut self) {
@@ -581,6 +585,7 @@ impl CpuRenderer {
                     surfaces,
                     options,
                     &mut self.cpu_texture_cache,
+                    &mut self.mesh_depth_targets,
                     chain_accum.take(),
                     &mut storage,
                 )?;
@@ -659,6 +664,7 @@ impl CpuRenderer {
                             &mut storage,
                             surface_params,
                             &mut self.cpu_texture_cache,
+                            &mut self.mesh_depth_targets,
                         )?;
                     }
                 }
@@ -806,6 +812,7 @@ fn execute_effect_bundle(
         &mut ChainStorage::new(),
         &BTreeMap::new(),
         &mut cache,
+        &mut crate::draw_ops::MeshDepthTargets::new(),
     )
 }
 
@@ -821,6 +828,7 @@ fn execute_effect_bundle_with_state(
     storage: &mut ChainStorage,
     surface_params: &BTreeMap<String, SurfaceBinding>,
     cache: &mut CpuTextureCache,
+    depth_targets: &mut crate::draw_ops::MeshDepthTargets,
 ) -> Result<ChainBundle, RenderError> {
     let params = resolve_effect_automation(effect, params, options.time);
     let normalizer = if persistent.mode == StepMode::Direct {
@@ -1249,6 +1257,7 @@ fn execute_effect_bundle_with_state(
                     &options.external_inputs,
                     dimensions,
                     persistent.mode != StepMode::Direct,
+                    Some(depth_targets),
                 )?;
                 if let Some(name) = first_output(render_pass) {
                     refresh_written_bindings(std::iter::once(name), bindings, &mut resources);
@@ -1631,6 +1640,7 @@ fn execute_iteration_group(
     surfaces: &BTreeMap<String, Surface>,
     options: &RenderOptions,
     cache: &mut CpuTextureCache,
+    depth_targets: &mut crate::draw_ops::MeshDepthTargets,
     mut chain_accum: Option<Surface>,
     storage: &mut ChainStorage,
 ) -> Result<IterationExecution, RenderError> {
@@ -1868,6 +1878,7 @@ fn execute_iteration_group(
                 storage,
                 surface_params,
                 cache,
+                depth_targets,
             )?;
             shared_bindings.extend(
                 states[index]
@@ -2696,6 +2707,7 @@ mod cache_tests {
         )
         .unwrap();
         let mut cache = CpuTextureCache::new(0);
+        let mut depth_targets = crate::draw_ops::MeshDepthTargets::new();
         let execution = execute_iteration_group(
             &plan.chain(0).steps[1..2],
             effect_catalog().unwrap(),
@@ -2703,6 +2715,7 @@ mod cache_tests {
             &BTreeMap::new(),
             &options(1),
             &mut cache,
+            &mut depth_targets,
             None,
             &mut Vec::new(),
         )
@@ -2731,6 +2744,7 @@ mod cache_tests {
             &BTreeMap::new(),
             &options(1),
             &mut cache,
+            &mut depth_targets,
             None,
             &mut Vec::new(),
         )
@@ -2744,6 +2758,7 @@ mod cache_tests {
             &BTreeMap::new(),
             &options(9),
             &mut cache,
+            &mut depth_targets,
             None,
             &mut Vec::new(),
         )
@@ -2755,6 +2770,7 @@ mod cache_tests {
             &BTreeMap::new(),
             &options(1),
             &mut cache,
+            &mut depth_targets,
             None,
             &mut Vec::new(),
         )

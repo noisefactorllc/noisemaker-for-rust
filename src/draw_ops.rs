@@ -40,6 +40,62 @@ pub fn is_draw_pass(pass: &RenderPass) -> bool {
     )
 }
 
+pub const MESH_DEPTH_TARGET_LIMIT: usize = 4;
+
+#[derive(Default)]
+pub struct MeshDepthTargets {
+    targets: Vec<((u32, u32), Vec<f32>)>,
+}
+
+impl MeshDepthTargets {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.targets.clear();
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.targets.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+
+    fn take(&mut self, width: u32, height: u32, clear: bool) -> Vec<f32> {
+        let size = (width, height);
+        if let Some(index) = self.targets.iter().position(|(key, _)| *key == size) {
+            let (_, depth) = self.targets.remove(index);
+            if !clear {
+                self.targets.push((size, depth));
+                return self.targets.pop().expect("the reused target is present").1;
+            }
+        }
+        vec![1.0_f32; (width * height) as usize]
+    }
+
+    fn put(&mut self, width: u32, height: u32, depth: Vec<f32>) {
+        let size = (width, height);
+        self.targets.retain(|(key, _)| *key != size);
+        self.targets.push((size, depth));
+        while self.targets.len() > MESH_DEPTH_TARGET_LIMIT {
+            self.targets.remove(0);
+        }
+    }
+}
+
+fn mesh_depth_clears(pass: &RenderPass) -> bool {
+    !matches!(
+        pass.execution.get("clear"),
+        Some(serde_json::Value::Bool(false))
+    )
+}
+
 fn scalar(uniforms: &BTreeMap<String, Value>, name: &str) -> Result<f32, RenderError> {
     match uniforms.get(name) {
         Some(Value::Float(value)) => Ok(*value as f32),
@@ -264,6 +320,34 @@ pub fn execute_draw_pass_with(
         external_inputs,
         None,
         false,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_draw_pass_with_depth(
+    key: &str,
+    pass: &RenderPass,
+    uniforms: &BTreeMap<String, Value>,
+    resources: &mut BTreeMap<String, Surface>,
+    width: u32,
+    height: u32,
+    formats: &BTreeMap<String, TextureFormat>,
+    external_inputs: &crate::external_input::ExternalInputs,
+    depth_targets: &mut MeshDepthTargets,
+) -> Result<usize, RenderError> {
+    execute_draw_pass_at_size(
+        key,
+        pass,
+        uniforms,
+        resources,
+        width,
+        height,
+        formats,
+        external_inputs,
+        None,
+        false,
+        Some(depth_targets),
     )
 }
 
@@ -279,6 +363,7 @@ pub(crate) fn execute_draw_pass_at_size(
     external_inputs: &crate::external_input::ExternalInputs,
     declared_dimensions: Option<(u32, u32)>,
     graph_attachment: bool,
+    depth_targets: Option<&mut MeshDepthTargets>,
 ) -> Result<usize, RenderError> {
     if !DRAW_OP_KEYS.contains(&key) {
         return Err(RenderError::MissingDrawOp {
@@ -327,9 +412,14 @@ pub(crate) fn execute_draw_pass_at_size(
             formats.get(&attachment).copied().unwrap_or_default(),
         )?,
         "points/physarum:deposit" => physarum(pass, uniforms, resources, &mut destination)?,
-        "render/meshRender:render" => {
-            mesh_render_triangles(pass, uniforms, resources, external_inputs, &mut destination)?
-        }
+        "render/meshRender:render" => mesh_render_triangles(
+            pass,
+            uniforms,
+            resources,
+            external_inputs,
+            &mut destination,
+            depth_targets,
+        )?,
         "render/pointsRender:deposit" => {
             points_render(pass, uniforms, resources, &mut destination)?
         }
@@ -1120,8 +1210,9 @@ fn mesh_triangle_count(
 ///     texture, consecutive texel triples forming a de-indexed triangle soup
 ///     (`parse_obj` packs exactly that order, so no index buffer exists on
 ///     either side);
-///   - depth test LESS against a per-pass depth buffer cleared to 1.0, back-face
-///     culling with CCW = front, blending disabled;
+///   - depth test LESS against a depth buffer cleared to 1.0 unless the pass
+///     declares clear:false, which keeps the depth an earlier pass stored at the
+///     same size, back-face culling with CCW = front, blending disabled;
 ///   - the vertex stage is `render.vert` (mesh texture fetch, scale/offset,
 ///     Rz*Ry*Rx rotation in degrees, orthographic projection with viewScale and
 ///     aspect divide, z mapped to [0, 1] over nearZ -10 / farZ 10) and the
@@ -1140,6 +1231,7 @@ fn mesh_render_triangles(
     resources: &BTreeMap<String, Surface>,
     external_inputs: &crate::external_input::ExternalInputs,
     destination: &mut Surface,
+    mut depth_targets: Option<&mut MeshDepthTargets>,
 ) -> Result<usize, RenderError> {
     // With no mesh_data, draw the zero mesh upstream samples before an upload.
     let mesh_data: &MeshData = if let Some(mesh_data) = &external_inputs.mesh_data {
@@ -1158,8 +1250,13 @@ fn mesh_render_triangles(
     let wireframe = scalar_or(uniforms, "wireframe", 0.0)? as i32;
     let view = MeshUniforms::from_uniforms(uniforms, aspect, wireframe)?;
 
-    // Per-pixel depth buffer cleared to 1.0 (gl.clear(DEPTH_BUFFER_BIT) each pass).
-    let mut depth = vec![1.0_f32; (width * height) as usize];
+    // Per-pixel depth buffer: a clearing pass starts at 1.0 (the reference's
+    // depth clear), a pass with clear:false loads the depth the previous pass
+    // stored at this size.
+    let mut depth = match depth_targets.as_deref_mut() {
+        Some(targets) => targets.take(width, height, mesh_depth_clears(pass)),
+        None => vec![1.0_f32; (width * height) as usize],
+    };
     let mut covered = 0_usize;
     let triangle_count = mesh_triangle_count(pass, uniforms, resources, positions.len());
     for tri in 0..triangle_count {
@@ -1275,6 +1372,9 @@ fn mesh_render_triangles(
                 covered += 1;
             }
         }
+    }
+    if let Some(targets) = depth_targets {
+        targets.put(width, height, depth);
     }
     Ok(covered)
 }
@@ -1654,5 +1754,98 @@ mod mesh_count_tests {
             uniforms.insert("size".into(), uniform);
             assert_eq!(count(&pass, &uniforms), expected);
         }
+    }
+
+    #[test]
+    fn mesh_depth_targets_keep_depth_between_passes_that_do_not_clear() {
+        let mesh = |z: f32| crate::external_input::MeshData {
+            position_data: vec![-1.0, -1.0, z, 1.0, 0.0, -1.0, z, 1.0, -1.0, 1.0, z, 1.0],
+            normal_data: [0.0, 0.0, 1.0, 0.0].repeat(3),
+            uv_data: vec![0.0; 6],
+            vertex_count: 3,
+            tex_width: 3,
+            tex_height: 1,
+        };
+        let catalog = crate::catalog::effect_catalog().unwrap();
+        let definition = &catalog.effects["render/meshRender"];
+        let normalized =
+            crate::param::normalize_parameters(definition, &BTreeMap::new(), 1).unwrap();
+        let mut uniforms = normalized.uniforms;
+        let bindings = definition.passes[1].execution["uniforms"]
+            .as_object()
+            .unwrap();
+        for (uniform, value) in bindings {
+            if let Some(value) = value.as_str().and_then(|name| normalized.values.get(name)) {
+                uniforms.insert(uniform.clone(), value.clone());
+            }
+        }
+        let pass: RenderPass = serde_json::from_value(json!({
+            "name":"mesh", "program":"render", "inputs":{"meshPositions":"vertices"},
+            "outputs":{"fragColor":"out"}, "count":"screen"
+        }))
+        .unwrap();
+        let keep_depth: RenderPass = serde_json::from_value(json!({
+            "name":"mesh", "program":"render", "inputs":{"meshPositions":"vertices"},
+            "outputs":{"fragColor":"out"}, "count":"screen", "clear":false
+        }))
+        .unwrap();
+        let near = crate::ExternalInputs {
+            mesh_data: Some(mesh(-5.0)),
+            ..Default::default()
+        };
+        let far = crate::ExternalInputs {
+            mesh_data: Some(mesh(5.0)),
+            ..Default::default()
+        };
+        let mut targets = MeshDepthTargets::new();
+        let mut resources = BTreeMap::from([("vertices".into(), Surface::new(3, 1).unwrap())]);
+        let draw = |pass: &RenderPass,
+                    external: &crate::ExternalInputs,
+                    resources: &mut BTreeMap<String, Surface>,
+                    targets: &mut MeshDepthTargets| {
+            execute_draw_pass_with_depth(
+                "render/meshRender:render",
+                pass,
+                &uniforms,
+                resources,
+                8,
+                8,
+                &BTreeMap::new(),
+                external,
+                targets,
+            )
+            .unwrap()
+        };
+        // A clearing pass stores the near depth.
+        let near_pixels = draw(&pass, &near, &mut resources, &mut targets);
+        assert!(near_pixels > 0, "the near triangle must cover pixels");
+        // A pass that does not clear loads that depth, so the farther triangle
+        // is rejected everywhere the near one covered.
+        assert_eq!(draw(&keep_depth, &far, &mut resources, &mut targets), 0);
+        // A clearing pass starts from 1.0 again and draws the far triangle.
+        let far_pixels = draw(&pass, &far, &mut resources, &mut targets);
+        assert!(far_pixels > 0, "a clearing pass must not keep the depth");
+        assert_eq!(targets.len(), 1, "one viewport size keeps one target");
+    }
+
+    #[test]
+    fn mesh_depth_targets_clear_reuse_and_bound_by_viewport_size() {
+        let mut targets = MeshDepthTargets::new();
+        let mut depth = targets.take(4, 4, true);
+        assert_eq!(depth, vec![1.0_f32; 16]);
+        depth[0] = 0.25;
+        targets.put(4, 4, depth);
+        // A pass that does not clear loads the stored depth.
+        assert_eq!(targets.take(4, 4, false)[0], 0.25);
+        // A clearing pass starts from 1.0 at the same size.
+        assert_eq!(targets.take(4, 4, true), vec![1.0_f32; 16]);
+        // The bound keeps the most recently used sizes.
+        for size in 1..=MESH_DEPTH_TARGET_LIMIT as u32 + 1 {
+            let depth = targets.take(size, 1, true);
+            targets.put(size, 1, depth);
+        }
+        assert_eq!(targets.len(), MESH_DEPTH_TARGET_LIMIT);
+        targets.clear();
+        assert!(targets.is_empty());
     }
 }
