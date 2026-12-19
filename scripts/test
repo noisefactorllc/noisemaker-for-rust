@@ -11,7 +11,7 @@
 # instead of failing on a missing toolchain.
 set -e
 cd "$(dirname "$0")/.."
-# Focused mode: the supervisor passes this candidate's changed paths in
+# Focused mode: the test runner passes this candidate's changed paths in
 # NM_CHANGED_FILES (one per line). When set, run only the checks exercising
 # those paths; when unset, run the whole suite exactly as before.
 changed_match() {
@@ -163,7 +163,7 @@ if command -v cargo >/dev/null 2>&1; then
       fi
     fi
   elif [ -n "${NM_SHARD_COUNT-}" ] && [ -n "${NM_SHARD_INDEX-}" ]; then
-    # Sharded invocation: the supervisor runs each shard within its 5-minute
+    # Sharded invocation: the test runner runs each shard within its 5-minute
     # limit; together the shards run every Rust check and, for contract or
     # provenance changes, every rendered parity case (see .nm-test-shards:
     # shards 0-2 carry the Rust checks, later shards carry parity slices).
