@@ -465,6 +465,7 @@ class OracleRevisionTest(unittest.TestCase):
         bad_rev = "0" * 40
         js = self.stage_oracle(bad_rev)
         for argv in (
+            ["--check-oracle", "--js", str(js)],
             ["--rust", "/tmp/noisemaker-rs", "--js", str(js), "--only", "synth/gradient"],
             ["--rust", "/tmp/noisemaker-rs", "--js", str(js), "--only", "synth/gradient", "--sweep"],
         ):
