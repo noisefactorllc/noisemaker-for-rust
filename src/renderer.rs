@@ -181,6 +181,8 @@ pub enum RenderError {
         parameter: String,
         surface: String,
     },
+    #[error("{effect_id} requires external texture {texture:?}")]
+    MissingExternalTexture { effect_id: String, texture: String },
     #[error(
         "effect {effect_id:?} uses unsupported CPU render domain {domain:?} (chain domains: {chain_domains:?}, volume size: {volume_size:?})"
     )]
@@ -493,6 +495,9 @@ impl CpuRenderer {
                         surface_params,
                         explicit_params,
                         inherited_seeds,
+                        step_index,
+                        state_key,
+                        media_texture_id,
                         inline_starter,
                         ..
                     } => {
@@ -557,6 +562,11 @@ impl CpuRenderer {
                             shaders,
                             state,
                             *inline_starter,
+                            Some(StepMediaLookup {
+                                media_texture_id: media_texture_id.as_deref(),
+                                state_key: state_key.as_deref(),
+                                step_index: *step_index,
+                            }),
                         )?;
                     }
                 }
@@ -721,7 +731,45 @@ fn execute_effect_bundle_with_cache(
         shaders,
         Frame::new(options, false),
         false,
+        None,
     )
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct StepMediaLookup<'a> {
+    media_texture_id: Option<&'a str>,
+    state_key: Option<&'a str>,
+    step_index: Option<usize>,
+}
+
+fn resolve_external_texture<'a>(
+    lookup: Option<StepMediaLookup<'_>>,
+    external_name: &str,
+    external_textures: &'a BTreeMap<String, Surface>,
+    inputs: &'a BTreeMap<String, Surface>,
+) -> Option<&'a Surface> {
+    if let Some(step) = lookup {
+        if let Some(media_id) = step.media_texture_id.filter(|id| !id.is_empty()) {
+            if let Some(surface) = external_textures.get(media_id) {
+                return Some(surface);
+            }
+        }
+        if let Some(state_key) = step.state_key.filter(|key| !key.is_empty()) {
+            let keyed = format!("{state_key}_{external_name}");
+            if let Some(surface) = external_textures.get(&keyed) {
+                return Some(surface);
+            }
+        }
+        if let Some(step_index) = step.step_index {
+            let positional = format!("{external_name}_step_{step_index}");
+            if let Some(surface) = external_textures.get(&positional) {
+                return Some(surface);
+            }
+        }
+    }
+    external_textures
+        .get(external_name)
+        .or_else(|| inputs.get(external_name))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -737,6 +785,7 @@ fn execute_effect_bundle_with_state(
     shaders: &ShaderBundle,
     frame: Frame,
     inline_starter: bool,
+    step_media: Option<StepMediaLookup<'_>>,
 ) -> Result<ChainBundle, RenderError> {
     let legacy_1x = frame.legacy;
     let effect = catalog
@@ -843,6 +892,21 @@ fn execute_effect_bundle_with_state(
         }
     }
     resources.extend(options.external_textures.clone());
+    if let Some(external_name) = effect.external_texture.as_deref() {
+        let Some(surface) = resolve_external_texture(
+            step_media,
+            external_name,
+            &options.external_textures,
+            inputs,
+        ) else {
+            resources.remove(external_name);
+            return Err(RenderError::MissingExternalTexture {
+                effect_id: effect_id.into(),
+                texture: external_name.into(),
+            });
+        };
+        resources.insert(external_name.into(), surface.clone());
+    }
     bind_external_input_resources(effect_id, effect, &options.external_inputs, &mut resources)?;
     if let Some(image) = &effective_input_bundle.image {
         resources.insert("inputTex".into(), image.clone());
@@ -1522,6 +1586,9 @@ fn execute_iteration_group(
                 surface_params,
                 explicit_params,
                 inherited_seeds,
+                step_index,
+                state_key,
+                media_texture_id,
                 inline_starter,
                 ..
             } = step
@@ -1625,6 +1692,11 @@ fn execute_iteration_group(
                 shaders,
                 render_state.at(frame),
                 *inline_starter,
+                Some(StepMediaLookup {
+                    media_texture_id: media_texture_id.as_deref(),
+                    state_key: state_key.as_deref(),
+                    step_index: *step_index,
+                }),
             )?;
             for (name, surface) in &states[index] {
                 if is_shared_global_texture(definition, name, legacy_1x) {

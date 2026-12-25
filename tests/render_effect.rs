@@ -561,7 +561,10 @@ fn numbered_test_pattern_truncates_the_digit_division_like_the_cpu_oracle() {
 
 #[test]
 fn direct_parameter_api_validates_string_choices_on_filter_text() {
-    let inputs = BTreeMap::from([("inputTex".into(), flat([0.2, 0.4, 0.6, 1.0]))]);
+    let inputs = BTreeMap::from([
+        ("inputTex".into(), flat([0.2, 0.4, 0.6, 1.0])),
+        ("textTex".into(), flat([0.0, 0.0, 0.0, 0.0])),
+    ]);
     for (name, value) in [
         ("font", "textFont.sansSerif"),
         ("font", "sansSerif"),

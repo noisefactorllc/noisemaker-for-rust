@@ -843,6 +843,7 @@ fn cli_validates_string_choices_on_run_and_apply() {
     let valid_run = cli()
         .arg("run")
         .arg(&valid_dsl)
+        .args(["--texture", &format!("textTex={}", input.display())])
         .args(["--width", "8", "--height", "8", "--output"])
         .arg(&valid_run_out)
         .output()

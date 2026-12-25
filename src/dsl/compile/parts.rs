@@ -17,6 +17,7 @@ pub(super) struct Parts {
 
 struct Instance {
     name: String,
+    use_name: String,
     overrides: BTreeMap<String, Binding>,
     has_id: bool,
     seed: Option<u32>,
@@ -54,6 +55,20 @@ impl Parts {
             }
         }
         Ok(result)
+    }
+
+    pub(super) fn id_scope(&self) -> Option<String> {
+        if self.stack.is_empty() {
+            None
+        } else {
+            Some(
+                self.stack
+                    .iter()
+                    .map(|frame| frame.use_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            )
+        }
     }
 
     pub(super) fn check_id(&self, call: &DslCall) -> Result<(), DslError> {
@@ -235,6 +250,7 @@ fn enter(call: &DslCall, scope: &mut CompileScope) -> Result<DslPart, DslError> 
     let local_names = draws::Names::for_part(&part, prefix);
     scope.parts.stack.push(Instance {
         name: target.into(),
+        use_name: name,
         overrides,
         has_id: id.is_some(),
         seed: scope.seed,

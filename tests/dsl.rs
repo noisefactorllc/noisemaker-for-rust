@@ -1841,6 +1841,8 @@ fn a_chain_argument_compiles_to_a_hidden_inline_chain_on_the_consuming_step() {
             diagnostics: Vec::new(),
             search: Vec::new(),
             chains: vec![inline_chains[0].chain.clone()],
+            element_keys: std::collections::BTreeMap::new(),
+            media_steps: Vec::new(),
             render_surface: "inline:0".into(),
             ast: plan.ast.clone(),
         }),

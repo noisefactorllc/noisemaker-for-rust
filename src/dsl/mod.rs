@@ -15,8 +15,8 @@ pub struct Location {
 }
 
 pub use compile::{
-    CompiledChain, DslDiagnostic, InlineChain, RenderPlan, RenderStep, SurfaceBinding, compile_dsl,
-    state_key_for_step,
+    CompiledChain, DslDiagnostic, ElementKey, InlineChain, MediaStep, RenderPlan, RenderStep,
+    SurfaceBinding, compile_dsl, state_key_for_step,
 };
 pub use error::DslError;
 pub use parse::{

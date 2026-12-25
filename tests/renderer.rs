@@ -956,17 +956,14 @@ fn renderer_grammar_forms_render_like_their_plain_equivalents() {
         ("search synth, mixer\nnoise(seed: 1).blendMode(tex: from(synth, solid(color: #ff0000)), mode: screen).write(o0)\nrender(o0)\n", "search synth, mixer\nsolid(color: #ff0000).write(o1)\nnoise(seed: 1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n".to_string()),
         ("search synth, filter\nlet n = from(classicNoisedeck, fractal(zoomAmt: 3))\nn().write(o0)\nrender(o0)\n", "search classicNoisedeck\nfractal(zoomAmt: 3).write(o0)\nrender(o0)\n".to_string()),
     ];
+    let mut opts = options();
+    opts.external_textures.insert(
+        "textTex".into(),
+        noisemaker_cpu::Surface::new(1, 1).unwrap(),
+    );
     for (form, plain) in pairs {
-        let left = renderer
-            .render(form, &options())
-            .unwrap()
-            .surface
-            .to_rgba8();
-        let right = renderer
-            .render(&plain, &options())
-            .unwrap()
-            .surface
-            .to_rgba8();
+        let left = renderer.render(form, &opts).unwrap().surface.to_rgba8();
+        let right = renderer.render(&plain, &opts).unwrap().surface.to_rgba8();
         assert_eq!(left, right, "{form}");
     }
 }
@@ -974,19 +971,16 @@ fn renderer_grammar_forms_render_like_their_plain_equivalents() {
 #[test]
 fn renderer_text_textures_render_like_their_explicit_wiring() {
     let mut renderer = CpuRenderer::new().unwrap();
+    let mut opts = options();
+    opts.external_textures.insert(
+        "textTex".into(),
+        noisemaker_cpu::Surface::new(1, 1).unwrap(),
+    );
     let inline = "search synth, filter\nsolid(color: #000).text(text: \"\"\"ok\"\"\").write(o0)\nrender(o0)\n";
     let wired =
         "search synth, filter\nsolid(color: #000).text(text: \"ok\").write(o0)\nrender(o0)\n";
-    let left = renderer
-        .render(inline, &options())
-        .unwrap()
-        .surface
-        .to_rgba8();
-    let right = renderer
-        .render(wired, &options())
-        .unwrap()
-        .surface
-        .to_rgba8();
+    let left = renderer.render(inline, &opts).unwrap().surface.to_rgba8();
+    let right = renderer.render(wired, &opts).unwrap().surface.to_rgba8();
     assert_eq!(left, right);
 }
 

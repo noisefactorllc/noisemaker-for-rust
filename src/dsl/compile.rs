@@ -49,6 +49,9 @@ pub enum RenderStep {
         inherited_seeds: Vec<String>,
         inline_chains: Vec<InlineChain>,
         element_id: Option<String>,
+        step_index: Option<usize>,
+        state_key: Option<String>,
+        media_texture_id: Option<String>,
         inline_starter: bool,
         loc: Location,
     },
@@ -85,6 +88,23 @@ pub struct DslDiagnostic {
     pub loc: Location,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaStep {
+    pub step_index: usize,
+    pub op: String,
+    pub texture_id: String,
+    pub external_texture: String,
+    pub state_key: Option<String>,
+    pub id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ElementKey {
+    pub op: String,
+    pub key: String,
+    pub media_texture_id: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderPlan {
     pub control_flow: Vec<&'static str>,
@@ -93,6 +113,8 @@ pub struct RenderPlan {
     pub edition: Option<String>,
     pub diagnostics: Vec<DslDiagnostic>,
     pub chains: Vec<CompiledChain>,
+    pub element_keys: BTreeMap<String, ElementKey>,
+    pub media_steps: Vec<MediaStep>,
     pub render_surface: String,
     pub ast: DslProgram,
 }
@@ -334,6 +356,7 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
     {
         return Err(DslError::new(error.message.clone(), &error.loc));
     }
+    let (element_keys, media_steps) = assign_plan_media_steps(&mut chains, catalog);
     Ok(RenderPlan {
         control_flow: scope.control_flow,
         search: ast.search.clone(),
@@ -341,9 +364,112 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         edition,
         diagnostics: scope.diagnostics,
         chains,
+        element_keys,
+        media_steps,
         render_surface,
         ast,
     })
+}
+
+fn assign_plan_media_steps(
+    chains: &mut [CompiledChain],
+    catalog: &EffectCatalog,
+) -> (BTreeMap<String, ElementKey>, Vec<MediaStep>) {
+    fn visit_chain(
+        chain: &mut CompiledChain,
+        catalog: &EffectCatalog,
+        next_step_index: &mut usize,
+        element_keys: &mut BTreeMap<String, ElementKey>,
+        media_steps: &mut Vec<MediaStep>,
+    ) {
+        for step in &mut chain.steps {
+            match step {
+                RenderStep::Effect {
+                    effect_id,
+                    inline_chains,
+                    element_id,
+                    step_index,
+                    state_key,
+                    media_texture_id,
+                    ..
+                } => {
+                    for inline in inline_chains {
+                        visit_chain(
+                            &mut inline.chain,
+                            catalog,
+                            next_step_index,
+                            element_keys,
+                            media_steps,
+                        );
+                    }
+                    let idx = *next_step_index;
+                    *next_step_index += 1;
+                    *step_index = Some(idx);
+                    let op = effect_id.replace('/', ".");
+                    let computed_state_key = element_id
+                        .as_deref()
+                        .filter(|id| !id.is_empty())
+                        .map(|id| state_key_for_step(idx, Some(id), Some(effect_id.as_str())));
+                    *state_key = computed_state_key.clone();
+                    let ext_tex = catalog
+                        .effects
+                        .get(effect_id.as_str())
+                        .and_then(|def| def.external_texture.as_deref())
+                        .filter(|name| !name.is_empty());
+                    let computed_media_id = ext_tex.map(|ext| {
+                        if let Some(key) = &computed_state_key {
+                            format!("{key}_{ext}")
+                        } else {
+                            format!("{ext}_step_{idx}")
+                        }
+                    });
+                    *media_texture_id = computed_media_id.clone();
+                    if let (Some(ext), Some(texture_id)) = (ext_tex, &computed_media_id) {
+                        media_steps.push(MediaStep {
+                            step_index: idx,
+                            op: op.clone(),
+                            texture_id: texture_id.clone(),
+                            external_texture: ext.to_string(),
+                            state_key: computed_state_key.clone(),
+                            id: computed_state_key.as_ref().and_then(|_| element_id.clone()),
+                        });
+                    }
+                    if let (Some(id), Some(key)) = (element_id.as_ref(), computed_state_key) {
+                        if !id.is_empty() {
+                            element_keys.insert(
+                                id.clone(),
+                                ElementKey {
+                                    op,
+                                    key,
+                                    media_texture_id: computed_media_id,
+                                },
+                            );
+                        }
+                    }
+                }
+                RenderStep::Read { .. }
+                | RenderStep::Write { .. }
+                | RenderStep::Read3d { .. }
+                | RenderStep::Write3d { .. } => {
+                    *next_step_index += 1;
+                }
+            }
+        }
+    }
+
+    let mut next_step_index = 0usize;
+    let mut element_keys = BTreeMap::new();
+    let mut media_steps = Vec::new();
+    for chain in chains {
+        visit_chain(
+            chain,
+            catalog,
+            &mut next_step_index,
+            &mut element_keys,
+            &mut media_steps,
+        );
+    }
+    (element_keys, media_steps)
 }
 
 // Declares every binding whose statement index has arrived. A binding's
@@ -1055,6 +1181,12 @@ fn compile_chain(
                 &call_loc,
             ));
         }
+        let element_id = normalized
+            .element_id
+            .map(|id| match scope.parts.id_scope() {
+                Some(prefix) => format!("{prefix}/{id}"),
+                None => id,
+            });
         steps.push(RenderStep::Effect {
             effect_id,
             params: normalized.params,
@@ -1062,7 +1194,10 @@ fn compile_chain(
             explicit_params: normalized.explicit_params,
             inherited_seeds,
             inline_chains,
-            element_id: normalized.element_id,
+            element_id,
+            step_index: None,
+            state_key: None,
+            media_texture_id: None,
             inline_starter,
             loc: call_loc,
         });
