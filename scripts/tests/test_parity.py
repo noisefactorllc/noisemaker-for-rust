@@ -1,5 +1,10 @@
+from __future__ import annotations
+
 import contextlib
 import io
+import json
+import os
+import subprocess
 import unittest
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
@@ -7,6 +12,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts import parity
+
+CONTRACT_REVISION = json.loads(
+    (Path(__file__).resolve().parents[1] / "upstream-param-contract.json").read_text(encoding="utf-8")
+)["revision"]
 
 
 class StrictParityTest(unittest.TestCase):
@@ -383,25 +392,29 @@ class SweepValidationTest(unittest.TestCase):
         self.assertEqual(compare.call_args.args[4], args.rust_sequence)
 
     def test_sweep_with_frames_requires_sequence_binary(self):
-        with patch.object(parity, "_sweep_main", return_value=0) as sweep, \
-             contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit) as failure:
-                parity.main([
-                    "--rust", "/tmp/other-target/debug/noisemaker-rs",
-                    "--js", "/tmp/oracle/bin/noisemaker-cpu.js",
-                    "--only", "filter/feedback", "--sweep",
-                ])
+        with TemporaryDirectory() as temporary:
+            js = _stage_oracle(Path(temporary), CONTRACT_REVISION)
+            with patch.object(parity, "_sweep_main", return_value=0) as sweep, \
+                 contextlib.redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as failure:
+                    parity.main([
+                        "--rust", "/tmp/other-target/debug/noisemaker-rs",
+                        "--js", str(js),
+                        "--only", "filter/feedback", "--sweep",
+                    ])
         self.assertEqual(failure.exception.code, 2)
         self.assertIn("--rust-sequence", stderr.getvalue())
         sweep.assert_not_called()
 
     def test_non_frame_sweep_does_not_require_sequence_binary(self):
-        with patch.object(parity, "_sweep_main", return_value=0) as sweep:
-            result = parity.main([
-                "--rust", "/tmp/other-target/debug/noisemaker-rs",
-                "--js", "/tmp/oracle/bin/noisemaker-cpu.js",
-                "--only", "synth/gradient", "--sweep",
-            ])
+        with TemporaryDirectory() as temporary:
+            js = _stage_oracle(Path(temporary), CONTRACT_REVISION)
+            with patch.object(parity, "_sweep_main", return_value=0) as sweep:
+                result = parity.main([
+                    "--rust", "/tmp/other-target/debug/noisemaker-rs",
+                    "--js", str(js),
+                    "--only", "synth/gradient", "--sweep",
+                ])
         self.assertEqual(result, 0)
         self.assertIsNone(sweep.call_args.args[0].rust_sequence)
 
@@ -410,6 +423,148 @@ class SweepValidationTest(unittest.TestCase):
         for output in ("[0.1,0.2]", "[0.1,-1,0.3]", "bad"):
             with self.assertRaisesRegex(ValueError, "invalid timings"):
                 parity._sequence_timings(output, 3, "Rust")
+
+
+class OracleRevisionTest(unittest.TestCase):
+    """The rendered-parity gate fails closed on missing or mismatched oracle snapshots."""
+
+    def stage_oracle(self, revision: str | None) -> Path:
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        return _stage_oracle(Path(root.name), revision)
+
+    def test_missing_snapshot_fails_closed_before_rendering(self):
+        with TemporaryDirectory() as temporary:
+            js = Path(temporary) / "bin" / "noisemaker-cpu.js"
+            with self.assertRaisesRegex(SystemExit, "no generated snapshot"):
+                parity._verify_oracle_revision(js)
+            with patch.object(parity, "_run") as run, \
+                 self.assertRaisesRegex(SystemExit, "no generated snapshot"):
+                parity.main([
+                    "--rust", "/tmp/noisemaker-rs",
+                    "--js", str(js),
+                    "--only", "synth/gradient",
+                ])
+            run.assert_not_called()
+            with patch.object(parity, "_sweep_main") as sweep, \
+                 self.assertRaisesRegex(SystemExit, "no generated snapshot"):
+                parity.main([
+                    "--rust", "/tmp/noisemaker-rs",
+                    "--js", str(js),
+                    "--only", "synth/gradient",
+                    "--sweep",
+                ])
+            sweep.assert_not_called()
+
+    def test_snapshot_without_upstream_revision_fails_closed(self):
+        js = self.stage_oracle(None)
+        with self.assertRaisesRegex(SystemExit, "declares no UPSTREAM_REVISION"):
+            parity._verify_oracle_revision(js)
+
+    def test_mismatched_snapshot_names_both_revisions_for_default_and_sweep(self):
+        bad_rev = "0" * 40
+        js = self.stage_oracle(bad_rev)
+        for argv in (
+            ["--rust", "/tmp/noisemaker-rs", "--js", str(js), "--only", "synth/gradient"],
+            ["--rust", "/tmp/noisemaker-rs", "--js", str(js), "--only", "synth/gradient", "--sweep"],
+        ):
+            with patch.object(parity, "_run") as run, \
+                 patch.object(parity, "_sweep_main") as sweep:
+                with self.assertRaises(SystemExit) as raised:
+                    parity.main(argv)
+            message = str(raised.exception)
+            self.assertIn(bad_rev, message)
+            self.assertIn(CONTRACT_REVISION, message)
+            self.assertIn("does not match the published parameter-contract revision", message)
+            run.assert_not_called()
+            sweep.assert_not_called()
+
+    def test_matching_snapshot_is_verified_for_default_sweep_and_check_oracle(self):
+        js = self.stage_oracle(CONTRACT_REVISION)
+        self.assertEqual(parity._verify_oracle_revision(js), js)
+
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(parity.main(["--check-oracle", "--js", str(js)]), 0)
+        self.assertIn(f"oracle revision verified: {CONTRACT_REVISION}", stdout.getvalue())
+
+        with patch.object(parity, "_sweep_main", return_value=0) as sweep:
+            result = parity.main([
+                "--rust", "/tmp/noisemaker-rs",
+                "--js", str(js),
+                "--only", "synth/gradient",
+                "--sweep",
+            ])
+        self.assertEqual(result, 0)
+        sweep.assert_called_once()
+
+        def fake_render(cmd, program, timeout, cwd):
+            out_path = Path(cmd[cmd.index("--output") + 1]) if "--output" in cmd else Path(cmd[cmd.index("-o") + 1])
+            parity._write_fixture(out_path, 1, 1)
+            return ("", 0.01)
+
+        with patch.object(parity, "_run", side_effect=fake_render) as run, \
+             contextlib.redirect_stdout(io.StringIO()):
+            result = parity.main([
+                "--rust", "/tmp/noisemaker-rs",
+                "--js", str(js),
+                "--only", "synth/gradient",
+                "--size", "1",
+            ])
+        self.assertEqual(result, 0)
+        self.assertEqual(run.call_count, 2)
+
+    def test_stale_checkout_fails_even_when_history_reaches_the_contract(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            origin = root / "origin"
+            subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
+            _stage_snapshot_commit(origin, "1faed961be169863e84fd719a4ca85c27a8b1322")
+            _stage_snapshot_commit(origin, CONTRACT_REVISION)
+            subprocess.run(
+                ["git", "clone", "-q", str(origin), str(root / "checkout")], check=True
+            )
+            stale = subprocess.run(
+                ["git", "-C", str(origin), "rev-parse", "HEAD~1"],
+                check=True, stdout=subprocess.PIPE,
+            ).stdout.decode().strip()
+            subprocess.run(
+                ["git", "-C", str(root / "checkout"), "checkout", "-q", "--detach", stale],
+                check=True,
+            )
+            js = root / "checkout" / "bin" / "noisemaker-cpu.js"
+            self.assertNotEqual(parity._oracle_revision(js), CONTRACT_REVISION)
+            with self.assertRaisesRegex(
+                SystemExit, "does not match the published parameter-contract revision"
+            ):
+                parity._verify_oracle_revision(js)
+
+
+def _stage_oracle(checkout: Path, revision: str | None) -> Path:
+    snapshot = checkout / "src" / "effects" / "generated"
+    snapshot.mkdir(parents=True, exist_ok=True)
+    text = f'export const UPSTREAM_REVISION = "{revision}"\n' if revision is not None else "// no revision\n"
+    (snapshot / "upstream-snapshot.js").write_text(text, encoding="utf-8")
+    return checkout / "bin" / "noisemaker-cpu.js"
+
+
+def _stage_snapshot_commit(origin: Path, revision: str) -> None:
+    snapshot = origin / "src" / "effects" / "generated"
+    snapshot.mkdir(parents=True, exist_ok=True)
+    (snapshot / "upstream-snapshot.js").write_text(
+        f'export const UPSTREAM_REVISION = "{revision}"\n', encoding="utf-8"
+    )
+    cli = origin / "bin"
+    cli.mkdir(parents=True, exist_ok=True)
+    (cli / "noisemaker-cpu.js").write_text("// stub\n", encoding="utf-8")
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    subprocess.run(["git", "-C", str(origin), "add", "."], check=True, env=env)
+    subprocess.run(["git", "-C", str(origin), "commit", "-q", "-m", revision], check=True, env=env)
 
 
 if __name__ == "__main__":
