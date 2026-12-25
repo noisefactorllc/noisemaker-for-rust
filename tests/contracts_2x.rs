@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use noisemaker_cpu::automation::{
     AutomationField, AutomationSpec, AutomationValue, math_round, resolve_automation_uniform,
 };
-use noisemaker_cpu::dsl::{RenderStep, ShadersPragma, compile_dsl, parse_dsl, state_key_for_step};
+use noisemaker_cpu::dsl::{
+    RenderStep, ShadersPragma, SurfaceBinding, compile_dsl, parse_dsl, state_key_for_step,
+};
 use noisemaker_cpu::legacy_1x;
 use noisemaker_cpu::param::{
     DISCRETE_INT_LIMIT, ParamValue, coerce_discrete_int, resolve_effect_automation_for_edition,
@@ -595,4 +597,227 @@ fn dsl_2x_rounds_and_clamps_finite_int_literals_on_real_noise_and_preserves_1x_a
             "expected shaders 1 refusal for {legacy_bad}"
         );
     }
+}
+
+#[test]
+fn non_pipeline_effects_compile_as_starters_and_inline_starters() {
+    for (namespace, func, expected_id, first_surface) in [
+        ("mixer", "mashup", "mixer/mashup", Some("baseTex")),
+        (
+            "mixer",
+            "channelCombine",
+            "mixer/channelCombine",
+            Some("rTex"),
+        ),
+        (
+            "classicNoisedeck",
+            "shapes3d",
+            "classicNoisedeck/shapes3d",
+            Some("tex"),
+        ),
+        ("render", "meshLoader", "render/meshLoader", None),
+    ] {
+        // Chain start with no arguments compiles as a starter.
+        let start_src = format!("search {namespace}\n{func}().write(o0)\nrender(o0)\n");
+        let start_plan = compile_dsl(&start_src, "<test>")
+            .unwrap_or_else(|err| panic!("expected {expected_id} to start a chain: {err}"));
+        let RenderStep::Effect {
+            effect_id,
+            inline_starter,
+            surface_params,
+            ..
+        } = &start_plan.chains[0].steps[0]
+        else {
+            panic!("expected effect step for {expected_id}");
+        };
+        assert_eq!(effect_id, expected_id);
+        assert!(!*inline_starter, "{expected_id} at chain start");
+        assert!(
+            surface_params.is_empty(),
+            "{expected_id} at chain start should bind no surfaces"
+        );
+
+        // Inline on 2.x compiles as an inline starter and binds only the first unset surface.
+        let inline_src =
+            format!("search synth, {namespace}\nnoise().{func}().write(o0)\nrender(o0)\n");
+        let inline_plan = compile_dsl(&inline_src, "<test>")
+            .unwrap_or_else(|err| panic!("expected inline {expected_id} to compile on 2.x: {err}"));
+        let RenderStep::Effect {
+            effect_id,
+            inline_starter,
+            surface_params,
+            ..
+        } = &inline_plan.chains[0].steps[1]
+        else {
+            panic!("expected inline effect step for {expected_id}");
+        };
+        assert_eq!(effect_id, expected_id);
+        assert!(
+            *inline_starter,
+            "inline {expected_id} must set inline_starter"
+        );
+        match first_surface {
+            Some(name) => {
+                assert_eq!(surface_params.len(), 1, "{expected_id}: {surface_params:?}");
+                assert_eq!(surface_params.get(name), Some(&SurfaceBinding::Current));
+            }
+            None => assert!(
+                surface_params.is_empty(),
+                "{expected_id}: {surface_params:?}"
+            ),
+        }
+
+        // Legacy shaders 1 rejects inline starters.
+        let legacy_src = format!(
+            "search synth, {namespace}\nshaders 1\nnoise().{func}().write(o0)\nrender(o0)\n"
+        );
+        let err = compile_dsl(&legacy_src, "<test>")
+            .expect_err(&format!("shaders 1 must reject inline {expected_id}"));
+        assert!(
+            err.message.contains("must begin a chain"),
+            "{expected_id} shaders 1 error: {}",
+            err.message
+        );
+    }
+}
+
+#[test]
+fn inline_starter_remap_binds_only_zone0_and_leaves_zone1_unbound() {
+    let mut renderer = CpuRenderer::new().expect("renderer");
+    let options = RenderOptions {
+        width: 16,
+        height: 16,
+        seed: 1,
+        time: 0.0,
+        ..RenderOptions::default()
+    };
+    let remap_args = "\
+        zoneCount: 2, \
+        bgColor: #0000ff, \
+        smoothEdge: 0, \
+        zone0_count: 3, \
+        zone0_v0: vec4(0, 0, 0.5, 0), \
+        zone0_v1: vec4(0, 1, 0, 0), \
+        zone1_count: 3, \
+        zone1_v0: vec4(0.5, 0, 1, 0), \
+        zone1_v1: vec4(1, 1, 0, 0)";
+    let inline = renderer
+        .render(
+            &format!("search synth\nnoise(seed: 1).remap({remap_args}).write(o0)\nrender(o0)\n"),
+            &options,
+        )
+        .expect("render inline remap");
+    let explicit = renderer
+        .render(
+            &format!(
+                "search synth\nnoise(seed: 1).write(o1)\nremap(zone0Tex: read(o1), {remap_args}).write(o0)\nrender(o0)\n"
+            ),
+            &options,
+        )
+        .expect("render explicit remap");
+    let inline_px = inline.surface.to_rgba8();
+    assert_eq!(
+        inline_px,
+        explicit.surface.to_rgba8(),
+        "inline remap must bind only zone0Tex and leave zone1Tex unbound"
+    );
+    // Pixels strictly inside zone 1 (top-right triangle) must stay bgColor (#0000ff).
+    let probe_row = 1usize;
+    let zone1_probe = (probe_row * 16 + 14) * 4;
+    assert_eq!(
+        &inline_px[zone1_probe..zone1_probe + 4],
+        &[0, 0, 255, 255],
+        "unwired zone 1 must stay background blue"
+    );
+    // Pixels strictly inside zone 0 (top-left triangle) must render noise(), not bgColor.
+    let zone0_probe = (probe_row * 16 + 1) * 4;
+    assert_ne!(
+        &inline_px[zone0_probe..zone0_probe + 4],
+        &[0, 0, 255, 255],
+        "zone 0 must receive the chained noise() image"
+    );
+}
+
+#[test]
+fn inline_starter_channel_combine_mashup_and_shapes3d_bind_only_first_unset_surface() {
+    let mut renderer = CpuRenderer::new().expect("renderer");
+    let options = RenderOptions {
+        width: 16,
+        height: 16,
+        seed: 1,
+        time: 0.0,
+        ..RenderOptions::default()
+    };
+
+    // noise().channelCombine() binds only rTex, leaving gTex and bTex unbound.
+    let inline_cc = renderer
+        .render(
+            "search synth, mixer\nnoise(seed: 1).channelCombine().write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render inline noise().channelCombine()");
+    let explicit_cc = renderer
+        .render(
+            "search synth, mixer\nnoise(seed: 1).write(o1)\nchannelCombine(rTex: read(o1)).write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render explicit channelCombine(rTex: read(o1))");
+    let cc_px = inline_cc.surface.to_rgba8();
+    assert_eq!(cc_px, explicit_cc.surface.to_rgba8());
+    assert!(
+        cc_px.chunks_exact(4).all(|px| px[1] == 0 && px[2] == 0),
+        "inline channelCombine must leave gTex and bTex unbound"
+    );
+    assert!(
+        cc_px.chunks_exact(4).any(|px| px[0] > 0),
+        "inline channelCombine must populate rTex from the chained image"
+    );
+
+    // Explicit `rTex: none` shifts the inline image to gTex only, leaving bTex unbound.
+    let skipped_r = renderer
+        .render(
+            "search synth, mixer\nsolid(color: #ffffff).channelCombine(rTex: none).write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render inline channelCombine(rTex: none)");
+    assert_eq!(&skipped_r.surface.to_rgba8()[0..4], &[0, 255, 0, 255]);
+
+    // Inline mashup binds baseTex only and leaves layer0Tex unbound.
+    let inline_mashup = renderer
+        .render(
+            "search synth, mixer\nsolid(color: #00ff00).write(o1)\nsolid(color: #ff0000).write(o2)\nread(o1).mashup(layer1Tex: read(o2), smoothness: 0).write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render inline mashup");
+    let explicit_mashup = renderer
+        .render(
+            "search synth, mixer\nsolid(color: #00ff00).write(o1)\nsolid(color: #ff0000).write(o2)\nmashup(baseTex: read(o1), layer1Tex: read(o2), smoothness: 0).write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render explicit mashup");
+    assert_eq!(
+        inline_mashup.surface.to_rgba8(),
+        explicit_mashup.surface.to_rgba8(),
+        "inline mashup must bind only baseTex and leave layer0Tex unbound"
+    );
+    assert_eq!(&inline_mashup.surface.to_rgba8()[0..4], &[0, 255, 0, 255]);
+
+    // Inline shapes3d binds tex to the chained image.
+    let inline_shapes = renderer
+        .render(
+            "search synth, classicNoisedeck\nsolid(color: #ff0000).shapes3d().write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render inline shapes3d");
+    let explicit_shapes = renderer
+        .render(
+            "search synth, classicNoisedeck\nsolid(color: #ff0000).write(o1)\nshapes3d(tex: read(o1)).write(o0)\nrender(o0)\n",
+            &options,
+        )
+        .expect("render explicit shapes3d");
+    assert_eq!(
+        inline_shapes.surface.to_rgba8(),
+        explicit_shapes.surface.to_rgba8(),
+        "inline shapes3d must bind tex from the chained image"
+    );
 }

@@ -1190,12 +1190,15 @@ fn compiler_allows_surface_only_mixer_to_begin_a_chain() {
         "search mixer; channelCombine().write(o3)",
         "surface-only.dsl",
     )
-    .unwrap_err();
-    assert!(
-        unbound
-            .message
-            .contains("requires at least one surface input")
-    );
+    .unwrap();
+    let RenderStep::Effect {
+        surface_params: unbound_surfaces,
+        ..
+    } = &unbound.chains[0].steps[0]
+    else {
+        panic!("expected surface-only mixer")
+    };
+    assert!(unbound_surfaces.is_empty());
     // External-input mesh effects begin a chain with no surface binding: their
     // pass inputs are host-fed data textures, not surface parameters.
     compile_dsl("search render; meshLoader().write(o0)", "mesh-loader.dsl").unwrap();

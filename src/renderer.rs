@@ -2005,6 +2005,17 @@ fn bind_inline_starter_surface_input(
     let Some(image) = &incoming.image else {
         return;
     };
+    // Avoid double-binding when compile_dsl already bound the first unset
+    // surface input to SurfaceBinding::Current.
+    if surface_params.iter().any(|(name, binding)| {
+        matches!(binding, SurfaceBinding::Current)
+            && effect
+                .params
+                .get(name)
+                .is_some_and(|spec| spec.parameter_type == "surface")
+    }) {
+        return;
+    }
     for name in &effect.param_names {
         let Some(spec) = effect.params.get(name) else {
             continue;

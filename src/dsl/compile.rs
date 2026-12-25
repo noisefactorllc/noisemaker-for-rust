@@ -1087,9 +1087,9 @@ fn compile_chain(
                 }
                 open_loop = None;
             }
-            _ if definition.kind == "generator" || definition.starter == Some(true) => {
+            _ if is_starter_effect(definition) => {
                 if index != 0 {
-                    if scope.legacy_1x || definition.starter == Some(false) {
+                    if scope.legacy_1x {
                         return Err(DslError::new(
                             format!("Generator {effect_id} must begin a chain"),
                             &call_loc,
@@ -1224,6 +1224,28 @@ fn compile_chain(
         steps,
         loc: chain.loc.clone(),
     })
+}
+
+fn is_starter_effect(definition: &EffectDefinition) -> bool {
+    definition.kind == "generator"
+        || definition.starter == Some(true)
+        || !definition.passes.iter().any(|pass| {
+            pass.inputs.values().any(|input| {
+                matches!(
+                    input.as_str(),
+                    "inputTex"
+                        | "inputTex3d"
+                        | "o0"
+                        | "o1"
+                        | "o2"
+                        | "o3"
+                        | "o4"
+                        | "o5"
+                        | "o6"
+                        | "o7"
+                )
+            })
+        })
 }
 
 fn resolve_args(
