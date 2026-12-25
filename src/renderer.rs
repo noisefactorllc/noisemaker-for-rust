@@ -1225,18 +1225,15 @@ fn bind_external_inputs(
         );
         uniforms.insert(
             "audioSpectrum".into(),
-            audio.map_or_else(
-                || Value::Array(zero),
-                |state| {
-                    Value::Array(
-                        state
-                            .spectrum
-                            .iter()
-                            .map(|&v| Value::Float(f64::from(v)))
-                            .collect(),
-                    )
-                },
-            ),
+            audio.map_or(Value::Array(zero), |state| {
+                Value::Array(
+                    state
+                        .spectrum
+                        .iter()
+                        .map(|&v| Value::Float(f64::from(v)))
+                        .collect(),
+                )
+            }),
         );
     }
     Ok(())
