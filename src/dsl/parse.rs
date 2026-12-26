@@ -462,7 +462,7 @@ impl Parser {
     fn parse_part(&mut self, plan_index: usize) -> Result<DslPart, DslError> {
         let loc = self.consume("part", "Expected part")?.location();
         let name = self.identifier("Expected a part name")?.lexeme;
-        let body = self.parse_block()?;
+        let body = self.parse_block(true)?;
         Ok(DslPart {
             name,
             loc,
@@ -471,7 +471,7 @@ impl Parser {
         })
     }
 
-    fn parse_block(&mut self) -> Result<Vec<PartItem>, DslError> {
+    fn parse_block(&mut self, tails: bool) -> Result<Vec<PartItem>, DslError> {
         self.consume("{", "Expected '{'")?;
         let mut body = Vec::new();
         while !self.take_if(&["}"]) {
@@ -483,9 +483,9 @@ impl Parser {
             }
             if self.take_if(&["let"]) {
                 let start = self.tokens[self.current - 1].location();
-                body.push(PartItem::Let(self.parse_binding(start, true)?));
-            } else if self.take_if(&["."]) {
-                body.push(PartItem::Tail(self.parse_chain()?));
+                body.push(PartItem::Let(self.parse_binding(start, tails)?));
+            } else if tails && (self.take_if(&["."]) || self.at_maybe_tail()) {
+                body.push(PartItem::Tail(self.parse_chain(true)?));
             } else {
                 body.push(PartItem::Chain(self.parse_statement()?));
             }
@@ -502,10 +502,8 @@ impl Parser {
             && !matches!(self.peek(0).lexeme.as_str(), "vec2" | "vec3" | "vec4")
         {
             let first = self.parse_call()?;
-            if self.is_punctuation(".")
-                && (!in_block || self.peek(0).line == self.tokens[self.current - 1].line)
-            {
-                self.parse_expression_chain(first)?
+            if self.expression_dot(in_block) {
+                self.parse_expression_chain(first, in_block)?
             } else {
                 DslValue::Call(Box::new(first))
             }
@@ -551,12 +549,12 @@ impl Parser {
         false
     }
 
-    fn parse_maybe(&mut self) -> Result<DslChainElement, DslError> {
+    fn parse_maybe(&mut self, tail: bool) -> Result<DslChainElement, DslError> {
         let loc = self.consume("maybe", "Expected maybe")?.location();
         self.consume("(", "Expected '('")?;
         let probability = Box::new(self.parse_value_expression(0)?);
         self.consume(")", "Expected ')'")?;
-        let body = self.parse_block()?;
+        let body = self.parse_block(tail)?;
         Ok(DslChainElement::Maybe {
             probability,
             body,
@@ -574,7 +572,7 @@ impl Parser {
                 self.consume(")", "Expected ')' after the condition")?;
                 branches.push(Branch {
                     condition,
-                    body: self.parse_block()?,
+                    body: self.parse_block(false)?,
                 });
                 if !self.take_if(&["elif"]) {
                     break;
@@ -583,7 +581,7 @@ impl Parser {
             if self.take_if(&["else"]) {
                 branches.push(Branch {
                     condition: None,
-                    body: self.parse_block()?,
+                    body: self.parse_block(false)?,
                 });
             }
             DslControl::If(branches)
@@ -605,7 +603,7 @@ impl Parser {
         } else if self.take_if(&["continue"]) {
             DslControl::Continue
         } else {
-            return self.parse_chain();
+            return self.parse_chain(false);
         };
         Ok(DslChain {
             calls: vec![DslChainElement::Control(control)],
@@ -613,17 +611,19 @@ impl Parser {
         })
     }
 
-    fn parse_chain(&mut self) -> Result<DslChain, DslError> {
+    fn parse_chain(&mut self, tail: bool) -> Result<DslChain, DslError> {
         let loc = self.peek(0).location();
         let first = if self.at_maybe() {
-            self.parse_maybe()?
+            self.parse_maybe(tail)?
+        } else if tail && self.at_subchain() {
+            DslChainElement::Subchain(self.parse_subchain()?)
         } else {
             DslChainElement::Call(self.parse_call()?)
         };
         let mut calls = vec![first];
         while self.take_if(&["."]) || self.at_maybe_tail() {
             if self.at_maybe() {
-                calls.push(self.parse_maybe()?);
+                calls.push(self.parse_maybe(true)?);
             } else if self.at_subchain() {
                 calls.push(DslChainElement::Subchain(self.parse_subchain()?));
             } else if self.peek(0).lexeme == "write3d" && self.peek(0).kind == TokenKind::Identifier
@@ -776,14 +776,25 @@ impl Parser {
             loc: start.location(),
         })
     }
+    // Only a dot at the top level of a part binding can begin a new tail.
+    fn expression_dot(&self, part_binding: bool) -> bool {
+        self.is_punctuation(".")
+            && (!part_binding || self.peek(0).line == self.tokens[self.current - 1].line)
+    }
+
     // A chain in a value position (upstream parseChain in its 'expression' context).
     // It may hold subchain blocks, and it cannot hold write() or write3d().
-    fn parse_expression_chain(&mut self, first: DslCall) -> Result<DslValue, DslError> {
+    fn parse_expression_chain(
+        &mut self,
+        first: DslCall,
+        part_binding: bool,
+    ) -> Result<DslValue, DslError> {
         let loc = first.loc.clone();
         let mut calls = vec![DslChainElement::Call(first)];
-        while self.take_if(&["."]) || self.at_maybe_tail() {
+        while self.expression_dot(part_binding) {
+            self.current += 1;
             if self.at_maybe() {
-                calls.push(self.parse_maybe()?);
+                calls.push(self.parse_maybe(true)?);
                 continue;
             }
             if self.at_subchain() {
@@ -807,6 +818,7 @@ impl Parser {
         self.consume("(", "Expected \"(\"")?;
         let mut args = Vec::new();
         let mut mode: Option<String> = None;
+        let mut pick_seed = false;
         // A use takes its target by position and its overrides by name.
         let allow_mixed = matches!(name.lexeme.as_str(), "midi" | "audio" | "use");
         if !self.check(")") {
@@ -818,9 +830,12 @@ impl Parser {
                     && ((super::draws::is_random(&name.lexeme) && self.check("seed"))
                         || (matches!(name.lexeme.as_str(), "read" | "read3d")
                             && matches!(self.peek(0).lexeme.as_str(), "_id" | "_skip")));
+                // A pick seed belongs to the draw, not to its ordered candidates.
+                pick_seed |= name.lexeme == "pick" && metadata;
                 if mode.as_deref().is_some_and(|mode| mode != next_mode)
                     && !allow_mixed
                     && !metadata
+                    && (!pick_seed || is_named)
                 {
                     return Err(DslError::new(
                         "Cannot mix positional and named arguments",
@@ -1114,7 +1129,7 @@ impl Parser {
                     }
                     return Ok(targets[0].value.clone());
                 }
-                return self.parse_expression_chain(call);
+                return self.parse_expression_chain(call, false);
             }
             if name == "read" && self.take_if(&["("]) {
                 if self.peek(0).kind == TokenKind::Identifier && self.peek(1).lexeme == ":" {
@@ -1160,7 +1175,7 @@ impl Parser {
                         namespace: None,
                         loc: token.location(),
                     };
-                    return self.parse_expression_chain(read);
+                    return self.parse_expression_chain(read, false);
                 }
                 if let Some(id_arg) = extra_args
                     .iter()
@@ -1206,7 +1221,7 @@ impl Parser {
             if self.is_punctuation("(") {
                 self.current -= 1;
                 let call = self.parse_call()?;
-                return self.parse_expression_chain(call);
+                return self.parse_expression_chain(call, false);
             }
             let mut path = name;
             while !(self.peek(0).line > token.line && self.peek(2).lexeme == "(")

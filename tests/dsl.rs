@@ -328,6 +328,76 @@ fn invalid_draw_values_fail_at_the_call() {
 }
 
 #[test]
+fn part_binding_chains_stop_before_the_next_tail() {
+    let compile = |body: &str| compile_dsl(&format!("search synth,filter\n{body}"), "parts");
+    let expected = compile("noise().blur().write(o0)").unwrap();
+    for body in [
+        "let f=posterize().invert()\n.blur()",
+        "let f=posterize().invert().invert()\n// next element\n.blur()",
+        "let f=posterize().invert() maybe(1){.blur()}",
+        "let f=posterize().invert()\nmaybe(1){.blur()}",
+        "let f=posterize().invert().maybe(1){.invert()}\n.blur()",
+        "let f=posterize().invert().blur()\n.blur()",
+    ] {
+        let src = format!("part p {{ {body} }}\nnoise().use(p).write(o0)");
+        assert_eq!(
+            step_ids(&compile(&src).unwrap()),
+            step_ids(&expected),
+            "{src}"
+        );
+    }
+    let invalid = "let f=posterize().invert() maybe(1){.blur()}\nnoise().write(o0)";
+    assert!(compile(invalid).is_err());
+}
+
+#[test]
+fn part_tail_can_start_with_subchain() {
+    let compile =
+        |body: &str| compile_dsl(&format!("search synth,filter\n{body}"), "parts").unwrap();
+    let expected = compile("noise().invert().blur().write(o0)");
+    let plan = compile(
+        "part p { .subchain(name: \"s\") { .invert() } .blur() }\nnoise().use(p).write(o0)",
+    );
+    assert_eq!(step_ids(&plan), step_ids(&expected));
+}
+
+#[test]
+fn part_tail_accepts_nested_maybe_and_keeps_its_scope() {
+    let compile = |body: &str| compile_dsl(&format!("search synth,filter\n{body}"), "parts");
+    for (outer, inner, effect) in [(1, 1, ".invert()"), (0, 1, ""), (1, 0, ""), (0, 0, "")] {
+        let src =
+            format!("noise().maybe({outer}) {{ maybe({inner}) {{ .invert() }} }}.blur().write(o0)");
+        let expected = compile(&format!("noise(){effect}.blur().write(o0)")).unwrap();
+        assert_eq!(
+            step_ids(&compile(&src).unwrap()),
+            step_ids(&expected),
+            "{src}"
+        );
+    }
+    assert!(compile("noise().maybe(1){maybe(1){noise().write(o1)}}.write(o0)").is_err());
+    assert!(compile("part p {maybe(1){maybe(1){.invert()}}}\nnoise().use(p).write(o0)").is_err());
+}
+
+#[test]
+fn part_pick_seed_can_precede_or_separate_candidates() {
+    for args in ["1, seed: 4, 2", "seed: 4, 1, 2", "1, 2, seed: 4"] {
+        let src = format!("search synth\nnoise(scaleX:pick({args})).write(o0)");
+        let plan = compile_dsl(&src, "pick").unwrap();
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected generator")
+        };
+        assert_eq!(params["scaleX"], ParamValue::Float(2.0));
+    }
+    assert!(
+        parse_dsl(
+            "search synth\nnoise(scaleX:pick(1, other:4, 2)).write(o0)",
+            "pick"
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn part_instances_use_local_names_and_caller_values() {
     let compile = |body: &str| {
         let source = format!("search synth,filter\nseed 5\n{body}");
