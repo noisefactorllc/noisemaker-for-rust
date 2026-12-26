@@ -1198,6 +1198,7 @@ fn read_chains_in_effect_arguments_report_the_start_of_the_chain() {
     for body in [
         "read(o1).invert().write(o0)",
         "solid().blendMode(blendTex: read(o1)).write(o0)",
+        "noise().blendMode(tex: read3d(vol0, geo0)).write(o0)",
         "solid().blendMode(blendTex: solid().invert()).write(o0)",
         "let r = read(o1)\nsolid().blendMode(blendTex: r).write(o0)",
     ] {

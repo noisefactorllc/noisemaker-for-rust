@@ -1412,7 +1412,7 @@ fn check_argument_chain(
         },
         _ => return Ok(()),
     };
-    if chain.calls.iter().any(|element| {
+    if chain.calls.len() > 1 && chain.calls.iter().any(|element| {
         matches!(element, DslChainElement::Call(call) if matches!(call.name.as_str(), "read" | "read3d"))
     }) {
         return Err(DslError::new(
