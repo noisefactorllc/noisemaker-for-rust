@@ -1120,3 +1120,88 @@ fn inline_starter_channel_combine_mashup_and_shapes3d_bind_only_first_unset_surf
         "inline shapes3d must bind tex from the chained image"
     );
 }
+
+#[test]
+fn write_metadata_is_limited_to_one_element_id() {
+    for target in ["write(o0", "write3d(vol0, geo0"] {
+        for suffix in ["", ", _id: \"one\""] {
+            let src = format!("search synth\nnoise().{target}{suffix})\nrender(o0)\n");
+            compile_dsl(&src, "<test>").unwrap();
+        }
+    }
+    for (output, column) in [
+        ("write(o0, _id: \"one\", _id: \"two\")", 29),
+        ("write3d(vol0, geo0, _id: \"one\", _id: \"two\")", 39),
+        ("write(o0, _seed: 2)", 17),
+        ("write3d(vol0, geo0, _seed: 2)", 27),
+        ("write(o0, _id: \"one\", _seed: 1)", 29),
+        ("write3d(vol0, geo0, _id: \"one\", _seed: 1)", 39),
+    ] {
+        let src = format!("search synth\nnoise().{output}\nrender(o0)\n");
+        let err = parse_dsl(&src, "<test>").expect_err(output);
+        assert_eq!(
+            err.message,
+            format!("P002: Expect ')' at line 2 col {column}")
+        );
+        assert_eq!((err.line, err.column), (2, column));
+        assert_eq!(src.as_bytes()[err.index], b',');
+    }
+}
+
+#[test]
+fn read_chains_in_effect_arguments_report_the_start_of_the_chain() {
+    for (body, line, column) in [
+        (
+            "noise().write(o1).blendMode(blendTex: read(o1).invert()).write(o0)",
+            2,
+            39,
+        ),
+        (
+            "noise(seed: 1).write(o1).blendMode(tex: read(o1).invert(), mode: screen).write(o0)",
+            2,
+            41,
+        ),
+        (
+            "noise().write(o1).blendMode(read(o1).invert()).write(o0)",
+            2,
+            29,
+        ),
+        (
+            "noise().write(o1).blendMode(blendTex: read3d(vol0, geo0).invert()).write(o0)",
+            2,
+            39,
+        ),
+        (
+            "noise().write(o1).blendMode(blendTex: solid().read(o1).invert()).write(o0)",
+            2,
+            39,
+        ),
+        (
+            "noise().write(o1)\nlet r = read(o1).invert()\nsolid().blendMode(blendTex: r).write(o0)",
+            3,
+            9,
+        ),
+        (
+            "noise().write(o1).blendMode(blendTex:\n    read(o1).invert()).write(o0)",
+            3,
+            5,
+        ),
+    ] {
+        let src = format!("search synth, filter, mixer\n{body}\nrender(o0)\n");
+        let err = compile_dsl(&src, "<test>").expect_err(body);
+        assert_eq!(
+            err.message,
+            "S001: Chain for argument 'blendTex' in blendMode() may contain only effect calls"
+        );
+        assert_eq!((err.line, err.column), (line, column), "{body}");
+    }
+    for body in [
+        "read(o1).invert().write(o0)",
+        "solid().blendMode(blendTex: read(o1)).write(o0)",
+        "solid().blendMode(blendTex: solid().invert()).write(o0)",
+        "let r = read(o1)\nsolid().blendMode(blendTex: r).write(o0)",
+    ] {
+        let src = format!("search synth, filter, mixer\nnoise().write(o1)\n{body}\nrender(o0)\n");
+        compile_dsl(&src, "<test>").unwrap();
+    }
+}

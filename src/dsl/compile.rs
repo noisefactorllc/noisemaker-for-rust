@@ -1396,6 +1396,33 @@ fn is_starter_effect(definition: &EffectDefinition) -> bool {
         })
 }
 
+// A bare read is a surface value. A chain containing a read is not an
+// effect-only argument, even when it was supplied through a let.
+fn check_argument_chain(
+    value: &DslValue,
+    scope: &CompileScope,
+    effect: &str,
+    parameter: &str,
+) -> Result<(), DslError> {
+    let chain = match value {
+        DslValue::Chain(chain) => chain,
+        DslValue::Identifier { name, loc } => match scope.bound(name, loc) {
+            Some(Binding::Chain(stored)) => &stored.chain,
+            _ => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    if chain.calls.iter().any(|element| {
+        matches!(element, DslChainElement::Call(call) if matches!(call.name.as_str(), "read" | "read3d"))
+    }) {
+        return Err(DslError::new(
+            format!("S001: Chain for argument '{parameter}' in {effect}() may contain only effect calls"),
+            &chain.loc,
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_args(
     arguments: &[DslArgument],
     scope: &mut CompileScope,
@@ -1411,8 +1438,8 @@ fn resolve_args(
                 &argument.value,
                 DslValue::Identifier { name, .. } if !scope.bindings.contains_key(name)
             );
-            let previous = scope.value_key.take();
             let mut target = None;
+            let mut value_key = None;
             if let (Some(def), Some(key)) = (definition, key) {
                 let name = argument.name.as_ref().or_else(|| {
                     let name = def.param_names.get(positional);
@@ -1426,10 +1453,13 @@ fn resolve_args(
                         .and_then(|aliases| aliases.get(name))
                         .unwrap_or(name);
                     target = def.params.get(canonical);
-                    scope.value_key =
-                        Some(format!("{key}/{}", draws::parameter(def, name, origin)));
+                    if !scope.legacy_1x && target.is_some() {
+                        check_argument_chain(&argument.value, scope, &def.func, canonical)?;
+                    }
+                    value_key = Some(format!("{key}/{}", draws::parameter(def, name, origin)));
                 }
             }
+            let previous = std::mem::replace(&mut scope.value_key, value_key);
             let value = evaluate_value(&argument.value, scope, 0, &[]);
             scope.value_key = previous;
             let mut value = value?;

@@ -903,10 +903,10 @@ fn renderer_chain_arguments_render_like_their_textual_expansions() {
             "search synth, filter, synth3d, render\nheightmap3d(heightTex: solid(color: #00ff00).invert(), tex: solid(color: #ff0000), volumeSize: x16).renderLandscape3d().write(o0)\nrender(o0)\n",
             "search synth, filter, synth3d, render\nsolid(color: #00ff00).invert().write(o1)\nsolid(color: #ff0000).write(o2)\nheightmap3d(heightTex: read(o1), tex: read(o2), volumeSize: x16).renderLandscape3d().write(o0)\nrender(o0)\n",
         ),
-        // A chain that starts from read(), after a mid-chain write in the same statement.
+        // A bare read() after a mid-chain write in the same statement.
         (
-            "search synth, filter, mixer\nnoise(seed: 1).write(o1).blendMode(tex: read(o1).invert(), mode: screen).write(o0)\nrender(o0)\n",
-            "search synth, filter, mixer\nnoise(seed: 1).write(o1)\nread(o1).invert().write(o2)\nread(o1).blendMode(tex: read(o2), mode: screen).write(o0)\nrender(o0)\n",
+            "search synth, filter, mixer\nnoise(seed: 1).write(o1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n",
+            "search synth, filter, mixer\nnoise(seed: 1).write(o1)\nread(o1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n",
         ),
         // A subchain block inside a chain argument.
         (

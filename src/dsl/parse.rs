@@ -635,6 +635,33 @@ impl Parser {
         }
         Ok(DslChain { calls, loc })
     }
+    // parseWriteId allows one optional _id after the output references.
+    // An extra argument leaves its comma where the parser expects ')'.
+    fn parse_write_id(&mut self, args: &mut Vec<DslArgument>) -> Result<(), DslError> {
+        if self.is_punctuation(",")
+            && self.peek(1).kind == TokenKind::Identifier
+            && self.peek(1).lexeme == "_id"
+            && self.peek(2).lexeme == ":"
+        {
+            self.current += 3;
+            let loc = self.peek(0).location();
+            args.push(DslArgument {
+                name: Some("_id".into()),
+                value: self.parse_value_expression(0)?,
+                loc,
+                let_id_origin: None,
+            });
+        }
+        if self.is_punctuation(",") {
+            let loc = self.peek(0).location();
+            return Err(DslError::new(
+                format!("P002: Expect ')' at line {} col {}", loc.line, loc.column),
+                &loc,
+            ));
+        }
+        Ok(())
+    }
+
     // Port of upstream parseWriteCall for write3d: two positional references, a
     // volume and a geometry (`write3d(vol0, geo0)`), each an identifier or a surface.
     fn parse_write3d(&mut self) -> Result<DslCall, DslError> {
@@ -677,18 +704,7 @@ impl Parser {
                 let_id_origin: None,
             },
         ];
-        while self.take_if(&[","]) {
-            let arg_name = self.identifier("Expected identifier")?.lexeme;
-            self.consume(":", "Expected \":\"")?;
-            let arg_loc = self.peek(0).location();
-            let value = self.parse_value_expression(0)?;
-            args.push(DslArgument {
-                name: Some(arg_name),
-                value,
-                loc: arg_loc,
-                let_id_origin: None,
-            });
-        }
+        self.parse_write_id(&mut args)?;
         self.consume(")", "Expected \")\"")?;
         let loc = name.location();
         Ok(DslCall {
@@ -800,10 +816,8 @@ impl Parser {
                 let next_mode = if is_named { "named" } else { "positional" };
                 let metadata = is_named
                     && ((super::draws::is_random(&name.lexeme) && self.check("seed"))
-                        || (matches!(
-                            name.lexeme.as_str(),
-                            "read" | "write" | "read3d" | "write3d"
-                        ) && matches!(self.peek(0).lexeme.as_str(), "_id" | "_skip")));
+                        || (matches!(name.lexeme.as_str(), "read" | "read3d")
+                            && matches!(self.peek(0).lexeme.as_str(), "_id" | "_skip")));
                 if mode.as_deref().is_some_and(|mode| mode != next_mode)
                     && !allow_mixed
                     && !metadata
@@ -833,6 +847,13 @@ impl Parser {
                     loc,
                     let_id_origin: None,
                 });
+                if name.lexeme == "write" {
+                    self.parse_write_id(&mut args)?;
+                    if args.len() > 1 {
+                        mode = Some("mixed".into());
+                    }
+                    break;
+                }
                 if !self.take_if(&[","]) {
                     break;
                 }
