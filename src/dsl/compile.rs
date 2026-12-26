@@ -245,6 +245,8 @@ struct CompileScope {
     legacy_1x: bool,
     bindings: BTreeMap<String, Binding>,
     seen_ids: BTreeSet<String>,
+    next_let_id_origin: usize,
+    taken_let_ids: BTreeSet<usize>,
     diagnostics: Vec<DslDiagnostic>,
     // Chain arguments of the call whose arguments are resolving. `None` outside
     // chain compilation, where a chain is not a usable value.
@@ -301,6 +303,8 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         legacy_1x,
         bindings: BTreeMap::new(),
         seen_ids: BTreeSet::new(),
+        next_let_id_origin: 0,
+        taken_let_ids: BTreeSet::new(),
         diagnostics: Vec::new(),
         pending: None,
         inline_count: 0,
@@ -487,11 +491,149 @@ fn declare_through(
     Ok(())
 }
 
+fn mark_let_ids_part_item(item: &mut super::PartItem, next_origin: &mut usize) {
+    match item {
+        super::PartItem::Let(binding) => mark_let_ids_value(&mut binding.value, next_origin),
+        super::PartItem::Chain(chain) | super::PartItem::Tail(chain) => {
+            mark_let_ids_chain(chain, next_origin);
+        }
+    }
+}
+
+fn mark_let_ids_call(call: &mut DslCall, next_origin: &mut usize) {
+    for arg in &mut call.args {
+        if arg.name.as_deref() == Some("_id") && arg.let_id_origin.is_none() {
+            *next_origin += 1;
+            arg.let_id_origin = Some(*next_origin);
+        }
+        mark_let_ids_value(&mut arg.value, next_origin);
+    }
+}
+
+fn mark_let_ids_chain(chain: &mut DslChain, next_origin: &mut usize) {
+    for element in &mut chain.calls {
+        match element {
+            DslChainElement::Call(call) => mark_let_ids_call(call, next_origin),
+            DslChainElement::Subchain(subchain) => {
+                for call in &mut subchain.body {
+                    mark_let_ids_call(call, next_origin);
+                }
+            }
+            DslChainElement::Maybe {
+                probability, body, ..
+            } => {
+                mark_let_ids_value(probability, next_origin);
+                for item in body {
+                    mark_let_ids_part_item(item, next_origin);
+                }
+            }
+            DslChainElement::Control(control) => match control {
+                super::DslControl::If(branches) => {
+                    for branch in branches {
+                        if let Some(cond) = &mut branch.condition {
+                            mark_let_ids_value(cond, next_origin);
+                        }
+                        for item in &mut branch.body {
+                            mark_let_ids_part_item(item, next_origin);
+                        }
+                    }
+                }
+                super::DslControl::Return(Some(value)) => mark_let_ids_value(value, next_origin),
+                super::DslControl::Break
+                | super::DslControl::Continue
+                | super::DslControl::Return(None) => {}
+            },
+        }
+    }
+}
+
+fn mark_let_ids_value(value: &mut DslValue, next_origin: &mut usize) {
+    match value {
+        DslValue::Chain(chain) => mark_let_ids_chain(chain, next_origin),
+        DslValue::Call(call) => mark_let_ids_call(call, next_origin),
+        DslValue::Array { values, .. } | DslValue::Vector { values, .. } => {
+            for item in values {
+                mark_let_ids_value(item, next_origin);
+            }
+        }
+        DslValue::Unary { argument, .. } => mark_let_ids_value(argument, next_origin),
+        DslValue::Binary { left, right, .. } => {
+            mark_let_ids_value(left, next_origin);
+            mark_let_ids_value(right, next_origin);
+        }
+        DslValue::Function(_)
+        | DslValue::Number(_)
+        | DslValue::String(_)
+        | DslValue::Bool(_)
+        | DslValue::Surface(_)
+        | DslValue::Identifier { .. } => {}
+    }
+}
+
+fn extract_call_id(
+    call: &DslCall,
+    scope: &mut CompileScope,
+) -> Result<Option<(String, Location)>, DslError> {
+    let Some(last_idx) = call
+        .args
+        .iter()
+        .rposition(|arg| arg.name.as_deref() == Some("_id"))
+    else {
+        return Ok(None);
+    };
+    let id_arg = &call.args[last_idx];
+    let id = match &id_arg.value {
+        DslValue::String(id) if is_valid_element_id(id) => id.clone(),
+        _ => {
+            return Err(DslError::new(
+                "S001: _id: takes a string literal of letters, digits and '_' that starts with a letter",
+                &call.loc,
+            ));
+        }
+    };
+    if let Some(origin) = id_arg.let_id_origin {
+        if !scope.taken_let_ids.insert(origin) {
+            return Err(DslError::new(
+                format!(
+                    "S011: _id: \"{id}\" is in a 'let' value used more than once, so its uses would share one id"
+                ),
+                &call.loc,
+            ));
+        }
+    }
+    scope.parts.check_id(call)?;
+    Ok(Some((id, id_arg.loc.clone())))
+}
+
+fn record_element_id(
+    extracted: Option<(String, Location)>,
+    seen_ids: &mut BTreeSet<String>,
+    diagnostics: &mut Vec<DslDiagnostic>,
+) -> Option<String> {
+    let (id, loc) = extracted?;
+    if !seen_ids.insert(id.clone()) {
+        diagnostics.push(DslDiagnostic {
+            code: "S010".into(),
+            severity: "warning".into(),
+            message: format!(
+                "Duplicate _id: \"{id}\": another element, compiled before this one, keeps it"
+            ),
+            loc,
+        });
+        None
+    } else {
+        Some(id)
+    }
+}
+
 // Declares one let. Statement order (upstream 9cc041d0): a later `let` of the
 // same name reassigns it for later statements, so a duplicate name is not an
 // error. A bare identifier value must name something resolvable now (an
 // earlier binding, an alias, or an effect), as upstream's declareVar requires.
 fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(), DslError> {
+    let mut marked = binding.clone();
+    mark_let_ids_value(&mut marked.value, &mut scope.next_let_id_origin);
+    let binding = &marked;
     if let DslValue::Chain(chain) = &binding.value {
         let stored = held::chain(chain, scope, Some(&binding.name))?;
         scope.bindings.insert(binding.name.clone(), stored);
@@ -669,6 +811,7 @@ fn local_seed(value: &DslValue) -> Option<f64> {
 
 fn draw_key(
     call: &DslCall,
+    call_id: Option<&str>,
     op: String,
     scope: &mut CompileScope,
     held: Option<String>,
@@ -687,7 +830,7 @@ fn draw_key(
         }
     }
     let occurrence = scope.names.occurrence(op.rsplit('.').next().unwrap_or(&op));
-    let (label, collision) = scope.names.assign(&occurrence, element_id(call));
+    let (label, collision) = scope.names.assign(&occurrence, call_id);
     if collision {
         scope.diagnostics.push(DslDiagnostic {
             severity: "warning".into(),
@@ -839,11 +982,11 @@ fn compile_chain(
             }
             None => {}
         }
-        scope.parts.check_id(&call)?;
+        let extracted_id = extract_call_id(&call, scope)?;
+        call.args.retain(|a| a.name.as_deref() != Some("_id"));
         let definition = call_definition(&call, scope);
         if call.name == "read" {
-            call.args
-                .retain(|a| !matches!(a.name.as_deref(), Some("_id" | "_skip")));
+            call.args.retain(|a| a.name.as_deref() != Some("_skip"));
         }
         if definition.is_some() {
             call.args = draws::last_args(&call).cloned().collect();
@@ -893,6 +1036,7 @@ fn compile_chain(
             let key = definition.map(|def| {
                 draw_key(
                     &call,
+                    extracted_id.as_ref().map(|(id, _)| id.as_str()),
                     draws::operation(def, origin),
                     scope,
                     held_key,
@@ -924,6 +1068,7 @@ fn compile_chain(
             if index != 0 {
                 return Err(DslError::new("read(surface) must begin a chain", &call_loc));
             }
+            record_element_id(extracted_id, &mut scope.seen_ids, &mut scope.diagnostics);
             steps.push(RenderStep::Read {
                 surface,
                 loc: call_loc,
@@ -946,6 +1091,7 @@ fn compile_chain(
                     &call_loc,
                 ));
             }
+            record_element_id(extracted_id, &mut scope.seen_ids, &mut scope.diagnostics);
             steps.push(RenderStep::Write {
                 surface,
                 loc: call_loc,
@@ -974,6 +1120,7 @@ fn compile_chain(
             let Some((volume, geometry)) = volume_references(&call) else {
                 return Err(DslError::new("Expected surface reference", &call_loc));
             };
+            record_element_id(extracted_id, &mut scope.seen_ids, &mut scope.diagnostics);
             steps.push(RenderStep::Write3d {
                 volume,
                 geometry,
@@ -983,6 +1130,7 @@ fn compile_chain(
         }
         if index == 0 && call.name == "read3d" {
             if let Some((volume, geometry)) = read3d_references(&call) {
+                record_element_id(extracted_id, &mut scope.seen_ids, &mut scope.diagnostics);
                 steps.push(RenderStep::Read3d {
                     volume,
                     geometry,
@@ -1126,7 +1274,6 @@ fn compile_chain(
             definition,
             &args,
             &scope.bindings,
-            &mut scope.seen_ids,
             &mut scope.diagnostics,
             scope.legacy_1x,
             &call_loc,
@@ -1181,12 +1328,13 @@ fn compile_chain(
                 &call_loc,
             ));
         }
-        let element_id = normalized
-            .element_id
-            .map(|id| match scope.parts.id_scope() {
-                Some(prefix) => format!("{prefix}/{id}"),
-                None => id,
-            });
+        let element_id =
+            record_element_id(extracted_id, &mut scope.seen_ids, &mut scope.diagnostics).map(
+                |id| match scope.parts.id_scope() {
+                    Some(prefix) => format!("{prefix}/{id}"),
+                    None => id,
+                },
+            );
         steps.push(RenderStep::Effect {
             effect_id,
             params: normalized.params,
@@ -1367,7 +1515,19 @@ fn evaluate_value(
                 scope.expanding.remove(name);
                 result
             }
-            Some(Binding::Partial(_)) if scope.pending.is_some() => {
+            Some(Binding::Partial(partial)) if scope.pending.is_some() => {
+                if partial.call.name == "read"
+                    && partial
+                        .call
+                        .args
+                        .iter()
+                        .any(|arg| arg.name.as_deref() == Some("_id"))
+                {
+                    return Err(DslError::new(
+                        "S001: _id: names a chain element, and a 'read()' or 'read3d()' passed as a value is not one",
+                        loc,
+                    ));
+                }
                 if !scope.expanding.insert(name.clone()) {
                     return Err(DslError::new(
                         format!("Circular effect binding '{name}'"),
@@ -1591,7 +1751,7 @@ fn merge_partial(stored: &DslCall, call: &DslCall) -> Result<DslCall, DslError> 
 // identifiers such as vol0 and geo0, or surface references (upstream
 // parseWriteCall and the validator's Read3D handling).
 fn volume_references(call: &DslCall) -> Option<(String, String)> {
-    if call.arg_mode.as_deref() != Some("positional") || call.args.len() != 2 {
+    if call.args.len() != 2 || call.args.iter().any(|arg| arg.name.is_some()) {
         return None;
     }
     let mut names = Vec::new();
@@ -1617,8 +1777,10 @@ fn read3d_references(call: &DslCall) -> Option<(String, String)> {
                     .map(|name| (name.to_owned(), argument.clone()))
             })
             .collect::<BTreeMap<String, DslArgument>>();
-        let tex3d = named.get("tex3d")?.clone();
-        let geo = named.get("geo")?.clone();
+        let mut tex3d = named.get("tex3d")?.clone();
+        tex3d.name = None;
+        let mut geo = named.get("geo")?.clone();
+        geo.name = None;
         return volume_references(&DslCall {
             name: String::new(),
             args: vec![tex3d, geo],
@@ -1648,7 +1810,6 @@ struct NormalizedArguments {
     params: BTreeMap<String, ParamValue>,
     surface_params: BTreeMap<String, SurfaceBinding>,
     explicit_params: Vec<String>,
-    element_id: Option<String>,
 }
 
 fn member_enum_root(spec: &ParameterSpec) -> Option<&str> {
@@ -1676,7 +1837,6 @@ fn normalize_arguments(
     definition: &EffectDefinition,
     args: &[ResolvedArgument],
     bindings: &BTreeMap<String, Binding>,
-    seen_ids: &mut BTreeSet<String>,
     diagnostics: &mut Vec<DslDiagnostic>,
     legacy_1x: bool,
     loc: &Location,
@@ -1714,7 +1874,6 @@ fn normalize_arguments(
     }
     let mut explicit_params = Vec::new();
     let mut explicit_seen = BTreeSet::new();
-    let mut element_id: Option<String> = None;
     // Canonical names supplied explicitly by named arguments: an alias never
     // overrides an explicitly supplied canonical name; the canonical name wins.
     let canonical_supplied = args
@@ -1733,32 +1892,6 @@ fn normalize_arguments(
             .name
             .clone()
             .or_else(|| definition.param_names.get(index).cloned());
-        if argument.name.as_deref() == Some("_id") {
-            match &argument.value {
-                Evaluated::String(id) if is_valid_element_id(id) => {
-                    if !seen_ids.insert(id.clone()) {
-                        diagnostics.push(DslDiagnostic {
-                            code: "S010".into(),
-                            severity: "warning".into(),
-                            message: format!(
-                                "Duplicate _id {id:?}; falling back to positional state key"
-                            ),
-                            loc: argument.loc.clone(),
-                        });
-                        element_id = None;
-                    } else {
-                        element_id = Some(id.clone());
-                    }
-                    continue;
-                }
-                _ => {
-                    return Err(DslError::new(
-                        "S001: Parameter \"_id\" must be a string matching ^[A-Za-z][A-Za-z0-9_]*$",
-                        &argument.loc,
-                    ));
-                }
-            }
-        }
         let resolved_name = supplied_name.as_ref().and_then(|supplied| {
             definition
                 .param_aliases
@@ -1861,7 +1994,6 @@ fn normalize_arguments(
         params,
         surface_params,
         explicit_params,
-        element_id,
     })
 }
 
@@ -2779,7 +2911,6 @@ mod tests {
     fn alias_resolves_and_canonical_wins() {
         let definition = definition_with_alias();
         let bindings = BTreeMap::new();
-        let mut seen_ids = BTreeSet::new();
         let mut diagnostics = Vec::new();
         let args = vec![named("alias", Evaluated::Number(10.0))];
         let normalized = normalize_arguments(
@@ -2788,7 +2919,6 @@ mod tests {
             &definition,
             &args,
             &bindings,
-            &mut seen_ids,
             &mut diagnostics,
             false,
             &loc(),
@@ -2810,7 +2940,6 @@ mod tests {
             &definition,
             &args,
             &bindings,
-            &mut seen_ids,
             &mut diagnostics,
             false,
             &loc(),
@@ -2826,7 +2955,6 @@ mod tests {
     fn undefined_alias_skipped() {
         let definition = definition_with_alias();
         let bindings = BTreeMap::new();
-        let mut seen_ids = BTreeSet::new();
         let mut diagnostics = Vec::new();
         let args = vec![named("alias", Evaluated::Undefined)];
         let normalized = normalize_arguments(
@@ -2835,7 +2963,6 @@ mod tests {
             &definition,
             &args,
             &bindings,
-            &mut seen_ids,
             &mut diagnostics,
             false,
             &loc(),
@@ -2944,7 +3071,6 @@ mod tests {
                 &definition,
                 &args,
                 &BTreeMap::new(),
-                &mut BTreeSet::new(),
                 &mut diagnostics,
                 false,
                 &loc(),
@@ -2983,7 +3109,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3013,7 +3138,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3043,7 +3167,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3072,7 +3195,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3106,7 +3228,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3144,7 +3265,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3177,7 +3297,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3211,7 +3330,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3241,7 +3359,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),
@@ -3319,7 +3436,6 @@ mod tests {
             &definition,
             &args,
             &BTreeMap::new(),
-            &mut BTreeSet::new(),
             &mut diagnostics,
             false,
             &loc(),

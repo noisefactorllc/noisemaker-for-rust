@@ -320,6 +320,295 @@ fn element_id_grammar_duplicate_s010_warning_and_dot_form_keying() {
 }
 
 #[test]
+fn let_duplicate_id_s011_and_s010_s001_distinction() {
+    // Reusing a let-authored `_id:` more than once fails closed with S011.
+    for (label, src, expected_line, expected_col) in [
+        (
+            "let partial reused twice",
+            "search synth\nlet n = noise(_id: \"a\")\nn().write(o0)\nn().write(o1)\nrender(o0)\n",
+            4,
+            1,
+        ),
+        (
+            "let partial reused inline twice",
+            "search synth, mixer\nlet a = noise(_id: \"x\")\nsolid().blendMode(blendTex: a).write(o0)\nsolid().blendMode(blendTex: a).write(o1)\nrender(o0)\n",
+            4,
+            29,
+        ),
+        (
+            "let chain reused twice",
+            "search synth, filter, mixer\nlet v = noise(_id: \"a\").blur()\nsolid().blendMode(blendTex: v).write(o0)\nsolid().blendMode(blendTex: v).write(o1)\nrender(o0)\n",
+            2,
+            9,
+        ),
+        (
+            "aliased let partial reused twice",
+            "search synth\nlet a = noise(_id: \"x\")\nlet b = a\nb().write(o0)\nb().write(o1)\nrender(o0)\n",
+            5,
+            1,
+        ),
+        (
+            "derived let chain and original partial both used",
+            "search synth, filter, mixer\nlet a = noise(_id: \"x\")\nlet b = a().blur()\na().write(o0)\nsolid().blendMode(blendTex: b).write(o1)\nrender(o1)\n",
+            3,
+            9,
+        ),
+        (
+            "derived let partial and original partial both used",
+            "search synth\nlet a = noise(_id: \"x\")\nlet b = a(octaves: 2)\na().write(o0)\nb().write(o1)\nrender(o0)\n",
+            5,
+            1,
+        ),
+        (
+            "nested effect _id inside partial argument reused twice",
+            "search synth, mixer\nlet m = blendMode(blendTex: noise(_id: \"x\"))\nsolid().m().write(o0)\nsolid().m().write(o1)\nrender(o0)\n",
+            2,
+            29,
+        ),
+        (
+            "nested effect _id inside chain argument reused twice",
+            "search synth, mixer\nlet m = solid().blendMode(blendTex: noise(_id: \"x\"))\nsolid().blendMode(blendTex: m).write(o0)\nsolid().blendMode(blendTex: m).write(o1)\nrender(o0)\n",
+            2,
+            37,
+        ),
+        (
+            "outer let _id used across two part invocations",
+            "search synth\nlet n = noise(_id: \"a\")\npart p {\n  n().write(o0)\n}\nuse(p, _id: \"u1\")\nuse(p, _id: \"u2\")\nrender(o0)\n",
+            4,
+            3,
+        ),
+        (
+            "outer let _id passed as part override twice",
+            "search synth\nlet n = noise(_id: \"a\")\npart p { let x = solid(); x().write(o0) }\nuse(p, _id: \"u1\", x: n)\nuse(p, _id: \"u2\", x: n)\nrender(o0)\n",
+            3,
+            27,
+        ),
+        (
+            "untaken maybe(0) branch still consumes let _id origin",
+            "search synth\nseed 5\nlet n = noise(_id: \"a\")\nmaybe(0) { n().write(o0) }\nn().write(o1)\nrender(o1)\n",
+            5,
+            1,
+        ),
+        (
+            "let read() with _id reused twice",
+            "search synth\nsolid().write(o0)\nlet r = read(o0, _id: \"r1\")\nr().write(o1)\nr().write(o2)\nrender(o1)\n",
+            5,
+            1,
+        ),
+        (
+            "derived let overriding _id reused twice",
+            "search synth\nlet a = noise(_id: \"x\")\nlet b = a(_id: \"y\")\nb().write(o0)\nb().write(o1)\nrender(o0)\n",
+            5,
+            1,
+        ),
+    ] {
+        let err = compile_dsl(src, "<test>").expect_err(&format!("{label}: expected S011 error"));
+        assert!(
+            err.message.contains("S011"),
+            "{label}: expected S011 in error message, got: {}",
+            err.message
+        );
+        assert_eq!(
+            (err.line, err.column),
+            (expected_line, expected_col),
+            "{label}: unexpected error location ({}:{}): {}",
+            err.line,
+            err.column,
+            err.message
+        );
+    }
+
+    // Distinct S010 warnings (NOT S011): compiles, first keeps element_id, second falls back.
+    for (label, src) in [
+        (
+            "let used once plus direct duplicate _id",
+            "search synth\nlet a = noise(_id: \"x\")\na().write(o0)\nnoise(_id: \"x\").write(o1)\nrender(o0)\n",
+        ),
+        (
+            "call-site _id overrides let _id twice with same name",
+            "search synth\nlet a = noise(_id: \"y\")\na(_id: \"y\").write(o0)\na(_id: \"y\").write(o1)\nrender(o0)\n",
+        ),
+        (
+            "redeclared let with same _id each used once",
+            "search synth\nlet n = noise(_id: \"a\")\nn().write(o0)\nlet n = noise(_id: \"a\")\nn().write(o1)\nrender(o0)\n",
+        ),
+    ] {
+        let plan = compile_dsl(src, "<test>")
+            .unwrap_or_else(|e| panic!("{label}: expected S010 warning, got error: {e}"));
+        let s010: Vec<_> = plan
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "S010")
+            .collect();
+        assert_eq!(
+            s010.len(),
+            1,
+            "{label}: expected 1 S010 diagnostic: {:?}",
+            plan.diagnostics
+        );
+        assert_eq!(s010[0].severity, "warning", "{label}");
+        let RenderStep::Effect {
+            element_id: first_id,
+            ..
+        } = &plan.chains[0].steps[0]
+        else {
+            panic!("{label}: expected first effect step");
+        };
+        let RenderStep::Effect {
+            element_id: second_id,
+            ..
+        } = &plan.chains[1].steps[0]
+        else {
+            panic!("{label}: expected second effect step");
+        };
+        assert!(first_id.is_some(), "{label}: first element must keep _id");
+        assert_eq!(
+            second_id.as_deref(),
+            None,
+            "{label}: duplicate must drop _id"
+        );
+    }
+
+    // Inline chain _id colliding with enclosing effect step: inline compiles first and keeps _id;
+    // enclosing step emits S010 and falls back to positional state key.
+    let inline_dup = compile_dsl(
+        "search synth, mixer\nsolid().blendMode(_id: \"a\", blendTex: noise(_id: \"a\")).write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect("inline vs parent duplicate _id must warn S010 and compile");
+    assert_eq!(inline_dup.diagnostics.len(), 1);
+    assert_eq!(inline_dup.diagnostics[0].code, "S010");
+    assert_eq!(inline_dup.diagnostics[0].severity, "warning");
+    let RenderStep::Effect {
+        element_id: parent_id,
+        inline_chains,
+        ..
+    } = &inline_dup.chains[0].steps[1]
+    else {
+        panic!("expected blendMode effect step");
+    };
+    let RenderStep::Effect {
+        element_id: inline_id,
+        ..
+    } = &inline_chains[0].chain.steps[0]
+    else {
+        panic!("expected inline noise step");
+    };
+    assert_eq!(inline_id.as_deref(), Some("a"));
+    assert_eq!(parent_id.as_deref(), None);
+
+    // Direct read()/write() _id collides with a later effect _id via S010.
+    for (label, src, effect_chain_idx) in [
+        (
+            "read() _id then effect _id",
+            "search synth\nsolid().write(o0)\nread(o0, _id: \"x\").write(o1)\nnoise(_id: \"x\").write(o2)\nrender(o2)\n",
+            2usize,
+        ),
+        (
+            "write() _id then effect _id",
+            "search synth\nnoise().write(o0, _id: \"x\")\nnoise(_id: \"x\").write(o1)\nrender(o1)\n",
+            1usize,
+        ),
+    ] {
+        let plan = compile_dsl(src, "<test>")
+            .unwrap_or_else(|e| panic!("{label}: expected S010 warning, got error: {e}"));
+        assert!(
+            plan.diagnostics
+                .iter()
+                .any(|d| d.code == "S010" && d.severity == "warning"),
+            "{label}: expected S010 warning, got {:?}",
+            plan.diagnostics
+        );
+        let RenderStep::Effect { element_id, .. } = &plan.chains[effect_chain_idx].steps[0] else {
+            panic!("{label}: expected noise effect step");
+        };
+        assert_eq!(
+            element_id.as_deref(),
+            None,
+            "{label}: duplicate effect must drop _id"
+        );
+    }
+
+    // Valid non-duplicate _id usages produce 0 diagnostics.
+    for (label, src, expected_ids) in [
+        (
+            "let _id unused",
+            "search synth\nlet n = noise(_id: \"a\")\nnoise().write(o0)\nrender(o0)\n",
+            vec![None],
+        ),
+        (
+            "let _id used once",
+            "search synth\nlet n = noise(_id: \"a\")\nn().write(o0)\nrender(o0)\n",
+            vec![Some("a")],
+        ),
+        (
+            "call-site _id override before single let _id use",
+            "search synth\nlet n = noise(_id: \"a\")\nn(_id: \"b\").write(o0)\nn().write(o1)\nrender(o0)\n",
+            vec![Some("b"), Some("a")],
+        ),
+        (
+            "call-site _id override after single let _id use",
+            "search synth\nlet n = noise(_id: \"a\")\nn().write(o0)\nn(_id: \"b\").write(o1)\nrender(o0)\n",
+            vec![Some("a"), Some("b")],
+        ),
+        (
+            "derived let overriding _id used alongside original",
+            "search synth\nlet a = noise(_id: \"x\")\nlet b = a(_id: \"y\")\na().write(o0)\nb().write(o1)\nrender(o0)\n",
+            vec![Some("x"), Some("y")],
+        ),
+        (
+            "inner part let _id instantiated across two keyed uses",
+            "search synth\npart p {\n  let n = noise(_id: \"a\")\n  n().write(o0)\n}\nuse(p, _id: \"u1\")\nuse(p, _id: \"u2\")\nrender(o0)\n",
+            vec![Some("u1/a"), Some("u2/a")],
+        ),
+    ] {
+        let plan = compile_dsl(src, "<test>")
+            .unwrap_or_else(|e| panic!("{label}: expected valid compile, got: {e}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{label}: expected 0 diagnostics, got {:?}",
+            plan.diagnostics
+        );
+        let actual_ids: Vec<Option<&str>> = plan
+            .chains
+            .iter()
+            .map(|chain| match &chain.steps[0] {
+                RenderStep::Effect { element_id, .. } => element_id.as_deref(),
+                _ => panic!("{label}: expected effect step"),
+            })
+            .collect();
+        assert_eq!(actual_ids, expected_ids, "{label}");
+    }
+
+    // S001 bad _id cases: variable reference, call-site invalid override, and read() _id in param position.
+    for (label, src) in [
+        (
+            "variable string passed to _id:",
+            "search synth\nlet k = \"a\"\nnoise(_id: k).write(o0)\nrender(o0)\n",
+        ),
+        (
+            "call-site non-string _id overriding let",
+            "search synth\nlet n = noise(_id: \"a\")\nn(_id: 5).write(o0)\nrender(o0)\n",
+        ),
+        (
+            "read() with _id in parameter value position",
+            "search synth, mixer\nsolid().write(o0)\nsolid().blendMode(blendTex: read(o0, _id: \"r\")).write(o1)\nrender(o1)\n",
+        ),
+        (
+            "let read() with _id passed in parameter value position",
+            "search synth, mixer\nsolid().write(o0)\nlet r = read(o0, _id: \"r\")\nsolid().blendMode(blendTex: r).write(o1)\nrender(o1)\n",
+        ),
+    ] {
+        let err = compile_dsl(src, "<test>").expect_err(&format!("{label}: expected S001 error"));
+        assert!(
+            err.message.contains("S001"),
+            "{label}: expected S001 in error message, got: {}",
+            err.message
+        );
+    }
+}
+
+#[test]
 fn inline_starter_compiles_on_2x_and_rejects_under_shaders_1x() {
     let plan = compile_dsl(
         "search synth, filter\nnoise().blur().solid(color: #ff0000).write(o0)\nrender(o0)\n",

@@ -47,6 +47,7 @@ pub struct DslArgument {
     pub name: Option<String>,
     pub value: DslValue,
     pub loc: Location,
+    pub(crate) let_id_origin: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -662,22 +663,37 @@ impl Parser {
         self.consume(",", "Expected \",\"")?;
         let geometry_loc = self.peek(0).location();
         let geometry = reference(self)?;
+        let mut args = vec![
+            DslArgument {
+                name: None,
+                value: volume,
+                loc: volume_loc,
+                let_id_origin: None,
+            },
+            DslArgument {
+                name: None,
+                value: geometry,
+                loc: geometry_loc,
+                let_id_origin: None,
+            },
+        ];
+        while self.take_if(&[","]) {
+            let arg_name = self.identifier("Expected identifier")?.lexeme;
+            self.consume(":", "Expected \":\"")?;
+            let arg_loc = self.peek(0).location();
+            let value = self.parse_value_expression(0)?;
+            args.push(DslArgument {
+                name: Some(arg_name),
+                value,
+                loc: arg_loc,
+                let_id_origin: None,
+            });
+        }
         self.consume(")", "Expected \")\"")?;
         let loc = name.location();
         Ok(DslCall {
             name: "write3d".into(),
-            args: vec![
-                DslArgument {
-                    name: None,
-                    value: volume,
-                    loc: volume_loc,
-                },
-                DslArgument {
-                    name: None,
-                    value: geometry,
-                    loc: geometry_loc,
-                },
-            ],
+            args,
             arg_mode: Some("positional".into()),
             namespace: None,
             loc,
@@ -784,8 +800,10 @@ impl Parser {
                 let next_mode = if is_named { "named" } else { "positional" };
                 let metadata = is_named
                     && ((super::draws::is_random(&name.lexeme) && self.check("seed"))
-                        || (name.lexeme == "read"
-                            && matches!(self.peek(0).lexeme.as_str(), "_id" | "_skip")));
+                        || (matches!(
+                            name.lexeme.as_str(),
+                            "read" | "write" | "read3d" | "write3d"
+                        ) && matches!(self.peek(0).lexeme.as_str(), "_id" | "_skip")));
                 if mode.as_deref().is_some_and(|mode| mode != next_mode)
                     && !allow_mixed
                     && !metadata
@@ -813,6 +831,7 @@ impl Parser {
                     name: arg_name,
                     value,
                     loc,
+                    let_id_origin: None,
                 });
                 if !self.take_if(&[","]) {
                     break;
@@ -1051,10 +1070,28 @@ impl Parser {
             if name == "read3d" && self.is_punctuation("(") {
                 self.current -= 1;
                 let call = self.parse_call()?;
-                if call.args.len() == 1
-                    && matches!(&call.args[0].value, DslValue::Identifier { .. })
+                let id_loc = call
+                    .args
+                    .iter()
+                    .rev()
+                    .find(|arg| arg.name.as_deref() == Some("_id"))
+                    .map(|arg| arg.loc.clone());
+                let targets: Vec<&DslArgument> = call
+                    .args
+                    .iter()
+                    .filter(|arg| !matches!(arg.name.as_deref(), Some("_id" | "_skip")))
+                    .collect();
+                if targets.len() == 1
+                    && matches!(&targets[0].value, DslValue::Identifier { .. })
+                    && !self.is_punctuation(".")
                 {
-                    return Ok(call.args[0].value.clone());
+                    if let Some(loc) = id_loc {
+                        return Err(DslError::new(
+                            "S001: _id: names a chain element, and a 'read()' or 'read3d()' passed as a value is not one",
+                            &loc,
+                        ));
+                    }
+                    return Ok(targets[0].value.clone());
                 }
                 return self.parse_expression_chain(call);
             }
@@ -1070,23 +1107,49 @@ impl Parser {
                     self.consume(":", "Expected \":\"")?;
                 }
                 let surface = self.parse_surface()?;
+                let mut extra_args = Vec::new();
+                while self.take_if(&[","]) {
+                    let arg_name = self.identifier("Expected identifier")?.lexeme;
+                    self.consume(":", "Expected \":\"")?;
+                    let arg_loc = self.peek(0).location();
+                    let value = self.parse_value_expression(0)?;
+                    extra_args.push(DslArgument {
+                        name: Some(arg_name),
+                        value,
+                        loc: arg_loc,
+                        let_id_origin: None,
+                    });
+                }
                 self.consume(")", "Expected \")\"")?;
                 // `read(oN).effect()` in a value position is a chain argument that
                 // starts from the surface. A bare `read(oN)` stays a plain surface
                 // reference.
                 if self.is_punctuation(".") {
+                    let mut args = vec![DslArgument {
+                        name: None,
+                        value: DslValue::Surface(surface.clone()),
+                        loc: surface.loc.clone(),
+                        let_id_origin: None,
+                    }];
+                    args.extend(extra_args);
                     let read = DslCall {
                         name: "read".into(),
-                        args: vec![DslArgument {
-                            name: None,
-                            value: DslValue::Surface(surface.clone()),
-                            loc: surface.loc.clone(),
-                        }],
+                        args,
                         arg_mode: Some("positional".into()),
                         namespace: None,
                         loc: token.location(),
                     };
                     return self.parse_expression_chain(read);
+                }
+                if let Some(id_arg) = extra_args
+                    .iter()
+                    .rev()
+                    .find(|arg| arg.name.as_deref() == Some("_id"))
+                {
+                    return Err(DslError::new(
+                        "S001: _id: names a chain element, and a 'read()' or 'read3d()' passed as a value is not one",
+                        &id_arg.loc,
+                    ));
                 }
                 return Ok(DslValue::Surface(surface));
             }
