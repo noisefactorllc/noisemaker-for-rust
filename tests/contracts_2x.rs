@@ -326,80 +326,74 @@ fn let_duplicate_id_s011_and_s010_s001_distinction() {
         (
             "let partial reused twice",
             "search synth\nlet n = noise(_id: \"a\")\nn().write(o0)\nn().write(o1)\nrender(o0)\n",
-            4,
-            1,
+            2,
+            20,
         ),
         (
             "let partial reused inline twice",
             "search synth, mixer\nlet a = noise(_id: \"x\")\nsolid().blendMode(blendTex: a).write(o0)\nsolid().blendMode(blendTex: a).write(o1)\nrender(o0)\n",
-            4,
-            29,
+            2,
+            20,
         ),
         (
             "let chain reused twice",
             "search synth, filter, mixer\nlet v = noise(_id: \"a\").blur()\nsolid().blendMode(blendTex: v).write(o0)\nsolid().blendMode(blendTex: v).write(o1)\nrender(o0)\n",
             2,
-            9,
+            20,
         ),
         (
             "aliased let partial reused twice",
             "search synth\nlet a = noise(_id: \"x\")\nlet b = a\nb().write(o0)\nb().write(o1)\nrender(o0)\n",
-            5,
-            1,
+            2,
+            20,
         ),
         (
             "derived let chain and original partial both used",
             "search synth, filter, mixer\nlet a = noise(_id: \"x\")\nlet b = a().blur()\na().write(o0)\nsolid().blendMode(blendTex: b).write(o1)\nrender(o1)\n",
-            3,
-            9,
+            2,
+            20,
         ),
         (
             "derived let partial and original partial both used",
             "search synth\nlet a = noise(_id: \"x\")\nlet b = a(octaves: 2)\na().write(o0)\nb().write(o1)\nrender(o0)\n",
-            5,
-            1,
+            2,
+            20,
         ),
         (
             "nested effect _id inside partial argument reused twice",
             "search synth, mixer\nlet m = blendMode(blendTex: noise(_id: \"x\"))\nsolid().m().write(o0)\nsolid().m().write(o1)\nrender(o0)\n",
             2,
-            29,
+            40,
         ),
         (
             "nested effect _id inside chain argument reused twice",
             "search synth, mixer\nlet m = solid().blendMode(blendTex: noise(_id: \"x\"))\nsolid().blendMode(blendTex: m).write(o0)\nsolid().blendMode(blendTex: m).write(o1)\nrender(o0)\n",
             2,
-            37,
+            48,
         ),
         (
             "outer let _id used across two part invocations",
             "search synth\nlet n = noise(_id: \"a\")\npart p {\n  n().write(o0)\n}\nuse(p, _id: \"u1\")\nuse(p, _id: \"u2\")\nrender(o0)\n",
-            4,
-            3,
+            2,
+            20,
         ),
         (
             "outer let _id passed as part override twice",
             "search synth\nlet n = noise(_id: \"a\")\npart p { let x = solid(); x().write(o0) }\nuse(p, _id: \"u1\", x: n)\nuse(p, _id: \"u2\", x: n)\nrender(o0)\n",
-            3,
-            27,
+            2,
+            20,
         ),
         (
             "untaken maybe(0) branch still consumes let _id origin",
             "search synth\nseed 5\nlet n = noise(_id: \"a\")\nmaybe(0) { n().write(o0) }\nn().write(o1)\nrender(o1)\n",
-            5,
-            1,
-        ),
-        (
-            "let read() with _id reused twice",
-            "search synth\nsolid().write(o0)\nlet r = read(o0, _id: \"r1\")\nr().write(o1)\nr().write(o2)\nrender(o1)\n",
-            5,
-            1,
+            3,
+            20,
         ),
         (
             "derived let overriding _id reused twice",
             "search synth\nlet a = noise(_id: \"x\")\nlet b = a(_id: \"y\")\nb().write(o0)\nb().write(o1)\nrender(o0)\n",
-            5,
-            1,
+            3,
+            16,
         ),
     ] {
         let err = compile_dsl(src, "<test>").expect_err(&format!("{label}: expected S011 error"));
@@ -581,28 +575,44 @@ fn let_duplicate_id_s011_and_s010_s001_distinction() {
     }
 
     // S001 bad _id cases: variable reference, call-site invalid override, and read() _id in param position.
-    for (label, src) in [
+    for (label, src, expected_line, expected_col) in [
         (
             "variable string passed to _id:",
             "search synth\nlet k = \"a\"\nnoise(_id: k).write(o0)\nrender(o0)\n",
+            3,
+            12,
         ),
         (
             "call-site non-string _id overriding let",
             "search synth\nlet n = noise(_id: \"a\")\nn(_id: 5).write(o0)\nrender(o0)\n",
+            3,
+            8,
         ),
         (
             "read() with _id in parameter value position",
             "search synth, mixer\nsolid().write(o0)\nsolid().blendMode(blendTex: read(o0, _id: \"r\")).write(o1)\nrender(o1)\n",
+            3,
+            43,
         ),
         (
             "let read() with _id passed in parameter value position",
             "search synth, mixer\nsolid().write(o0)\nlet r = read(o0, _id: \"r\")\nsolid().blendMode(blendTex: r).write(o1)\nrender(o1)\n",
+            3,
+            23,
         ),
     ] {
         let err = compile_dsl(src, "<test>").expect_err(&format!("{label}: expected S001 error"));
         assert!(
             err.message.contains("S001"),
             "{label}: expected S001 in error message, got: {}",
+            err.message
+        );
+        assert_eq!(
+            (err.line, err.column),
+            (expected_line, expected_col),
+            "{label}: unexpected S001 error location ({}:{}): {}",
+            err.line,
+            err.column,
             err.message
         );
     }

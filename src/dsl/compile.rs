@@ -587,7 +587,7 @@ fn extract_call_id(
         _ => {
             return Err(DslError::new(
                 "S001: _id: takes a string literal of letters, digits and '_' that starts with a letter",
-                &call.loc,
+                &id_arg.loc,
             ));
         }
     };
@@ -597,7 +597,7 @@ fn extract_call_id(
                 format!(
                     "S011: _id: \"{id}\" is in a 'let' value used more than once, so its uses would share one id"
                 ),
-                &call.loc,
+                &id_arg.loc,
             ));
         }
     }
@@ -1516,17 +1516,19 @@ fn evaluate_value(
                 result
             }
             Some(Binding::Partial(partial)) if scope.pending.is_some() => {
-                if partial.call.name == "read"
-                    && partial
+                if partial.call.name == "read" {
+                    if let Some(id_arg) = partial
                         .call
                         .args
                         .iter()
-                        .any(|arg| arg.name.as_deref() == Some("_id"))
-                {
-                    return Err(DslError::new(
-                        "S001: _id: names a chain element, and a 'read()' or 'read3d()' passed as a value is not one",
-                        loc,
-                    ));
+                        .rev()
+                        .find(|arg| arg.name.as_deref() == Some("_id"))
+                    {
+                        return Err(DslError::new(
+                            "S001: _id: names a chain element, and a 'read()' or 'read3d()' passed as a value is not one",
+                            &id_arg.loc,
+                        ));
+                    }
                 }
                 if !scope.expanding.insert(name.clone()) {
                     return Err(DslError::new(
