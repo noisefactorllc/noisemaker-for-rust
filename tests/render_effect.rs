@@ -385,6 +385,73 @@ fn remap_bound_polygon_uses_zone_texture_and_background() {
     );
 }
 
+// RGBA8 from the pinned CPU renderer (a9f7c28d), with options().
+#[test]
+fn remap_even_polygons_match_cpu_pixels() {
+    let mut renderer = noisemaker_cpu::CpuRenderer::new().unwrap();
+    let vertices = [
+        "zone0_v0: vec4(0.125, 0.25, 0.5, 0)",
+        "zone0_v1: vec4(0.875, 0.25, 1, 0.5)",
+        "zone0_v2: vec4(0.875, 0.75, 0.5, 1)",
+        "zone0_v3: vec4(0.125, 0.75, 0, 0.5)",
+    ];
+    for (count, digest) in [
+        (
+            4,
+            "eabb6974defd9070c40acac0afa688e328b43de3363e7a5e6437f5ac3fa6ff57",
+        ),
+        (
+            6,
+            "8ef2974588068acf656596030382643934edf0728894bc454bf57b0659ab8861",
+        ),
+        (
+            8,
+            "f581145e6a35d4b6d77f7b94fb9d091cc9cd8643404fb3c1525becbf1e4ff737",
+        ),
+    ] {
+        let packed = vertices[..count / 2].join(", ");
+        let dsl = format!(
+            "search synth\nsolid(color: #ff0000).remap(zoneCount: 1, bgColor: #0000ff, \
+             bgAlpha: 1, smoothEdge: 0, zone0_count: {count}, {packed}).write(o0)\nrender(o0)"
+        );
+        let output = renderer.render(&dsl, &options()).unwrap();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(output.surface.to_rgba8())),
+            digest,
+            "count={count}"
+        );
+    }
+}
+
+#[test]
+fn remap_default_program_matches_cpu_pixels() {
+    // Default program from the bundled catalog's synth/remap definition.
+    let dsl = r##"search synth
+
+noise(ridges: true).write(o1)
+perlin(scale: 50).write(o2)
+
+remap(bgColor: #336699, bgAlpha: 1, zoneCount: 8, smoothEdge: 0.1,
+  zone0Tex: read(o1), zone0_count: 4, zone0_v0: [0.2, 0.44, 0.04, 0.46], zone0_v1: [0.06, 0.06, 0.22, 0.04],
+  zone1Tex: read(o2), zone1_count: 4, zone1_v0: [0.46, 0.44, 0.28, 0.44], zone1_v1: [0.28, 0.06, 0.46, 0.06],
+  zone2Tex: read(o1), zone2_count: 4, zone2_v0: [0.72, 0.44, 0.52, 0.42], zone2_v1: [0.5, 0.06, 0.7, 0.08],
+  zone3Tex: read(o2), zone3_count: 4, zone3_v0: [0.92, 0.44, 0.76, 0.46], zone3_v1: [0.78, 0.06, 0.94, 0.04],
+  zone4Tex: read(o1), zone4_count: 4, zone4_v0: [0.22, 0.94, 0.04, 0.94], zone4_v1: [0.04, 0.56, 0.22, 0.56],
+  zone5Tex: read(o2), zone5_count: 4, zone5_v0: [0.48, 0.94, 0.28, 0.92], zone5_v1: [0.26, 0.56, 0.46, 0.58],
+  zone6Tex: read(o1), zone6_count: 4, zone6_v0: [0.68, 0.94, 0.52, 0.96], zone6_v1: [0.54, 0.56, 0.7, 0.54],
+  zone7Tex: read(o2), zone7_count: 4, zone7_v0: [0.94, 0.94, 0.76, 0.94], zone7_v1: [0.76, 0.56, 0.94, 0.56]
+).write(o0)
+render(o0)"##;
+    let output = noisemaker_cpu::CpuRenderer::new()
+        .unwrap()
+        .render(dsl, &options())
+        .unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(output.surface.to_rgba8())),
+        "12369f51915a267df3ece60391c4404a2acd446d46e6f2e629238e76c4de9735"
+    );
+}
+
 #[test]
 fn unknown_effect_is_typed() {
     let error = render_effect(

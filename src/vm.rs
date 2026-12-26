@@ -80,6 +80,7 @@ pub struct ShaderVm {
     javascript_pattern_smoothstep_compatibility: bool,
     javascript_sine_hash_random_functions: BTreeSet<String>,
     cpu_number_semantics: bool,
+    integer_division: bool,
     scopes: Vec<BTreeMap<String, Binding>>,
     root_frame: usize,
     statement_count: u64,
@@ -143,6 +144,7 @@ impl ShaderVm {
             javascript_pattern_smoothstep_compatibility: false,
             javascript_sine_hash_random_functions,
             cpu_number_semantics,
+            integer_division: false,
             scopes: Vec::new(),
             root_frame: 0,
             statement_count: 0,
@@ -561,6 +563,13 @@ impl ShaderVm {
         Ok(value)
     }
 
+    fn eval_index(&mut self, index: &Expression) -> Result<Value, VmError> {
+        let saved = std::mem::replace(&mut self.integer_division, true);
+        let result = self.eval(index);
+        self.integer_division = saved;
+        result
+    }
+
     fn eval(&mut self, expression: &Expression) -> Result<Value, VmError> {
         self.tick()?;
         match expression {
@@ -583,7 +592,7 @@ impl ShaderVm {
             }
             Expression::Index { object, index, .. } => {
                 let value = self.eval(object)?;
-                let index = self.eval(index)?;
+                let index = self.eval_index(index)?;
                 // CPU array lookups with fractional Number indices yield
                 // undefined, which the subsequent glyph bitwise operation
                 // coerces to zero.
@@ -680,6 +689,21 @@ impl ShaderVm {
                 right,
                 ..
             } => {
+                // In an array address, divide at the integer operation itself:
+                // base + last / 2 must select a whole pack even for odd last.
+                // Unmarked divisions elsewhere keep the CPU's Number semantics.
+                if self.integer_division
+                    && operator == "/"
+                    && matches!(value_type.0.as_str(), "int" | "uint")
+                {
+                    let a = self.eval(left)?;
+                    let b = self.eval(right)?;
+                    return self.runtime.binary(
+                        operator,
+                        &self.runtime.convert(&value_type.0, &a)?,
+                        &self.runtime.convert(&value_type.0, &b)?,
+                    );
+                }
                 if operator == "trunc/"
                     || (self.cpu_number_semantics
                         && operator == "/"
@@ -1153,7 +1177,14 @@ impl ShaderVm {
             self.call_depth -= 1;
             return Err(error);
         }
+        // The CPU remap adapter uses integer shifts for both the last
+        // vertex address and the packed loop bound (n + 1) / 2. An extra
+        // iteration would read the next pair, changing the polygon.
+        let zone_walk =
+            target == "walkZone__int_int_vec2_bool" && function.return_type.0 == "ZoneTest";
+        let saved = std::mem::replace(&mut self.integer_division, zone_walk);
         let mut flow = self.execute_many(&function.body);
+        self.integer_division = saved;
         if flow.is_ok() {
             for (name, target) in copy_back {
                 let value = self.scopes.last().unwrap()[&name].value.clone();
@@ -1210,7 +1241,7 @@ impl ShaderVm {
             }
             Expression::Index { object, index, .. } => {
                 let mut path = self.lvalue(object)?;
-                let index = self.eval(index)?.as_index()?;
+                let index = self.eval_index(index)?.as_index()?;
                 path.path.push(PathPart::Index(index));
                 Ok(path)
             }
@@ -1992,6 +2023,44 @@ fn number_lane(value: &Value, lane: usize) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::catalog::{Type, shader_bundle};
+
+    #[test]
+    fn remap_index_division_uses_integer_arithmetic_before_adding_the_base() {
+        use serde_json::json;
+        let ir = &shader_bundle().unwrap().programs["synth/remap:remap"].ir;
+        let mut vm = ShaderVm::new(ir, Runtime::new()).unwrap();
+        assert!(vm.cpu_number_semantics);
+        vm.push();
+        vm.define(
+            "table",
+            Value::Array((10..16).map(Value::Int).collect()),
+            true,
+        )
+        .unwrap();
+        for (ty, a, b, expected) in [
+            ("int", -3, 2, 11),
+            ("int", 3, 2, 13),
+            ("uint", 7, 2, 15),
+            ("int", 1, 0, 12),
+            ("uint", 1, 0, 12),
+        ] {
+            let literal = |v| json!({"kind":"literal","type":ty,"value":v});
+            let index = json!({"kind":"binary","type":ty,"operator":"+","left":literal(2),
+                "right":{"kind":"binary","type":ty,"operator":"/","left":literal(a),"right":literal(b)}});
+            let access: Expression = serde_json::from_value(json!({
+                "kind":"index","type":"int","index":index,
+                "object":{"kind":"identifier","type":"int[]","name":"table","storage":"local"}
+            }))
+            .unwrap();
+            assert_eq!(
+                vm.eval(&access).unwrap(),
+                Value::Int(expected),
+                "{ty} {a}/{b}"
+            );
+            let path = vm.lvalue(&access).unwrap();
+            assert_eq!(vm.read_lvalue(&path).unwrap(), Value::Int(expected));
+        }
+    }
 
     #[test]
     fn float_bit_pin_matches_interpreted_bits_and_keeps_the_execution_limits() {
