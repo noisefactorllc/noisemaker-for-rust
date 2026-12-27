@@ -681,6 +681,28 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
                 loc,
             ));
         }
+        // A copy that walks back to this name re-enters its first declaration,
+        // so `let a = noise` then `let noise = a` is a cycle at the second
+        // `let`, whether or not a later call reads it. A copy to any other
+        // name stays an alias, and a bare effect name that names no binding is
+        // still a valid first value.
+        if name != &binding.name {
+            let mut path = vec![binding.name.clone(), name.clone()];
+            let mut current = name.as_str();
+            for _ in 0..scope.bindings.len() {
+                let Some(Binding::Alias(next)) = scope.bindings.get(current) else {
+                    break;
+                };
+                path.push(next.clone());
+                if next == &binding.name {
+                    return Err(DslError::new(
+                        format!("S001: Automation cycle detected: {}", path.join(" -> ")),
+                        loc,
+                    ));
+                }
+                current = next.as_str();
+            }
+        }
     }
     let check_held = |call: &DslCall| {
         if draws::last_args(call).any(|arg| draws::contains_random(&arg.value)) {
