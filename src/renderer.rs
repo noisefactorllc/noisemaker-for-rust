@@ -729,7 +729,7 @@ fn execute_effect_bundle_with_cache(
         cache,
         catalog,
         shaders,
-        Frame::new(options, false),
+        Frame::direct(options),
         false,
         None,
     )

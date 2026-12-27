@@ -33,6 +33,7 @@ pub(crate) struct Frame {
     width: u32,
     height: u32,
     pub(crate) legacy: bool,
+    pub(crate) from_dsl: bool,
 }
 
 impl Frame {
@@ -44,6 +45,14 @@ impl Frame {
             width: options.width,
             height: options.height,
             legacy,
+            from_dsl: true,
+        }
+    }
+
+    pub(crate) fn direct(options: &RenderOptions) -> Self {
+        Self {
+            from_dsl: false,
+            ..Self::new(options, false)
         }
     }
 

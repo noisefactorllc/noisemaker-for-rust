@@ -669,3 +669,13 @@ fn direct_parameter_api_validates_string_choices_on_filter_text() {
         );
     }
 }
+
+#[test]
+fn render_effect_rejects_vector_for_scalar_scale_x() {
+    assert_invalid_direct_parameter(
+        "synth/noise",
+        "scaleX",
+        ParamValue::Vector(vec![1.0, 0.0, 0.0]),
+        &BTreeMap::new(),
+    );
+}

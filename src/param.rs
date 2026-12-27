@@ -240,6 +240,13 @@ pub(crate) fn normalize_parameters_with_shaders(
         let value = if let Some(ParamValue::State(state)) = supplied.get(name) {
             let frame = frame.ok_or_else(|| invalid_parameter(name, "requires a render state"))?;
             state.resolve(frame, effect, name, spec)?
+        } else if frame.is_some_and(|f| f.from_dsl && !f.legacy)
+            && spec.parameter_type == "float"
+            && matches!(supplied.get(name), Some(ParamValue::Vector(_)))
+        {
+            // A scalar slot receives no write for an array in the 2.x shader
+            // engine. Bind its initial zero without clamping to the UI range.
+            Value::Float(0.0)
         } else if name == "seed" && !supplied.contains_key(name) {
             coerce(name, spec, Some(&ParamValue::Int(render_seed)))?
         } else {

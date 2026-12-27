@@ -233,6 +233,8 @@ enum Binding {
 
 // The `let` bindings of a program, plus the compiler of chain arguments.
 struct CompileScope {
+    // Hex colors and bracket literals share an array node in the parser.
+    color_offsets: BTreeSet<usize>,
     control_flow: Vec<&'static str>,
     catalog: &'static EffectCatalog,
     seed: Option<u32>,
@@ -291,6 +293,7 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         (catalog, false, None)
     };
     let mut scope = CompileScope {
+        color_offsets: source.match_indices('#').map(|(index, _)| index).collect(),
         control_flow: Vec::new(),
         catalog,
         seed: ast.seed,
@@ -1423,6 +1426,22 @@ fn check_argument_chain(
     Ok(())
 }
 
+// Keep the source node through let aliases. Evaluation alone loses the
+// distinction between a color and a bracket literal with the same channels.
+fn argument_node<'a>(mut node: &'a DslValue, scope: &'a CompileScope) -> &'a DslValue {
+    let mut seen = BTreeSet::new();
+    while let DslValue::Identifier { name, loc } = node {
+        if !seen.insert(loc.index) {
+            break;
+        }
+        let Some(Binding::Value { expr, .. }) = scope.bound(name, loc) else {
+            break;
+        };
+        node = expr;
+    }
+    node
+}
+
 fn resolve_args(
     arguments: &[DslArgument],
     scope: &mut CompileScope,
@@ -1439,6 +1458,8 @@ fn resolve_args(
                 DslValue::Identifier { name, .. } if !scope.bindings.contains_key(name)
             );
             let mut target = None;
+            let mut restore_default = None;
+            let mut skip_value = false;
             let mut value_key = None;
             if let (Some(def), Some(key)) = (definition, key) {
                 let name = argument.name.as_ref().or_else(|| {
@@ -1453,16 +1474,67 @@ fn resolve_args(
                         .and_then(|aliases| aliases.get(name))
                         .unwrap_or(name);
                     target = def.params.get(canonical);
-                    if !scope.legacy_1x && target.is_some() {
+                    if let Some(spec) = target.filter(|_| !scope.legacy_1x) {
                         check_argument_chain(&argument.value, scope, &def.func, canonical)?;
+                        let node = argument_node(&argument.value, scope);
+                        let numeric = matches!(spec.parameter_type.as_str(), "float" | "int");
+                        let malformed = matches!(
+                            node, DslValue::Vector { width, values, .. } if values.len() != *width
+                        );
+                        let chain = canonical == "mapSource" && matches!(node, DslValue::Chain(_));
+                        let components = match node {
+                            DslValue::Vector { .. } => true,
+                            DslValue::Array { loc, .. } => scope.color_offsets.contains(&loc.index),
+                            DslValue::Call(call) => call.name == "randColor",
+                            _ => false,
+                        };
+                        if (spec.parameter_type == "color" && malformed)
+                            || (numeric && (chain || components))
+                        {
+                            restore_default = Some((&def.func, canonical));
+                            // A rejected chain must not add a hidden render pass.
+                            // A wrong-width constructor would otherwise abort evaluation.
+                            skip_value = chain || malformed;
+                        }
                     }
                     value_key = Some(format!("{key}/{}", draws::parameter(def, name, origin)));
                 }
             }
-            let previous = std::mem::replace(&mut scope.value_key, value_key);
-            let value = evaluate_value(&argument.value, scope, 0, &[]);
-            scope.value_key = previous;
-            let mut value = value?;
+            let mut value = if skip_value {
+                Evaluated::Undefined
+            } else {
+                let previous = std::mem::replace(&mut scope.value_key, value_key);
+                let value = evaluate_value(&argument.value, scope, 0, &[]);
+                scope.value_key = previous;
+                value?
+            };
+            if let Some((call, name)) = restore_default {
+                scope.diagnostics.push(out_of_range_argument(
+                    &ArgumentSite {
+                        call,
+                        legacy_1x: scope.legacy_1x,
+                        loc: &argument.loc,
+                    },
+                    name,
+                ));
+                value = Evaluated::Undefined;
+            }
+            // Array elements keep their identifiers for the per-element
+            // S002 diagnostic, including when the entire array was bound.
+            if !scope.legacy_1x
+                && target
+                    .is_some_and(|spec| matches!(spec.parameter_type.as_str(), "color" | "float"))
+            {
+                if let (Evaluated::Array(items), DslValue::Array { values, .. }) =
+                    (&mut value, argument_node(&argument.value, scope))
+                {
+                    for (item, node) in items.iter_mut().zip(values) {
+                        if let DslValue::Identifier { name, .. } = node {
+                            *item = Evaluated::Identifier(name.clone());
+                        }
+                    }
+                }
+            }
             if let Some(spec) = target.filter(|spec| {
                 matches!(
                     spec.parameter_type.as_str(),
@@ -2257,7 +2329,35 @@ fn apply_parameter(
             _ => return Err(fail("must be a surface reference".into())),
         },
         "float" => {
-            let value = float_choice_value(name, spec, value, loc)?;
+            // The DSL retains bracket literals on scalar parameters. The
+            // scalar uniform is resolved separately when a frame is bound.
+            if !site.legacy_1x {
+                if let Evaluated::Array(items) = value {
+                    let mut components = Vec::with_capacity(items.len());
+                    for item in items {
+                        match item {
+                            Evaluated::Number(x) if (x as f32).is_finite() => {
+                                components.push(x as f32)
+                            }
+                            Evaluated::Number(_) => {
+                                return Err(fail("must be a finite number".into()));
+                            }
+                            _ => {
+                                reported.push(array_element_argument(site, name));
+                                components.push(0.0);
+                            }
+                        }
+                    }
+                    params.insert(name.into(), ParamValue::Vector(components));
+                    return Ok(reported);
+                }
+            }
+            let value = match float_choice_value(name, spec, value, loc)? {
+                Evaluated::Bool(flag) if !site.legacy_1x => {
+                    Evaluated::Number(if flag { 1.0 } else { 0.0 })
+                }
+                value => value,
+            };
             let Evaluated::Number(value) = value else {
                 return Err(fail("must be a finite number".into()));
             };
@@ -2361,8 +2461,10 @@ fn apply_parameter(
             params.insert(name.into(), ParamValue::Int(integer));
         }
         "bool" | "boolean" => {
-            let Evaluated::Bool(value) = value else {
-                return Err(fail("must be boolean".into()));
+            let value = match value {
+                Evaluated::Bool(value) => value,
+                Evaluated::Number(value) if !site.legacy_1x => value != 0.0,
+                _ => return Err(fail("must be boolean".into())),
             };
             params.insert(name.into(), ParamValue::Bool(value));
         }

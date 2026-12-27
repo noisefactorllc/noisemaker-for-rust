@@ -1030,6 +1030,241 @@ fn compiler_strictly_coerces_enums_bools_colors_vectors_ranges_and_finiteness() 
     }
 }
 
+#[test]
+fn compiler_tracks_components_through_let_bindings() {
+    for value in ["#ff0000", "randColor()", "vec2(1,2)", "vec2()"] {
+        let source =
+            format!("search synth\nlet c = {value}\nlet d = c\nnoise(scaleX: d).write(o0)");
+        let plan = compile_dsl(&source, "double-let.dsl").unwrap();
+        assert_eq!(plan.diagnostics.len(), 1, "{value}");
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params["scaleX"], ParamValue::Float(75.0), "{value}");
+    }
+}
+
+#[test]
+fn compiler_warns_for_nonnumeric_array_components() {
+    for (body, name, n) in [
+        ("let k = 1\nnoise(scaleX: [k, 0, 0])", "scaleX", 3),
+        ("noise(scaleX: [true, 0])", "scaleX", 2),
+        ("let k = 1\nlet c = [k,0,0]\nsolid(color: c)", "color", 3),
+    ] {
+        let source = format!("search synth\n{body}.write(o0)");
+        let plan = compile_dsl(&source, "array-element.dsl").unwrap();
+        assert_eq!(plan.diagnostics.len(), 1, "{source}");
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params[name], ParamValue::Vector(vec![0.0; n]), "{source}");
+    }
+}
+
+#[test]
+fn compiler_restores_color_for_malformed_bound_vectors() {
+    for value in ["vec3(1)", "vec4(1)", "vec3()"] {
+        let source = format!("search synth\nlet c = {value}\nsolid(color: c).write(o0)");
+        let plan = compile_dsl(&source, "bound-color.dsl").unwrap();
+        assert_eq!(plan.diagnostics.len(), 1, "{value}");
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params["color"], ParamValue::Vector(vec![0.5; 3]));
+    }
+}
+
+#[test]
+fn compiler_reports_let_elements_in_color_arrays() {
+    let source = "search synth\nlet k = 1\nsolid(color: [k, 0, 0]).write(o0)";
+    let plan = compile_dsl(source, "color.dsl").unwrap();
+    assert_eq!(plan.diagnostics.len(), 1);
+    assert_eq!(plan.diagnostics[0].code, "S002");
+    assert_eq!(
+        plan.diagnostics[0].message,
+        "Array element must be a number for 'color' in solid()"
+    );
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected an effect step");
+    };
+    assert_eq!(params["color"], ParamValue::Vector(vec![0.0, 0.0, 0.0]));
+    for source in [
+        "search synth\nlet c = [1, 0, 0]\nsolid(color: c).write(o0)",
+        "search synth\nsolid(color: vec3(1, 0, 0)).write(o0)",
+    ] {
+        let plan = compile_dsl(source, "color.dsl").unwrap();
+        assert!(plan.diagnostics.is_empty(), "{source}");
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params["color"], ParamValue::Vector(vec![1.0, 0.0, 0.0]));
+    }
+}
+
+#[test]
+fn compiler_restores_defaults_for_malformed_color_constructors() {
+    for value in [
+        "vec3(1)",
+        "vec4(1)",
+        "vec3()",
+        "vec3(1, 0)",
+        "vec3(1, 0, 0, 1)",
+    ] {
+        let source = format!("search synth\nsolid(color: {value}).write(o0)");
+        let plan = compile_dsl(&source, "color.dsl").unwrap();
+        assert_eq!(plan.diagnostics.len(), 1, "{source}");
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params["color"], ParamValue::Vector(vec![0.5, 0.5, 0.5]));
+    }
+}
+
+#[test]
+fn compiler_restores_numeric_defaults_for_component_values() {
+    let RenderStep::Effect {
+        params: defaults, ..
+    } = effect_step("search synth; noise().write(o0)")
+    else {
+        panic!("expected an effect step");
+    };
+    for (program, name) in [
+        ("noise(scaleX: vec2(1, 2))", "scaleX"),
+        ("noise(scaleX: vec2())", "scaleX"),
+        ("let c = #ff0000\nnoise(scaleX: c)", "scaleX"),
+        ("noise(scaleX: randColor())", "scaleX"),
+        ("noise(octaves: #fff)", "octaves"),
+    ] {
+        let source = format!("search synth\n{program}.write(o0)");
+        let plan = compile_dsl(&source, "numeric.dsl").unwrap();
+        assert_eq!(plan.diagnostics.len(), 1, "{source}");
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params[name], defaults[name], "{source}");
+    }
+}
+
+#[test]
+fn compiler_validates_random_colors_before_numeric_fallback() {
+    for body in [
+        "noise(scaleX:randColor(s: 2))",
+        "let c = randColor(v: 1.5)\nnoise(scaleX:c)",
+    ] {
+        let source = format!("search synth\n{body}.write(o0)");
+        let error = compile_dsl(&source, "rand-color.dsl").unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("randColor(): s and v must be between 0 and 1"),
+            "{error}"
+        );
+        assert_eq!(error.line, 2);
+    }
+}
+
+#[test]
+fn compiler_keeps_numeric_array_arguments_distinct_from_colors() {
+    let options = noisemaker_cpu::RenderOptions {
+        width: 32,
+        height: 32,
+        ..noisemaker_cpu::RenderOptions::default()
+    };
+    let mut renderer = noisemaker_cpu::CpuRenderer::new().unwrap();
+    let mut frames = Vec::new();
+    for body in [
+        "noise(scaleX: [1,0,0])",
+        "let c = [1,0,0]\nnoise(scaleX: c)",
+    ] {
+        let source = format!("search synth\n{body}.write(o0)\nrender(o0)");
+        let plan = compile_dsl(&source, "array.dsl").unwrap();
+        assert!(plan.diagnostics.is_empty());
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params["scaleX"], ParamValue::Vector(vec![1.0, 0.0, 0.0]));
+        let frame = renderer.render(&source, &options).unwrap();
+        assert!(frame.surface.data().iter().all(|value| value.is_finite()));
+        frames.push(frame.surface.data().to_vec());
+    }
+    assert_eq!(frames[0], frames[1]);
+}
+
+#[test]
+fn compiler_restores_map_source_for_chain_argument() {
+    for (args, hidden) in [
+        ("displacementTex: noise(), mapSource: noise()", 1),
+        ("mapSource: solid().blur()", 0),
+    ] {
+        let source = format!("search synth, filter, mixer\nnoise().distortion({args}).write(o0)");
+        let plan = compile_dsl(&source, "map-source.dsl").unwrap();
+        assert_eq!(plan.diagnostics.len(), 1);
+        assert_eq!(plan.diagnostics[0].code, "S002");
+        let RenderStep::Effect {
+            params,
+            inline_chains,
+            ..
+        } = &plan.chains[0].steps[1]
+        else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params["mapSource"], ParamValue::Int(1));
+        assert_eq!(inline_chains.len(), hidden);
+    }
+}
+
+#[test]
+fn compiler_converts_booleans_and_numbers_across_bool_and_numeric_parameters() {
+    for (source, name, expected) in [
+        (
+            "search synth; noise(speed:true).write(o0)",
+            "speed",
+            ParamValue::Int(1),
+        ),
+        (
+            "search synth; noise(speed:false).write(o0)",
+            "speed",
+            ParamValue::Int(0),
+        ),
+        (
+            "search synth; solid(alpha:true).write(o0)",
+            "alpha",
+            ParamValue::Float(1.0),
+        ),
+        (
+            "search synth; solid(alpha:false).write(o0)",
+            "alpha",
+            ParamValue::Float(0.0),
+        ),
+        (
+            "search synth; noise(ridges:2).write(o0)",
+            "ridges",
+            ParamValue::Bool(true),
+        ),
+        (
+            "search synth; noise(ridges:0).write(o0)",
+            "ridges",
+            ParamValue::Bool(false),
+        ),
+    ] {
+        let plan = compile_dsl(source, "coercion.dsl").unwrap();
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{source}: {:?}",
+            plan.diagnostics
+        );
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(params[name], expected, "{source}");
+    }
+}
+
 // Upstream reports a color parameter given a non-color value with S002 and
 // restores the declared default (lang/validator.js color branch).
 #[test]
