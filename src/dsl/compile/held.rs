@@ -180,7 +180,8 @@ pub(super) fn partial(
     own.args = draws::last_args(call).cloned().collect();
     let mut prior = None;
     let mut saved = Captures::default();
-    let resolved = match scope.call_binding(call) {
+    let bound = scope.call_binding(call);
+    let resolved = match bound.clone() {
         Some(Binding::Alias(alias)) => {
             own.name = alias;
             own.clone()
@@ -195,6 +196,18 @@ pub(super) fn partial(
         }
         _ => own.clone(),
     };
+    // A partial counts one binding index for its own name, so a later `let` of
+    // that name draws after it. A call that resolves to no effect definition
+    // still counts when it copies a saved chain or partial call: expanding it
+    // would otherwise reuse the source's index. Every declaration counts once.
+    let counts = call_definition(&resolved, scope).is_some()
+        || matches!(bound, Some(Binding::Chain(_) | Binding::Partial(_)));
+    // Only a resolved effect builds a key from the prefix, and it always counts.
+    let prefix = if counts {
+        scope.names.let_key(name, true)
+    } else {
+        String::new()
+    };
     let key = if let Some(def) = call_definition(&resolved, scope) {
         let origin = if scope.legacy_1x {
             None
@@ -208,7 +221,6 @@ pub(super) fn partial(
                 .occurrence(operation.rsplit('.').next().unwrap_or(&operation))
         });
         let label = element_id(&own).unwrap_or(&occurrence);
-        let prefix = scope.names.let_key(name, true);
         Some(PartialKey {
             prefix: format!("{prefix}/{operation}"),
             own_name: label.to_owned(),
@@ -253,10 +265,15 @@ pub(super) fn copy(
             return chain(&value.chain, scope, Some(&binding.name));
         }
         scope.names.let_key(&binding.name, true);
-    } else if matches!(source, Binding::Partial(_)) {
-        // A plain copy of a partial keeps the source's seed, but it still takes
-        // the next binding index for its own name: a later `let` of that name
-        // draws after it. Effect-name aliases take no index here.
+    } else if let Binding::Partial(held) = source {
+        // A partial with no key never resolved to an effect definition, so a
+        // copy re-declares it: partial() takes the next binding index once for
+        // the new name. A keyed partial keeps the source's seed, but it still
+        // takes the next binding index for its own name: a later `let` of that
+        // name draws after it. Effect-name aliases take no index here.
+        if held.key.is_none() {
+            return partial(&binding.name, &held.call, scope);
+        }
         scope.names.let_key(&binding.name, true);
     }
     Ok(source.clone())
