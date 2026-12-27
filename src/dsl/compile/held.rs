@@ -339,9 +339,60 @@ pub(super) fn copy(
             }
             return Ok(copied);
         }
+        // A later let can rebind the callee name to another effect. A copy
+        // follows the name: it draws what the name means now, keeping the
+        // rebound declaration's label and arguments but keyed under its own
+        // binding index, so it inherits its own seed instead of drawing the
+        // source element again.
+        if let Some(redeclared) = rebound(held, &binding.name, scope)? {
+            return Ok(Binding::Partial(redeclared));
+        }
         scope.names.let_key(&binding.name, true);
     }
     Ok(source.clone())
+}
+
+// A keyed partial's callee name can be shadowed after its declaration:
+// `let c = solid()`, `let solid = noise()`. The copy then draws noise, not
+// solid. Only a rebind that resolves to a different operation re-declares the
+// copy; an unchanged name keeps the source's element, as does a copy of a copy
+// whose name still means the same effect.
+fn rebound(
+    held: &Partial,
+    name: &str,
+    scope: &mut CompileScope,
+) -> Result<Option<Partial>, DslError> {
+    let Some(Binding::Partial(current)) = scope.call_binding(&held.call) else {
+        return Ok(None);
+    };
+    let Some(label) = current.key.as_ref().map(|key| key.own_name.clone()) else {
+        return Ok(None);
+    };
+    let Some(def) = call_definition(&current.call, scope) else {
+        return Ok(None);
+    };
+    let origin = if scope.legacy_1x {
+        None
+    } else {
+        draws::origin(&current.call, def)?
+    };
+    let operation = draws::operation(def, origin);
+    // A key's prefix ends in the operation it was declared with.
+    let declared = held
+        .key
+        .as_ref()
+        .and_then(|key| key.prefix.rsplit_once('/'))
+        .map(|(_, operation)| operation);
+    if declared == Some(operation.as_str()) {
+        return Ok(None);
+    }
+    let prefix = scope.names.let_key(name, true);
+    let mut copied = current;
+    copied.key = Some(PartialKey {
+        prefix: format!("{prefix}/{operation}"),
+        own_name: label,
+    });
+    Ok(Some(copied))
 }
 
 fn outer_key(binding: &mut Binding, scope: &CompileScope) {
