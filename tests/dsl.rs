@@ -3120,6 +3120,54 @@ fn a_part_or_oscillator_in_a_texture_slot_keeps_the_default_surface() {
 }
 
 #[test]
+fn a_let_bound_part_in_a_texture_slot_keeps_the_default_surface() {
+    let source = "search synth, filter, mixer\npart p { .invert() }\nlet u = use(p)\nnoise().blendMode(blendTex: u).write(o0)";
+    let plan = compile_dsl(source, "mix").unwrap();
+    let RenderStep::Effect {
+        surface_params,
+        inline_chains,
+        ..
+    } = &plan.chains[0].steps[1]
+    else {
+        panic!("expected a mixer step");
+    };
+    assert!(!surface_params.contains_key("blendTex"));
+    assert!(inline_chains.is_empty());
+    let warnings: Vec<_> = plan.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    for invalid in ["use()", "use(p, 1)"] {
+        let malformed = source.replace("use(p)", invalid);
+        assert!(compile_dsl(&malformed, "mix").is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn a_non_image_argument_keeps_the_current_height_input() {
+    let prefix = "search synth, filter\npart p { .invert() }\n";
+    for (call, expected) in [
+        ("lighting(heightTex: osc())", SurfaceBinding::Current),
+        ("parallax(heightTex: use(p))", SurfaceBinding::Current),
+        (
+            "lighting(heightTex: o1)",
+            SurfaceBinding::Surface("o1".into()),
+        ),
+    ] {
+        let source = format!("{prefix}noise().{call}.write(o0)");
+        let plan = compile_dsl(&source, "height").unwrap();
+        let RenderStep::Effect {
+            surface_params,
+            inline_chains,
+            ..
+        } = &plan.chains[0].steps[1]
+        else {
+            panic!("expected a filter step");
+        };
+        assert_eq!(surface_params["heightTex"], expected, "{call}");
+        assert!(inline_chains.is_empty(), "{call}");
+    }
+}
+
+#[test]
 fn a_texture_slot_still_validates_oscillator_and_part_arguments() {
     let prefix = "search synth, filter, mixer\npart p {\nlet a = 1\n.invert()\n}\n";
     let program = |arg: &str| format!("noise().blendMode(blendTex: {arg}).write(o0)");
@@ -3141,5 +3189,18 @@ fn a_texture_slot_still_validates_oscillator_and_part_arguments() {
     for arg in ["osc(oscKind.sine)", "osc(speed: 2)", "use(p, a: 1)"] {
         let source = format!("{prefix}{}", program(arg));
         compile_dsl(&source, "valid").unwrap();
+    }
+}
+
+#[test]
+fn height_textures_still_validate_oscillator_and_part_arguments() {
+    let prefix = "search synth, filter, mixer\npart p {\nlet a = 1\n.invert()\n}\n";
+    let program = |call: &str| format!("noise().{call}.write(o0)");
+    for call in [
+        "lighting(heightTex: osc(1))",
+        "parallax(heightTex: use(p, 1))",
+    ] {
+        let source = format!("{prefix}{}", program(call));
+        assert!(compile_dsl(&source, "invalid").is_err(), "{call}");
     }
 }

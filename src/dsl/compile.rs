@@ -1560,7 +1560,7 @@ fn resolve_args(
             let mut target = None;
             let mut restore_default = None;
             let mut skip_value = false;
-            let mut empty_surface = false;
+            let mut surface_fallback = None;
             let mut value_key = None;
             if let (Some(def), Some(key)) = (definition, key) {
                 let name = argument.name.as_ref().or_else(|| {
@@ -1579,16 +1579,27 @@ fn resolve_args(
                         check_argument_chain(&argument.value, scope, &def.func, canonical)?;
                         let node = argument_node(&argument.value, scope);
                         // Neither an oscillator nor a bare part use supplies an image.
-                        // Keep an explicit none so deprecated argument aliases still warn.
+                        // Pass the declared default through normalization so aliases still warn.
                         if spec.parameter_type == "surface"
-                            && (spec.default.is_null() || spec.default.as_str() == Some("none"))
+                            && (spec.default.is_null()
+                                || matches!(spec.default.as_str(), Some("none" | "inputTex")))
                         {
-                            empty_surface = match node {
+                            let is_part_use = |call: &DslCall| {
+                                call.name == "use" && parts::use_target(call).is_some()
+                            };
+                            let no_image = match node {
                                 DslValue::Call(call) => is_oscillator_value(call),
                                 DslValue::Chain(chain) => matches!(chain.calls.as_slice(),
-                                    [DslChainElement::Call(call)] if call.name == "use" && parts::use_target(call).is_some()),
+                                    [DslChainElement::Call(call)] if is_part_use(call)),
+                                DslValue::Identifier { name, loc } => {
+                                    matches!(scope.bound(name, loc),
+                                    Some(Binding::Partial(partial)) if is_part_use(&partial.call))
+                                }
                                 _ => false,
                             };
+                            if no_image {
+                                surface_fallback = Some(spec.default.as_str().unwrap_or("none"));
+                            }
                         }
                         let numeric = matches!(spec.parameter_type.as_str(), "float" | "int");
                         let malformed = matches!(
@@ -1613,8 +1624,8 @@ fn resolve_args(
                     value_key = Some(format!("{key}/{}", draws::parameter(def, name, origin)));
                 }
             }
-            let mut value = if empty_surface {
-                Evaluated::Identifier("none".into())
+            let mut value = if let Some(fallback) = surface_fallback {
+                Evaluated::Identifier(fallback.into())
             } else if skip_value {
                 Evaluated::Undefined
             } else {

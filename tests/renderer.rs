@@ -1067,7 +1067,35 @@ fn renderer_preserves_pixels_for_none_writes_and_empty_mixer_inputs() {
         )
     };
     let expected = pixels(&program("blendTex: none"));
+    assert!(expected.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]));
+    assert_eq!(
+        pixels(
+            "search synth, filter, mixer\npart p { .invert() }\nlet u = use(p)\nnoise(seed: 1).blendMode(blendTex: u).write(o0)"
+        ),
+        expected
+    );
     for arg in ["blendTex: osc()", "use(p)"] {
         assert_eq!(pixels(&program(arg)), expected, "{arg}");
     }
+}
+
+#[test]
+fn renderer_preserves_pixels_for_default_height_textures() {
+    let mut renderer = CpuRenderer::new().unwrap();
+    let mut pixels = |source: &str| {
+        renderer
+            .render(source, &options())
+            .unwrap()
+            .surface
+            .to_rgba8()
+    };
+    let program = |arg: &str| {
+        format!(
+            "search synth, filter, mixer\npart p {{ .invert() }}\nnoise(seed: 1).{arg}.write(o0)"
+        )
+    };
+    let lighting = pixels(&program("lighting()"));
+    assert_eq!(pixels(&program("lighting(heightTex: osc())")), lighting);
+    let parallax = pixels(&program("parallax()"));
+    assert_eq!(pixels(&program("parallax(heightTex: use(p))")), parallax);
 }
