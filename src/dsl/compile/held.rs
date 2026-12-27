@@ -12,6 +12,10 @@ pub(super) struct Captures {
     bindings: BTreeMap<usize, Binding>,
     keys: BTreeMap<usize, String>,
     inline: BTreeSet<usize>,
+    // A declaration whose callee named no effect holds its own let prefix and
+    // the label of that callee. A later copy that resolves the callee to an
+    // effect draws under this declaration rather than opening a new let key.
+    declared: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -228,6 +232,31 @@ pub(super) fn partial(
     } else {
         None
     };
+    if key.as_ref().is_none() && counts {
+        // The callee named a saved chain or partial, so nothing resolved yet and
+        // this declaration has no key. A callee that already holds a declaration
+        // label keeps that label: this copy draws as the same element. Otherwise
+        // this declaration holds its prefix and the occurrence of the callee's
+        // name, so a later copy that does resolve an effect draws under this key
+        // instead of opening a new one.
+        let prior = match &bound {
+            Some(Binding::Partial(previous)) => previous.saved.declared.clone(),
+            _ => None,
+        };
+        // The original declaration key wins for a keyless copy: a callee that
+        // already holds a declaration label keeps that label, and a keyed callee
+        // keeps the label it was declared under. The copy then draws as the same
+        // element. Only a callee with no declaration opens an occurrence here.
+        let label = match (element_id(&own), prior) {
+            (Some(id), Some(_)) => id.to_owned(),
+            (None, Some((_, label))) => label,
+            (_, None) => {
+                let occurrence = scope.names.occurrence(&own.name);
+                element_id(&own).unwrap_or(&occurrence).to_owned()
+            }
+        };
+        saved.declared = Some((prefix, label));
+    }
     saved.arguments(&own, scope, true)?;
     Ok(Binding::Partial(Partial {
         call: resolved,
@@ -272,7 +301,43 @@ pub(super) fn copy(
         // takes the next binding index for its own name: a later `let` of that
         // name draws after it. Effect-name aliases take no index here.
         if held.key.is_none() {
-            return partial(&binding.name, &held.call, scope);
+            // The callee named no effect when the source was declared, but a
+            // rebind can make it one. The copy then keeps the declaration's
+            // prefix and the callee's label, so it draws under the original
+            // declaration and takes no occurrence of its own; it only takes
+            // this binding's index.
+            if let Some((prefix, label)) = &held.saved.declared {
+                let mut call = held.call.clone();
+                if let Some(Binding::Alias(alias)) = scope.call_binding(&call) {
+                    call.name = alias;
+                }
+                if let Some(def) = call_definition(&call, scope) {
+                    let origin = if scope.legacy_1x {
+                        None
+                    } else {
+                        draws::origin(&call, def)?
+                    };
+                    let operation = draws::operation(def, origin);
+                    scope.names.let_key(&binding.name, true);
+                    let mut copied = held.clone();
+                    copied.call = call;
+                    copied.key = Some(PartialKey {
+                        prefix: format!("{prefix}/{operation}"),
+                        own_name: label.clone(),
+                    });
+                    return Ok(Binding::Partial(copied));
+                }
+            }
+            // A copy that still resolves to no effect keeps the source's
+            // declaration: it is the same declaration, drawn later.
+            let copied = partial(&binding.name, &held.call, scope)?;
+            if let Binding::Partial(mut kept) = copied {
+                if kept.key.is_none() {
+                    Rc::make_mut(&mut kept.saved).declared = held.saved.declared.clone();
+                }
+                return Ok(Binding::Partial(kept));
+            }
+            return Ok(copied);
         }
         scope.names.let_key(&binding.name, true);
     }

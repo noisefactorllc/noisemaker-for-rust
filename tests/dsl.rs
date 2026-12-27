@@ -3287,3 +3287,58 @@ fn height_textures_still_validate_oscillator_and_part_arguments() {
         assert!(compile_dsl(&source, "invalid").is_err(), "{call}");
     }
 }
+
+#[test]
+fn copy_after_bare_rebind() {
+    // `let c = a()` holds a callee that names a saved chain, so the partial has
+    // no key. A later bare `let a = noise` makes that callee an effect: the
+    // copy `let d = c` must draw under c's declaration key and a's occurrence.
+    fn seeds(body: &str) -> Vec<i32> {
+        fn walk(steps: &[RenderStep], out: &mut Vec<i32>) {
+            for step in steps {
+                if let RenderStep::Effect {
+                    params,
+                    inline_chains,
+                    ..
+                } = step
+                {
+                    if let Some(ParamValue::Int(seed)) = params.get("seed") {
+                        out.push(*seed);
+                    }
+                    for inline in inline_chains {
+                        walk(&inline.chain.steps, out);
+                    }
+                }
+            }
+        }
+        let source = format!("search synth, mixer\nseed 7\n{body}");
+        let plan = compile_dsl(&source, "copy_after_bare_rebind").unwrap();
+        let mut out = Vec::new();
+        for chain in &plan.chains {
+            walk(&chain.steps, &mut out);
+        }
+        out
+    }
+    for (callee, expected) in [("noise", 32), ("perlin", 43)] {
+        let body = format!(
+            "let a = noise().noise()\nlet c = a()\nlet a = {callee}\nlet d = c\nd().write(o0)\nrender(o0)\n"
+        );
+        assert_eq!(seeds(&body), vec![expected], "{callee}");
+    }
+    // A copy of a copy keeps the declaration's label: the second copy draws as
+    // the same element, so it does not take a fresh occurrence of `d` or `e`.
+    let body = "let b = noise().noise()\nlet a = b()\nlet c = a()\nlet b = noise\nlet d = c\nd().write(o0)\nrender(o0)\n";
+    assert_eq!(seeds(body), vec![7]);
+    let body = "let a = noise().noise()\nlet c = a()\nlet d = c\nlet a = noise\nlet e = d\ne().write(o0)\nrender(o0)\n";
+    assert_eq!(seeds(body), vec![32]);
+    // The explicit call label wins: a keyed callee with an `_id` on the copy
+    // keeps that id, so the copy draws under the call's own key.
+    let body = "let b = noise().noise()\nlet a = b()\nlet c = a(_id: \"q\")\nlet b = noise\nlet d = c\nd().write(o0)\nrender(o0)\n";
+    assert_eq!(seeds(body), vec![93]);
+    let body = "let b = noise().noise()\nlet a = b(_id: \"q\")\nlet c = a(_id: \"r\")\nlet b = noise\nlet d = c\nd().write(o0)\nrender(o0)\n";
+    assert_eq!(seeds(body), vec![60]);
+    // A call rebind resolves the callee to a partial, so the copy still
+    // re-declares it under its own let key.
+    let body = "let a = noise().noise()\nlet c = a()\nlet a = noise()\nlet d = c\nd().write(o0)\nrender(o0)\n";
+    assert_eq!(seeds(body), vec![60]);
+}
