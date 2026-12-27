@@ -3289,6 +3289,104 @@ fn height_textures_still_validate_oscillator_and_part_arguments() {
 }
 
 #[test]
+fn direct_texture_rebind() {
+    // Card 5846547e (GAP-064) at 2.x head 5846547e. Handing a saved call
+    // straight to a texture slot (`blendTex: c`) is REFUSED on this head: once
+    // `let a = noise` rebinds the callee, `a` no longer names an effect, so the
+    // texture argument has to carry a copy (`let t = c`). The copy keeps `c`'s
+    // declaration key, and that path is what the draws below pin: outer noise
+    // 61, saved texture 32.
+    let head = "search synth, mixer\nseed 7\n";
+    let rebind = "let a = noise().noise()\nlet c = a()\nlet a = noise\n";
+    let bare = format!("{head}{rebind}noise().blendMode(blendTex: c).write(o0)\nrender(o0)\n");
+    let error = compile_dsl(&bare, "bare").expect_err("bare `blendTex: c`");
+    assert_eq!(
+        (error.line, error.column, error.message.as_str()),
+        (
+            6,
+            29,
+            "Unknown effect \"a\" in search namespaces synth, mixer"
+        ),
+        "bare texture argument is refused at this head"
+    );
+    // Two spellings of the copy path: the copy as the texture argument, and the
+    // copy captured by a saved `blendMode` partial. Both resolve the same
+    // declaration, so they must draw identically.
+    let cases = [
+        (
+            "direct",
+            format!(
+                "{head}{rebind}let t = c\n\
+                 noise().blendMode(blendTex: t).write(o0)\nrender(o0)\n"
+            ),
+        ),
+        (
+            "partial",
+            format!(
+                "{head}{rebind}let t = c\n\
+                 let d = blendMode(blendTex: t)\nnoise().d().write(o0)\nrender(o0)\n"
+            ),
+        ),
+        // Control: a fresh inline `noise()` in the same slot draws 93, so 32
+        // tracks the saved declaration and not the argument position.
+        (
+            "fresh",
+            format!("{head}{rebind}noise().blendMode(blendTex: noise()).write(o0)\nrender(o0)\n"),
+        ),
+    ];
+    for (label, source) in cases {
+        let plan = match compile_dsl(&source, label) {
+            Ok(plan) => plan,
+            Err(error) => panic!(
+                "{label}: refused at {}:{}: {}",
+                error.line, error.column, error.message
+            ),
+        };
+        assert_eq!(plan.chains.len(), 1, "{label}: chains");
+        let mut seeds = Vec::new();
+        for chain in &plan.chains {
+            collect_seeds(&chain.steps, &mut seeds);
+        }
+        let texture_seed = if label == "fresh" { 93 } else { 32 };
+        assert_eq!(
+            seeds,
+            vec![61, texture_seed],
+            "{label}: outer and texture draws"
+        );
+        // Producer identity: the blend holds exactly one inline chain, and that
+        // chain is the saved texture's own single noise draw, not the outer
+        // element's draw re-used under a new seed.
+        let steps = &plan.chains[0].steps;
+        let blend = steps
+            .iter()
+            .find(|step| matches!(step, RenderStep::Effect { effect_id, .. } if effect_id == "mixer/blendMode"))
+            .unwrap_or_else(|| panic!("{label}: no blend step: {steps:#?}"));
+        let RenderStep::Effect { inline_chains, .. } = blend else {
+            unreachable!()
+        };
+        assert_eq!(inline_chains.len(), 1, "{label}: inline chains");
+        let inner = &inline_chains[0].chain.steps;
+        assert_eq!(inner.len(), 1, "{label}: inline steps: {inner:#?}");
+        let RenderStep::Effect {
+            effect_id,
+            params,
+            element_id,
+            ..
+        } = &inner[0]
+        else {
+            panic!("{label}: inline producer is not an effect: {inner:#?}");
+        };
+        assert_eq!(effect_id, "synth/noise", "{label}: producer");
+        assert_eq!(
+            params.get("seed"),
+            Some(&ParamValue::Int(texture_seed)),
+            "{label}: producer seed"
+        );
+        assert!(element_id.is_none(), "{label}: producer element id");
+    }
+}
+
+#[test]
 fn copy_after_bare_rebind() {
     // `let c = a()` holds a callee that names a saved chain, so the partial has
     // no key. A later bare `let a = noise` makes that callee an effect: the
