@@ -3933,4 +3933,91 @@ mod tests {
             assert_eq!(params.get(name), Some(&ParamValue::Vector(expected)));
         }
     }
+
+    // A bare-alias copy back to the name being declared re-enters that name's
+    // first declaration, so `let a = noise` then `let noise = a` is a cycle at
+    // the closing `let`, whether or not a later call reads it. `search synth,
+    // mixer` and `seed 7` are lines 1 and 2, so the closing `let` is line 4.
+    fn compile_bare_alias(body: &str) -> Result<RenderPlan, DslError> {
+        compile_dsl(
+            &format!("search synth, mixer\nseed 7\n{body}\nrender(o0)\n"),
+            "bare_alias_cycle.dsl",
+        )
+    }
+
+    fn assert_bare_alias_cycle(body: &str) {
+        let error = compile_bare_alias(body).err().unwrap_or_else(|| {
+            panic!("a bare-alias copy back to its own name must be refused: {body:?}")
+        });
+        assert_eq!(
+            error.message, "S001: Automation cycle detected: noise -> a -> noise",
+            "unexpected diagnostic for {body:?}"
+        );
+        assert_eq!(
+            error.line, 4,
+            "the cycle must be blamed on the closing let, not the call: {body:?}"
+        );
+    }
+
+    #[test]
+    fn bare_alias_cycle_fires_on_the_closing_declaration() {
+        assert_bare_alias_cycle("let a = noise\nlet noise = a\nnoise().write(o0)\n");
+    }
+
+    #[test]
+    fn bare_alias_cycle_fires_without_a_later_call() {
+        assert_bare_alias_cycle("let a = noise\nlet noise = a\n");
+    }
+
+    #[test]
+    fn repeated_calls_do_not_move_bare_alias_blame_to_the_call_site() {
+        assert_bare_alias_cycle(
+            "let a = noise\nlet noise = a\nnoise().write(o0)\nnoise().write(o1)\n",
+        );
+    }
+
+    #[test]
+    fn bare_alias_rebound_through_distinct_names_still_draws() {
+        let plan = compile_bare_alias("let b = noise\nlet c = b\nlet b = c\nb().write(o0)\n")
+            .unwrap_or_else(|error| panic!("distinct-name rebinding: {error}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "distinct-name rebinding: got {:?}",
+            plan.diagnostics
+        );
+        let steps = &plan.chains.last().expect("statement chain").steps;
+        assert_eq!(steps.len(), 2, "expected effect and write steps");
+        let RenderStep::Effect {
+            effect_id, params, ..
+        } = &steps[0]
+        else {
+            panic!("distinct-name rebinding: expected an effect step");
+        };
+        assert_eq!(
+            effect_id, "synth/noise",
+            "distinct-name rebinding effect id"
+        );
+        assert!(
+            matches!(params.get("seed"), Some(ParamValue::Int(_))),
+            "distinct-name rebinding: got seed {:?}",
+            params.get("seed")
+        );
+    }
+
+    #[test]
+    fn bare_alias_first_declaration_still_draws() {
+        let plan = compile_bare_alias("let a = noise\na().write(o0)\n")
+            .unwrap_or_else(|error| panic!("first declaration: {error}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "first declaration: got {:?}",
+            plan.diagnostics
+        );
+        let RenderStep::Effect { effect_id, .. } =
+            &plan.chains.last().expect("statement chain").steps[0]
+        else {
+            panic!("first declaration: expected an effect step");
+        };
+        assert_eq!(effect_id, "synth/noise", "first declaration effect id");
+    }
 }
