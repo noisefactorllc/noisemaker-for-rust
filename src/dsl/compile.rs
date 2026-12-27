@@ -3934,6 +3934,136 @@ mod tests {
         }
     }
 
+    // --- non-finite elements of an inline array literal --------------------
+
+    // The same array-literal path runs against the shipped catalog: a non-finite
+    // element of a mat3 basis or a color literal is S002 naming the value, and
+    // the parameter keeps its declared finite default (the identity basis for
+    // renderCubemap3d's cubeBasis, the neutral gray for solid's color).
+    fn compile_inline_array(body: &str, search: &str) -> RenderPlan {
+        compile_dsl(
+            &format!("search {search}\n{body}\nrender(o0)"),
+            "nonfinite_inline_array.dsl",
+        )
+        .expect("a non-finite inline array element is a diagnostic, not a failure")
+    }
+
+    fn effect_param(plan: &RenderPlan, effect_id: &str, name: &str) -> ParamValue {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .find_map(|step| match step {
+                RenderStep::Effect {
+                    effect_id: id,
+                    params,
+                    ..
+                } if id == effect_id => Some(params[name].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a {effect_id} step"))
+    }
+
+    fn assert_inline_array_s002(plan: &RenderPlan, name: &str, call: &str, got: &str) {
+        assert_eq!(plan.diagnostics.len(), 1, "{:?}", plan.diagnostics);
+        let diagnostic = &plan.diagnostics[0];
+        assert_eq!(diagnostic.code, "S002");
+        assert_eq!(diagnostic.severity, "warning");
+        assert_eq!(
+            diagnostic.message,
+            format!(
+                "Argument out of range for '{name}' in {call}() (got {got}, requires a finite number)"
+            )
+        );
+        assert_eq!(diagnostic.loc.line, 2, "{:?}", diagnostic.loc);
+    }
+
+    // NaN, Infinity and -Infinity each name their own value, at the first
+    // position and at the last one, which a first-position-only check misses.
+    #[test]
+    fn non_finite_cube_basis_element_reports_s002_and_restores_the_identity() {
+        let identity = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        for (element, got) in [
+            ("0 / 0", "NaN"),
+            ("1 / 0", "Infinity"),
+            ("-1 / 0", "-Infinity"),
+        ] {
+            for basis in [
+                format!("{element}, 0, 0, 0, 1, 0, 0, 0, 1"),
+                format!("1, 0, 0, 0, 1, 0, 0, 0, {element}"),
+            ] {
+                let plan = compile_inline_array(
+                    &format!(
+                        "noise3d(volumeSize:4).renderCubemap3d(cubeBasis: [{basis}]).write(o0)"
+                    ),
+                    "synth3d, render",
+                );
+                assert_inline_array_s002(&plan, "cubeBasis", "renderCubemap3d", got);
+                assert_eq!(
+                    effect_param(&plan, "render/renderCubemap3d", "cubeBasis"),
+                    ParamValue::Vector(identity.clone()),
+                    "{basis}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_finite_solid_color_element_reports_s002_and_restores_the_neutral() {
+        for (element, got) in [
+            ("0 / 0", "NaN"),
+            ("1 / 0", "Infinity"),
+            ("-1 / 0", "-Infinity"),
+        ] {
+            let plan = compile_inline_array(
+                &format!("solid(color: [{element}, 0.2, 0.3]).write(o0)"),
+                "synth",
+            );
+            assert_inline_array_s002(&plan, "color", "solid", got);
+            assert_eq!(
+                effect_param(&plan, "synth/solid", "color"),
+                ParamValue::Vector(vec![0.5, 0.5, 0.5]),
+                "{element}"
+            );
+        }
+    }
+
+    // A finite inline array literal is untouched and draws no diagnostic, so
+    // the restore path above cannot be confused with a dropped value.
+    #[test]
+    fn finite_inline_arrays_keep_every_supplied_element() {
+        for (basis, expected) in [
+            (
+                "1, 0, 0, 0, 1, 0, 0, 0, 1",
+                vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            ),
+            (
+                "2, 0, 0, 0, 1, 0, 0, 0, 0.5",
+                vec![2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.5],
+            ),
+        ] {
+            let plan = compile_inline_array(
+                &format!("noise3d(volumeSize:4).renderCubemap3d(cubeBasis: [{basis}]).write(o0)"),
+                "synth3d, render",
+            );
+            assert!(
+                plan.diagnostics.is_empty(),
+                "{basis}: {:?}",
+                plan.diagnostics
+            );
+            assert_eq!(
+                effect_param(&plan, "render/renderCubemap3d", "cubeBasis"),
+                ParamValue::Vector(expected),
+                "{basis}"
+            );
+        }
+        let plan = compile_inline_array("solid(color: [0.1, 0.2, 0.3]).write(o0)", "synth");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(
+            effect_param(&plan, "synth/solid", "color"),
+            ParamValue::Vector(vec![0.1, 0.2, 0.3])
+        );
+    }
+
     // A bare-alias copy back to the name being declared re-enters that name's
     // first declaration, so `let a = noise` then `let noise = a` is a cycle at
     // the closing `let`, whether or not a later call reads it. `search synth,
