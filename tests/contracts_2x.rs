@@ -202,6 +202,75 @@ fn shaders_pragma_parses_all_three_1x_precisions_and_rejects_invalid() {
 }
 
 #[test]
+fn shaders_directive_errors_all_report_p014() {
+    let cases = [
+        (
+            "search synth\nshaders 1\nshaders 1.0\nsolid().write(o0)\nrender(o0)\n",
+            3,
+            1,
+            "P014: Only one shaders directive",
+        ),
+        (
+            "search synth\nsolid().write(o0)\nshaders 1\nrender(o0)\n",
+            3,
+            1,
+            "P014: 'shaders' directive must appear before",
+        ),
+        (
+            "shaders 1\nsearch synth\nsolid().write(o0)\nrender(o0)\n",
+            1,
+            1,
+            "P014: 'shaders' directive must follow the search directive",
+        ),
+        (
+            "search synth\nshaders two\nsolid().write(o0)\nrender(o0)\n",
+            2,
+            9,
+            "P014: The shaders version must be a 1.x version",
+        ),
+        (
+            "search synth\nshaders 99\nsolid().write(o0)\nrender(o0)\n",
+            2,
+            9,
+            "P014: The shaders version '99'",
+        ),
+        (
+            "search synth\nshaders 1 1\nsolid().write(o0)\nrender(o0)\n",
+            2,
+            11,
+            "P014: Unexpected token '1' in shaders directive",
+        ),
+    ];
+    for (src, line, column, prefix) in cases {
+        let err = parse_dsl(src, "<test>")
+            .err()
+            .unwrap_or_else(|| panic!("expected shaders directive error for {src:?}"));
+        assert_eq!(
+            (err.line, err.column),
+            (line, column),
+            "position for {src:?}: {}",
+            err.message
+        );
+        assert!(
+            err.message.starts_with(prefix),
+            "P014 diagnostic for {src:?}: {}",
+            err.message
+        );
+    }
+    let unsupported = parse_dsl(
+        "search synth\nshaders 99\nsolid().write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect_err("shaders 99 must be rejected by parse_dsl");
+    assert_eq!(
+        (unsupported.line, unsupported.column),
+        (2, 9),
+        "shaders 99 must point at its own token, not the 2:1 directive: {}",
+        unsupported.message
+    );
+}
+
+#[test]
 fn legacy_1x_editions_are_distinct_and_render_distinct_non_square_landscape_pixels() {
     let ed_1 = legacy_1x::edition("1").expect("edition 1");
     let ed_10 = legacy_1x::edition("1.0").expect("edition 1.0");

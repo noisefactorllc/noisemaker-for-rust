@@ -231,7 +231,7 @@ impl Parser {
         self.current += 1;
         if program.shaders.is_some() {
             return Err(DslError::new(
-                "Only one shaders directive is allowed per program",
+                "P014: Only one shaders directive is allowed per program",
                 &start.location(),
             ));
         }
@@ -241,20 +241,20 @@ impl Parser {
             || program.render.is_some()
         {
             return Err(DslError::new(
-                "'shaders' directive must appear before other statements",
+                "P014: 'shaders' directive must appear before other statements",
                 &start.location(),
             ));
         }
         if program.search.is_empty() {
             return Err(DslError::new(
-                "'shaders' directive must follow the search directive",
+                "P014: 'shaders' directive must follow the search directive",
                 &start.location(),
             ));
         }
         let first = self.peek(0).clone();
         if first.kind != TokenKind::Number || first.line != start.line {
             return Err(DslError::new(
-                "The shaders version must be a 1.x version (1, 1.0, or 1.0.353)",
+                "P014: The shaders version must be a 1.x version (1, 1.0, or 1.0.353)",
                 &first.location(),
             ));
         }
@@ -277,7 +277,7 @@ impl Parser {
         {
             return Err(DslError::new(
                 format!(
-                    "Unexpected token '{}' in shaders directive",
+                    "P014: Unexpected token '{}' in shaders directive",
                     trailing.lexeme
                 ),
                 &trailing.location(),
@@ -286,7 +286,7 @@ impl Parser {
         if !Self::is_valid_shaders_1x_version(&version) {
             return Err(DslError::new(
                 format!(
-                    "The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353)"
+                    "P014: The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353)"
                 ),
                 &first.location(),
             ));
