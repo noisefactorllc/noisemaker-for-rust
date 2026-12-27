@@ -118,6 +118,12 @@ impl Parts {
     }
 }
 
+pub(super) fn use_target(call: &DslCall) -> Option<&DslValue> {
+    let mut targets = call.args.iter().filter(|a| a.name.is_none());
+    let target = targets.next()?;
+    targets.next().is_none().then_some(&target.value)
+}
+
 fn enter(call: &DslCall, scope: &mut CompileScope) -> Result<DslPart, DslError> {
     let error = |message: &str| DslError::new(format!("S012: {message}"), &call.loc);
     let field = |key: &str| {
@@ -150,13 +156,12 @@ fn enter(call: &DslCall, scope: &mut CompileScope) -> Result<DslPart, DslError> 
         });
     }
     let use_key = scope.names.scoped(&format!("use@{name}"));
-    let mut targets = call.args.iter().filter(|a| a.name.is_none());
-    let Some(target) = targets.next().filter(|_| targets.next().is_none()) else {
+    let Some(target) = use_target(call) else {
         return Err(error(
             "use() takes one part, and its other arguments by name",
         ));
     };
-    let target = match &target.value {
+    let target = match target {
         DslValue::Identifier { name, .. } => name.as_str(),
         DslValue::Call(pick) if pick.name == "pick" => {
             let mut choices = Vec::new();

@@ -1134,6 +1134,19 @@ fn compile_chain(
         // this call.
         let outer_pending = scope.pending.take();
         scope.pending = Some(Vec::new());
+        // A literal write destination takes precedence over a same-named binding.
+        if !scope.legacy_1x && call.name == "write" {
+            if let [arg] = call.args.as_mut_slice() {
+                if arg.name.is_none()
+                    && matches!(&arg.value, DslValue::Identifier { name, .. } if name == "none")
+                {
+                    arg.value = DslValue::Surface(SurfaceRef {
+                        name: "none".into(),
+                        loc: arg.loc.clone(),
+                    });
+                }
+            }
+        }
         let resolved = resolve_args(&call.args, scope, definition, key.as_deref(), origin);
         scope.saved.truncate(saved_depth);
         scope.seed = enclosing_seed;
@@ -1547,6 +1560,7 @@ fn resolve_args(
             let mut target = None;
             let mut restore_default = None;
             let mut skip_value = false;
+            let mut empty_surface = false;
             let mut value_key = None;
             if let (Some(def), Some(key)) = (definition, key) {
                 let name = argument.name.as_ref().or_else(|| {
@@ -1564,6 +1578,18 @@ fn resolve_args(
                     if let Some(spec) = target.filter(|_| !scope.legacy_1x) {
                         check_argument_chain(&argument.value, scope, &def.func, canonical)?;
                         let node = argument_node(&argument.value, scope);
+                        // Neither an oscillator nor a bare part use supplies an image.
+                        // Keep an explicit none so deprecated argument aliases still warn.
+                        if spec.parameter_type == "surface"
+                            && (spec.default.is_null() || spec.default.as_str() == Some("none"))
+                        {
+                            empty_surface = match node {
+                                DslValue::Call(call) => is_oscillator_value(call),
+                                DslValue::Chain(chain) => matches!(chain.calls.as_slice(),
+                                    [DslChainElement::Call(call)] if call.name == "use" && parts::use_target(call).is_some()),
+                                _ => false,
+                            };
+                        }
                         let numeric = matches!(spec.parameter_type.as_str(), "float" | "int");
                         let malformed = matches!(
                             node, DslValue::Vector { width, values, .. } if values.len() != *width
@@ -1587,7 +1613,9 @@ fn resolve_args(
                     value_key = Some(format!("{key}/{}", draws::parameter(def, name, origin)));
                 }
             }
-            let mut value = if skip_value {
+            let mut value = if empty_surface {
+                Evaluated::Identifier("none".into())
+            } else if skip_value {
                 Evaluated::Undefined
             } else {
                 let previous = std::mem::replace(&mut scope.value_key, value_key);
@@ -2885,6 +2913,16 @@ const OSC_KIND_VALUES: [(i32, &str); 8] = [
 ];
 
 const OSC_PARAM_ORDER: [&str; 6] = ["type", "min", "max", "speed", "offset", "seed"];
+
+// The parser distinguishes the oscillator value from a regular effect call
+// by its parameter names or a written oscKind member in the first position.
+fn is_oscillator_value(call: &DslCall) -> bool {
+    call.name == "osc"
+        && call.args.iter().all(|arg| arg.name.as_ref().is_none_or(|name| OSC_PARAM_ORDER.contains(&name.as_str())))
+        && call.args.first().is_none_or(|arg| {
+            arg.name.is_some() || matches!(&arg.value, DslValue::Identifier { name, .. } if name.starts_with("oscKind."))
+        })
+}
 
 fn compile_oscillator(
     call: &DslCall,

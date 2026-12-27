@@ -3064,3 +3064,82 @@ fn held_part_arguments_are_not_effect_arguments() {
         assert!(error.message.starts_with("S013"), "{chain}: {error}");
     }
 }
+
+#[test]
+fn an_explicit_none_write_is_preserved_as_the_render_surface() {
+    let plan = compile_dsl("search synth\nnoise().write(none)", "discard").unwrap();
+    assert_eq!(plan.render_surface, "none");
+    let Some(last) = plan.chains[0].steps.last() else {
+        panic!("expected the first chain to hold the write step")
+    };
+    let RenderStep::Write { surface, .. } = last else {
+        panic!("expected write to be the last step of the first chain, got {last:?}")
+    };
+    assert_eq!(surface, "none");
+    let shadowed = compile_dsl(
+        "search synth\nlet none = o1\nnoise().write(none)",
+        "discard",
+    )
+    .unwrap();
+    assert_eq!(shadowed.render_surface, "none");
+    for source in [
+        "search synth\nnoise().write(\"none\")",
+        "search synth\nnoise().write(missing)",
+        "search synth\nnoise().write(name: none)",
+    ] {
+        assert!(compile_dsl(source, "discard").is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_part_or_oscillator_in_a_texture_slot_keeps_the_default_surface() {
+    for value in ["blendTex: osc()", "tex: osc()", "use(p)"] {
+        let source = format!(
+            "search synth, filter, mixer\npart p {{ .invert() }}\nnoise().blendMode({value}).write(o0)"
+        );
+        let plan = compile_dsl(&source, "mix").unwrap();
+        let RenderStep::Effect {
+            surface_params,
+            inline_chains,
+            ..
+        } = &plan.chains[0].steps[1]
+        else {
+            panic!("expected a mixer step");
+        };
+        assert!(!surface_params.contains_key("blendTex"), "{value}");
+        assert!(inline_chains.is_empty(), "{value}");
+        let warnings: Vec<_> = plan.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        if value.starts_with("tex:") {
+            assert_eq!(warnings, ["S007"]);
+        } else {
+            assert!(warnings.is_empty(), "{value}: {warnings:?}");
+        }
+    }
+    let invalid = "search synth, mixer\nnoise().blendMode(noSuch: osc()).write(o0)";
+    assert!(compile_dsl(invalid, "mix").is_err());
+}
+
+#[test]
+fn a_texture_slot_still_validates_oscillator_and_part_arguments() {
+    let prefix = "search synth, filter, mixer\npart p {\nlet a = 1\n.invert()\n}\n";
+    let program = |arg: &str| format!("noise().blendMode(blendTex: {arg}).write(o0)");
+    for arg in [
+        "osc(1)",
+        "osc(sine)",
+        "osc(o1)",
+        "osc(noise())",
+        "osc(bogus: 1)",
+        "osc(type: oscKind.sine, bogus: 1)",
+        "use()",
+        "use(p, 1)",
+    ] {
+        let source = format!("{prefix}{}", program(arg));
+        assert!(compile_dsl(&source, "invalid").is_err(), "{arg}");
+    }
+    let invalid = format!("{prefix}let bad = osc(bogus: 1)\n{}", program("bad"));
+    assert!(compile_dsl(&invalid, "invalid").is_err());
+    for arg in ["osc(oscKind.sine)", "osc(speed: 2)", "use(p, a: 1)"] {
+        let source = format!("{prefix}{}", program(arg));
+        compile_dsl(&source, "valid").unwrap();
+    }
+}

@@ -1045,3 +1045,29 @@ fn renderer_float_choice_names_render_like_their_numeric_values() {
     }
 }
 use std::collections::BTreeMap;
+
+#[test]
+fn renderer_preserves_pixels_for_none_writes_and_empty_mixer_inputs() {
+    let mut renderer = CpuRenderer::new().unwrap();
+    let mut pixels = |source: &str| {
+        renderer
+            .render(source, &options())
+            .unwrap()
+            .surface
+            .to_rgba8()
+    };
+    let red = pixels("search synth\nsolid(color: #ff0000).write(o0)");
+    assert_eq!(
+        pixels("search synth\nsolid(color: #ff0000).write(none)"),
+        red
+    );
+    let program = |arg: &str| {
+        format!(
+            "search synth, filter, mixer\npart p {{ .invert() }}\nnoise(seed: 1).blendMode({arg}).write(o0)"
+        )
+    };
+    let expected = pixels(&program("blendTex: none"));
+    for arg in ["blendTex: osc()", "use(p)"] {
+        assert_eq!(pixels(&program(arg)), expected, "{arg}");
+    }
+}
