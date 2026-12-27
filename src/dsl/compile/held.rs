@@ -253,6 +253,11 @@ pub(super) fn copy(
             return chain(&value.chain, scope, Some(&binding.name));
         }
         scope.names.let_key(&binding.name, true);
+    } else if matches!(source, Binding::Partial(_)) {
+        // A plain copy of a partial keeps the source's seed, but it still takes
+        // the next binding index for its own name: a later `let` of that name
+        // draws after it. Effect-name aliases take no index here.
+        scope.names.let_key(&binding.name, true);
     }
     Ok(source.clone())
 }
