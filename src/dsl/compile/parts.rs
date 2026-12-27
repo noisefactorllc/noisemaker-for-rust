@@ -222,19 +222,21 @@ fn enter(call: &DslCall, scope: &mut CompileScope) -> Result<DslPart, DslError> 
                 continue;
             }
         }
-        if let DslValue::Chain(chain) = &arg.value {
+        let mut marked = arg.value.clone();
+        super::mark_let_ids_value(&mut marked, &mut scope.next_let_id_origin);
+        if let DslValue::Chain(chain) = &marked {
             let held = super::held::chain(chain, scope, None)?;
             overrides.insert(key.clone(), held);
             continue;
         }
         let draw_key = format!("{use_key}/arg:{key}");
         let previous = scope.value_key.replace(draw_key.clone());
-        let value = evaluate_value(&arg.value, scope, 0, &[]);
+        let value = evaluate_value(&marked, scope, 0, &[]);
         scope.value_key = previous;
         overrides.insert(
             key.clone(),
             Binding::Value {
-                expr: arg.value.clone(),
+                expr: marked,
                 resolved: true,
                 value: Some(value?),
                 key: draw_key,

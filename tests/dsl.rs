@@ -2763,3 +2763,241 @@ fn animated_vec3_component_changes_the_rendered_frame() {
         "an animated vec3 direction must change the rendered frame"
     );
 }
+
+#[test]
+fn repeated_part_override_with_a_fixed_id_is_rejected() {
+    let source = "search synth, filter\npart p {\nlet g = invert()\nnoise().g().g()\n}\nuse(p, g: invert(_id: \"x\"), _id: \"y\").write(o0)\n";
+    let error = compile_dsl(source, "override").unwrap_err();
+    assert!(
+        error.message.starts_with("S011"),
+        "expected S011 for a part override reused with a fixed id, got: {}",
+        error.message
+    );
+}
+
+#[test]
+fn untaken_maybe_withdraws_only_its_duplicate_id_warnings() {
+    let compile = |body: &str| {
+        compile_dsl(&format!("search synth,filter\nseed 5\n{body}"), "maybe-ids").unwrap()
+    };
+    let duplicates = |plan: &noisemaker_cpu::RenderPlan| {
+        plan.diagnostics
+            .iter()
+            .filter(|d| d.code == "S010")
+            .map(|d| (d.severity.clone(), d.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    let skipped = compile("noise().maybe(0){.invert(_id:\"z\").blur(_id:\"z\")}.write(o0)");
+    assert!(duplicates(&skipped).is_empty(), "{:?}", skipped.diagnostics);
+    assert_eq!(step_ids(&skipped), vec!["synth/noise", "write"]);
+    let taken = compile("noise().maybe(1){.invert(_id:\"z\").blur(_id:\"z\")}.write(o0)");
+    let found = duplicates(&taken);
+    assert_eq!(found.len(), 1, "{:?}", taken.diagnostics);
+    assert_eq!(found[0].0, "warning");
+    assert!(found[0].1.contains("\"z\""), "{}", found[0].1);
+    assert_eq!(
+        step_ids(&taken),
+        vec!["synth/noise", "filter/invert", "filter/blur", "write"]
+    );
+    let err = compile_dsl(
+        "search synth,filter\nseed 5\nnoise().maybe(0){.invert(_id:1)}.write(o0)",
+        "maybe-ids",
+    )
+    .unwrap_err();
+    assert!(err.message.starts_with("S001"), "{err}");
+}
+
+#[test]
+fn compiler_rejects_a_named_write_destination() {
+    let valid = compile_dsl(
+        "search synth\nnoise().write(o1)\nrender(o1)",
+        "write-surface.dsl",
+    )
+    .unwrap();
+    assert_eq!(valid.render_surface, "o1");
+    let named = compile_dsl(
+        "search synth\nnoise().write(name: o1)\nrender(o1)",
+        "write-surface.dsl",
+    );
+    assert!(named.is_err(), "write(name: o1) must be refused");
+}
+
+#[test]
+fn self_referential_let_reports_s001_without_losing_reassignment() {
+    let compile = |body: &str| {
+        compile_dsl(
+            &format!("search synth, filter, mixer\n{body}"),
+            "self-reference.dsl",
+        )
+    };
+    let error = compile("let k = 1\nlet k = k\nnoise(scaleX: k).write(o0)").unwrap_err();
+    assert!(error.message.starts_with("S001"), "{error}");
+    let plan = compile("let k = 1\nlet k = 2\nnoise(scaleX: k).write(o0)").unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected an effect step")
+    };
+    assert_eq!(params["scaleX"], ParamValue::Float(2.0));
+    let plan = compile("let j = 1\nlet k = j\nnoise(scaleX: k).write(o0)").unwrap();
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected an effect step")
+    };
+    assert_eq!(params["scaleX"], ParamValue::Float(1.0));
+}
+
+#[test]
+fn a_picked_let_of_unresolved_effect_names_reports_s003() {
+    let source =
+        "search synth, filter, mixer\nlet k = pick(perlin, simplex)\nnoise(scaleX: k).write(o0)\n";
+    let error = compile_dsl(source, "picked").unwrap_err();
+    assert!(
+        error.message.starts_with("S003"),
+        "unexpected diagnostic: {error}"
+    );
+}
+
+#[test]
+fn read_requires_a_valid_use_and_let_bindings() {
+    for source in [
+        "search synth\nread(o1)\n",
+        "search synth\nlet c = read(o1)\nc().write(o0)\n",
+    ] {
+        assert!(
+            compile_dsl(source, "read").is_err(),
+            "a dangling read must be rejected: {source:?}"
+        );
+    }
+}
+
+#[test]
+fn reject_subchain_passed_as_effect_argument() {
+    let source = "search synth, filter, mixer\nnoise().blendMode(blendTex: noise().subchain() { .invert() }).write(o0)";
+    assert!(compile_dsl(source, "nested").is_err());
+}
+
+#[test]
+fn unwritten_source_chain_reports_s006_but_filter_led_chain_compiles() {
+    let source = "search synth,filter\nlet p = noise().blur()\nnoise().write(o0)\n";
+    let error = compile_dsl(source, "starter").unwrap_err();
+    assert!(
+        error.message.starts_with("S006"),
+        "expected an S006 diagnostic for an unwritten source chain: {}",
+        error.message
+    );
+    let filter_led = "search synth,filter\nlet p = invert().blur()\nnoise().write(o0)\n";
+    assert!(
+        compile_dsl(filter_led, "starter").is_ok(),
+        "a filter-led held chain needs no write()"
+    );
+}
+
+#[test]
+fn arithmetic_on_a_let_reference_is_rejected_like_the_pinned_parser() {
+    let source = "search synth,filter,mixer\nlet k = 2\nnoise(scaleX: k * 2).write(o0)\n";
+    let error = compile_dsl(source, "let-arithmetic.dsl").unwrap_err();
+    assert!(error.message.contains("Expected number"), "{error}");
+    assert_eq!(error.line, 3);
+    for (scale, expected) in [("k", 2.0_f64), ("2 * 2", 4.0)] {
+        let body =
+            format!("search synth,filter,mixer\nlet k = 2\nnoise(scaleX: {scale}).write(o0)\n");
+        let plan = compile_dsl(&body, "let-arithmetic.dsl").unwrap();
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step");
+        };
+        assert_eq!(
+            params["scaleX"],
+            ParamValue::Float(expected as f32),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn random_effect_arguments_in_a_held_chain_report_s013() {
+    let compile = |args: &str| {
+        compile_dsl(
+            &format!("search synth, filter\nlet f = invert({args}).blur()\nnoise().write(o0)"),
+            "held",
+        )
+    };
+    let err = compile("mode: rand()").unwrap_err();
+    assert!(err.message.starts_with("S013"), "{err}");
+    compile("").unwrap();
+}
+
+#[test]
+fn a_let_held_tail_rejects_rand_unless_it_sits_inside_maybe() {
+    let held = "search synth,filter\nlet f = invert().blur(radiusX: rand())\nnoise().write(o0)";
+    let err = compile_dsl(held, "tail").unwrap_err();
+    assert!(err.message.starts_with("S013"), "{held}: {err}");
+    let nested = "search synth,filter\nlet f = invert().maybe(1){ .blur(radiusX: rand()) }\nnoise().write(o0)";
+    compile_dsl(nested, "tail").unwrap();
+}
+
+#[test]
+fn bare_read_aliases_used_as_texture_arguments_stay_surfaces() {
+    for (texture, decls) in [
+        ("blendTex: f", "let f = read(o1)\n"),
+        ("blendTex: g", "let f = read(o1)\nlet g = f\n"),
+        ("f", "let f = read(o1)\n"),
+    ] {
+        let source = format!(
+            "search synth, filter, mixer\n{decls}noise().write(o1)\nnoise().blendMode({texture}).write(o0)\nrender(o0)\n"
+        );
+        let plan = compile_dsl(&source, "alias").unwrap();
+        let RenderStep::Effect { inline_chains, .. } = &plan.chains[1].steps[1] else {
+            panic!("expected blendMode");
+        };
+        assert!(
+            matches!(
+                inline_chains[0].chain.steps.as_slice(),
+                [RenderStep::Read { surface, .. }] if surface == "o1"
+            ),
+            "{texture}"
+        );
+    }
+}
+
+#[test]
+fn explicit_calls_of_a_surface_alias_are_rejected_as_arguments() {
+    let source = "search synth, filter, mixer\nlet f = read(o1)\nnoise().blendMode(blendTex: f()).write(o0)\nrender(o0)\n";
+    assert!(compile_dsl(source, "call").is_err());
+}
+
+#[test]
+fn picked_names_distinguish_state_and_surface_references_from_unknown_names() {
+    let pick = |name: &str| {
+        compile_dsl(
+            &format!("search synth\nlet k = pick({name}, {name})\nnoise().write(o0)"),
+            "state",
+        )
+    };
+    for name in [
+        "s0",
+        "s92",
+        "mesh0",
+        "xyz0",
+        "vel0",
+        "rgba0",
+        "mouse",
+        "resolution",
+        "a",
+        "u1",
+        "u4",
+        "b1",
+        "b2",
+        "a1",
+        "a2",
+    ] {
+        pick(name).unwrap();
+    }
+    for name in ["vol", "vol1x", "vela", "u5", "b3"] {
+        let error = pick(name).unwrap_err();
+        assert!(error.message.starts_with("S003"), "{name}: {error}");
+    }
+}
+
+#[test]
+fn picked_volume_and_geometry_stay_callable_by_read3d() {
+    let source = "search synth, synth3d, filter, mixer\nlet k = pick(vol1, vol1)\nlet g = pick(geo1, geo1)\nnoise3d().write3d(vol1, geo1)\nread3d(k, g).write3d(vol2, geo2)\nnoise().write(o0)\n";
+    compile_dsl(source, "volume").unwrap();
+}

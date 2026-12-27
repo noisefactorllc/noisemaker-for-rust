@@ -825,6 +825,12 @@ impl Parser {
             loop {
                 let is_named =
                     self.peek(0).kind == TokenKind::Identifier && self.peek(1).lexeme == ":";
+                if name.lexeme == "write" && is_named {
+                    return Err(DslError::new(
+                        "write() requires an explicit surface reference",
+                        &self.peek(0).location(),
+                    ));
+                }
                 let next_mode = if is_named { "named" } else { "positional" };
                 let metadata = is_named
                     && ((super::draws::is_random(&name.lexeme) && self.check("seed"))
@@ -856,6 +862,13 @@ impl Parser {
                 };
                 let loc = self.peek(0).location();
                 let value = self.parse_value_expression(0)?;
+                if let DslValue::Binary { left, right, .. } = &value {
+                    for operand in [left.as_ref(), right.as_ref()] {
+                        if let DslValue::Identifier { loc, .. } = operand {
+                            return Err(DslError::new("Expected number", loc));
+                        }
+                    }
+                }
                 args.push(DslArgument {
                     name: arg_name,
                     value,

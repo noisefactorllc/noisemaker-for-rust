@@ -637,7 +637,40 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
     let mut marked = binding.clone();
     mark_let_ids_value(&mut marked.value, &mut scope.next_let_id_origin);
     let binding = &marked;
+    if let DslValue::Identifier { name, loc } = &binding.value {
+        if name == &binding.name && scope.bindings.contains_key(name) {
+            return Err(DslError::new(
+                format!("S001: Automation cycle detected: {name} -> {name}"),
+                loc,
+            ));
+        }
+    }
+    let check_held = |call: &DslCall| {
+        if draws::last_args(call).any(|arg| draws::contains_random(&arg.value)) {
+            return Err(DslError::new(
+                format!(
+                    "S013: Random calls in an effect held by a let are not supported yet: '{}'",
+                    binding.name
+                ),
+                &binding.loc,
+            ));
+        }
+        Ok(())
+    };
     if let DslValue::Chain(chain) = &binding.value {
+        if let Some(DslChainElement::Call(first)) = chain.calls.first() {
+            if call_definition(first, scope).is_some_and(is_starter_effect) {
+                return Err(DslError::new(
+                    "S006: Starter chain missing write() call",
+                    &first.loc,
+                ));
+            }
+        }
+        for element in &chain.calls {
+            if let DslChainElement::Call(call) = element {
+                check_held(call)?;
+            }
+        }
         let stored = held::chain(chain, scope, Some(&binding.name))?;
         scope.bindings.insert(binding.name.clone(), stored);
         return Ok(());
@@ -645,15 +678,7 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
     if let DslValue::Call(call) = &binding.value {
         if !matches!(call.name.as_str(), "osc" | "midi" | "audio") && !draws::is_random(&call.name)
         {
-            if draws::contains_random(&binding.value) {
-                return Err(DslError::new(
-                    format!(
-                        "S013: Random calls in an effect held by a let are not supported yet: '{}'",
-                        binding.name
-                    ),
-                    &binding.loc,
-                ));
-            }
+            check_held(call)?;
             let value = held::partial(&binding.name, call, scope)?;
             scope.bindings.insert(binding.name.clone(), value);
             return Ok(());
@@ -692,6 +717,19 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
                         scope.bindings.insert(binding.name.clone(), chosen);
                         return Ok(());
                     }
+                    random::Selection::Scalar(Evaluated::Identifier(name)) => {
+                        if !name.contains('.')
+                            && !scope.bindings.contains_key(&name)
+                            && !valid_pick_reference(&name)
+                            && !resolvable_effect(scope, &name)
+                        {
+                            return Err(DslError::new(
+                                format!("S003: Variable used before assignment: '{name}'"),
+                                &binding.loc,
+                            ));
+                        }
+                        Ok(Evaluated::Identifier(name))
+                    }
                     random::Selection::Scalar(value) => Ok(value),
                 }
             }
@@ -726,6 +764,21 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
 
 // An effect alias declares when the name resolves in the search namespaces, as
 // upstream's registry lookup does.
+// The parser keeps these surface references and state values as identifiers.
+fn valid_pick_reference(name: &str) -> bool {
+    let prefix = name.trim_end_matches(|ch: char| ch.is_ascii_digit());
+    super::state::state_name(name)
+        || matches!(
+            name,
+            "mouse" | "resolution" | "a" | "u1" | "u2" | "u3" | "u4" | "b1" | "b2" | "a1" | "a2"
+        )
+        || (prefix != name
+            && matches!(
+                prefix,
+                "s" | "vol" | "geo" | "mesh" | "xyz" | "vel" | "rgba"
+            ))
+}
+
 fn resolvable_effect(scope: &CompileScope, name: &str) -> bool {
     scope.search.iter().any(|namespace| {
         scope
@@ -926,12 +979,13 @@ fn compile_chain(
                         starts_with_generator,
                         open_loop.clone(),
                         scope.seen_ids.clone(),
+                        scope.diagnostics.len(),
                     )
                 }));
                 continue;
             }
             parts::Event::EndMaybe => {
-                if let Some((length, image, volume, generator, loop_start, ids)) =
+                if let Some((length, image, volume, generator, loop_start, ids, diagnostics)) =
                     maybe_states.pop().expect("balanced maybe")
                 {
                     steps.truncate(length);
@@ -940,6 +994,11 @@ fn compile_chain(
                     starts_with_generator = generator;
                     open_loop = loop_start;
                     scope.seen_ids = ids;
+                    // Skipped calls are validated but do not claim element IDs.
+                    let skipped = scope.diagnostics.split_off(diagnostics);
+                    scope
+                        .diagnostics
+                        .extend(skipped.into_iter().filter(|d| d.code != "S010"));
                 }
                 continue;
             }
@@ -970,6 +1029,13 @@ fn compile_chain(
                 }
             }
             Some(Binding::Partial(partial)) => {
+                // A bare argument expands through a synthetic call to its binding.
+                if partial.call.name == "read" && !scope.expanding.contains(&call.name) {
+                    return Err(DslError::new(
+                        format!("S001: Unknown effect: '{}'", call.name),
+                        &call.loc,
+                    ));
+                }
                 held_key = partial.key.map(|key| {
                     if scope.counted(&call) {
                         format!("{}@{}", key.prefix, key.own_name)
@@ -1360,16 +1426,23 @@ fn compile_chain(
         ));
     }
     if !inline
-        && starts_with_generator
         && !matches!(
             steps.last(),
             Some(RenderStep::Write { .. }) | Some(RenderStep::Write3d { .. })
         )
     {
-        return Err(DslError::new(
-            "Generator chain must end with write(oN)",
-            &chain.loc,
-        ));
+        if matches!(steps.first(), Some(RenderStep::Read { .. })) {
+            return Err(DslError::new(
+                "S001: Chain must have explicit write() or write3d() target: '[Read]'",
+                &chain.loc,
+            ));
+        }
+        if starts_with_generator {
+            return Err(DslError::new(
+                "Generator chain must end with write(oN)",
+                &chain.loc,
+            ));
+        }
     }
     Ok(CompiledChain {
         steps,
@@ -1415,9 +1488,12 @@ fn check_argument_chain(
         },
         _ => return Ok(()),
     };
-    if chain.calls.len() > 1 && chain.calls.iter().any(|element| {
-        matches!(element, DslChainElement::Call(call) if matches!(call.name.as_str(), "read" | "read3d"))
-    }) {
+    if chain.calls.len() > 1
+        && chain.calls.iter().any(|element| {
+            matches!(element, DslChainElement::Subchain(_))
+                || matches!(element, DslChainElement::Call(call) if matches!(call.name.as_str(), "read" | "read3d"))
+        })
+    {
         return Err(DslError::new(
             format!("S001: Chain for argument '{parameter}' in {effect}() may contain only effect calls"),
             &chain.loc,
