@@ -1099,3 +1099,46 @@ fn renderer_preserves_pixels_for_default_height_textures() {
     let parallax = pixels(&program("parallax()"));
     assert_eq!(pixels(&program("parallax(heightTex: use(p))")), parallax);
 }
+
+#[test]
+fn lighting_explicit_height_tex() {
+    // `heightTex: read(o1)` must survive compilation as a surface binding on the
+    // lighting step itself, and the renderer must sample that surface. The
+    // default `heightTex` is the chain input, so the two renders must differ.
+    use noisemaker_cpu::{RenderStep, SurfaceBinding, compile_dsl};
+
+    let mut renderer = CpuRenderer::new().unwrap();
+    let explicit_source = "search synth, filter\n\
+         noise(seed: 9).write(o1)\n\
+         noise().lighting(heightTex: read(o1)).write(o0)";
+    let plan = compile_dsl(explicit_source, "<test>").unwrap();
+    let binding = plan
+        .chains
+        .iter()
+        .flat_map(|chain| chain.steps.iter())
+        .find_map(|step| match step {
+            RenderStep::Effect {
+                effect_id,
+                surface_params,
+                ..
+            } if effect_id == "filter/lighting" => surface_params.get("heightTex"),
+            _ => None,
+        })
+        .expect("lighting step carries a heightTex binding");
+    assert_eq!(binding, &SurfaceBinding::Surface("o1".to_string()));
+
+    let explicit = renderer.render_plan(plan, &options()).unwrap();
+    let default = renderer
+        .render(
+            "search synth, filter\n\
+             noise(seed: 9).write(o1)\n\
+             noise().lighting().write(o0)",
+            &options(),
+        )
+        .unwrap();
+    assert_ne!(
+        explicit.surface.to_rgba8(),
+        default.surface.to_rgba8(),
+        "an explicit heightTex surface must change lighting output"
+    );
+}
