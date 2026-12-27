@@ -663,16 +663,6 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
         Ok(())
     };
     if let DslValue::Chain(chain) = &binding.value {
-        if let Some(DslChainElement::Call(first)) = chain.calls.first() {
-            if call_definition(first, scope).is_some_and(is_starter_effect) {
-                scope.diagnostics.push(DslDiagnostic {
-                    code: "S006".into(),
-                    severity: "error".into(),
-                    message: format!("S006: Starter chain missing write() call: '{}'", first.name),
-                    loc: first.loc.clone(),
-                });
-            }
-        }
         for element in &chain.calls {
             // The validator checks effect calls. Part uses and value nodes
             // can draw their own arguments, even when held in a chain.
@@ -1026,9 +1016,15 @@ fn compile_chain(
         match bound {
             Some(Binding::Alias(alias)) => call.name = alias,
             Some(Binding::Chain(chosen)) => {
+                // A saved chain is not an effect: `a()` where `a` holds a
+                // multi-call chain is an unknown effect. `S001: Unknown
+                // effect` is this engine's text; the pinned CPU validator
+                // a9f7c28 refuses the same source with `Binding "a" is not
+                // callable` and no code. Only a single stored call can stand
+                // in for one effect call.
                 let [DslChainElement::Call(stored)] = chosen.chain.calls.as_slice() else {
                     return Err(DslError::new(
-                        "A compound chain cannot be called as one effect",
+                        format!("S001: Unknown effect: '{}'", call.name),
                         &call.loc,
                     ));
                 };
@@ -1463,7 +1459,7 @@ fn compile_chain(
         }
         if starts_with_generator {
             return Err(DslError::new(
-                "Generator chain must end with write(oN)",
+                "S006: Generator chain must end with write(oN)",
                 &chain.loc,
             ));
         }

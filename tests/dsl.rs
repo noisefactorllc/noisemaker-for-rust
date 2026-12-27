@@ -2876,7 +2876,7 @@ fn reject_subchain_passed_as_effect_argument() {
 
 #[test]
 fn unwritten_source_chain_reports_s006_but_filter_led_chain_compiles() {
-    let source = "search synth,filter\nlet p = noise().blur()\nnoise().write(o0)\n";
+    let source = "search synth,filter\nnoise().blur()\nnoise().write(o0)\n";
     let error = compile_dsl(source, "starter").unwrap_err();
     assert!(
         error.message.starts_with("S006"),
@@ -2888,6 +2888,89 @@ fn unwritten_source_chain_reports_s006_but_filter_led_chain_compiles() {
         compile_dsl(filter_led, "starter").is_ok(),
         "a filter-led held chain needs no write()"
     );
+}
+
+fn seed_of(step: &RenderStep) -> Option<i32> {
+    match step {
+        RenderStep::Effect { params, .. } => match params.get("seed") {
+            Some(ParamValue::Int(seed)) => Some(*seed),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn collect_seeds(steps: &[RenderStep], out: &mut Vec<i32>) {
+    for step in steps {
+        if let Some(seed) = seed_of(step) {
+            out.push(seed);
+        }
+        if let RenderStep::Effect { inline_chains, .. } = step {
+            for inline in inline_chains {
+                collect_seeds(&inline.chain.steps, out);
+            }
+        }
+    }
+}
+
+#[test]
+fn saved_generator_chain_declares_seeds_before_its_later_use() {
+    let head = "search synth, filter, mixer\nseed 7\n";
+    let source = format!("{head}let a = noise().blur()\nnoise().write(o0)\nrender(o0)\n");
+    let plan = compile_dsl(&source, "saved").unwrap();
+    let mut seeds = Vec::new();
+    collect_seeds(&plan.chains[0].steps, &mut seeds);
+    assert_eq!(
+        seeds,
+        vec![22],
+        "one noise seed for the declaration: {seeds:?}"
+    );
+}
+
+#[test]
+fn saved_chain_captures_its_seed_and_feeds_a_later_blend() {
+    let head = "search synth, filter, mixer\nseed 7\n";
+    let source = format!(
+        "{head}let a = noise().blur()\nnoise().blendMode(blendTex: a).write(o0)\nrender(o0)\n"
+    );
+    let plan = compile_dsl(&source, "blend").unwrap();
+    let steps = &plan.chains[0].steps;
+    let RenderStep::Effect {
+        params,
+        inline_chains,
+        ..
+    } = &steps[1]
+    else {
+        panic!("expected the blend step: {steps:#?}");
+    };
+    assert!(
+        inline_chains.len() == 1,
+        "captured chain: {inline_chains:#?}"
+    );
+    let mut captured = Vec::new();
+    collect_seeds(&inline_chains[0].chain.steps, &mut captured);
+    assert_eq!(captured, vec![96], "captured noise seed: {captured:?}");
+    assert_eq!(
+        inline_chains[0].chain.steps.len(),
+        2,
+        "captured noise and blur: {:#?}",
+        inline_chains[0].chain
+    );
+    assert!(
+        params.get("blendTex").is_none(),
+        "the texture is inlined, not a scalar param: {params:?}"
+    );
+    assert_eq!(steps.len(), 3, "noise, blendMode, write: {steps:#?}");
+    assert_eq!(seed_of(&steps[0]), Some(22), "outer noise seed");
+}
+
+#[test]
+fn a_saved_chain_is_not_callable_as_one_effect() {
+    let source =
+        "search synth, filter, mixer\nseed 7\nlet a = noise().blur()\na().write(o0)\nrender(o0)\n";
+    let error = compile_dsl(source, "call").unwrap_err();
+    assert_eq!(error.message, "S001: Unknown effect: 'a'");
+    assert_eq!((error.line, error.column), (4, 1), "{}", error.message);
 }
 
 #[test]
