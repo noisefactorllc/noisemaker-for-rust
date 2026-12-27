@@ -908,9 +908,9 @@ fn renderer_chain_arguments_render_like_their_textual_expansions() {
             "search synth, filter, mixer\nnoise(seed: 1).write(o1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n",
             "search synth, filter, mixer\nnoise(seed: 1).write(o1)\nread(o1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n",
         ),
-        // A subchain block inside a chain argument.
+        // A subchain can feed the mixer through an explicit write.
         (
-            "search synth, filter, mixer\nnoise(seed: 1).blendMode(tex: noise(seed: 2).subchain(name: \"x\") { .invert() }, mode: screen).write(o0)\nrender(o0)\n",
+            "search synth, filter, mixer\nnoise(seed: 2).subchain(name: \"x\") { .invert() }.write(o1)\nnoise(seed: 1).blendMode(blendTex: read(o1), mode: screen).write(o0)\nrender(o0)\n",
             "search synth, filter, mixer\nnoise(seed: 2).invert().write(o1)\nnoise(seed: 1).blendMode(tex: read(o1), mode: screen).write(o0)\nrender(o0)\n",
         ),
     ];
@@ -927,6 +927,23 @@ fn renderer_chain_arguments_render_like_their_textual_expansions() {
             .to_rgba8();
         assert_eq!(left, right, "{inline}");
     }
+}
+
+#[test]
+fn renderer_rejects_a_subchain_inside_a_chain_argument() {
+    let source = "search synth, filter, mixer\nnoise(seed: 1).blendMode(tex: noise(seed: 2).subchain(name: \"x\") { .invert() }, mode: screen).write(o0)\nrender(o0)\n";
+    let error = CpuRenderer::new()
+        .unwrap()
+        .render(source, &options())
+        .unwrap_err();
+    let RenderError::Dsl(error) = error else {
+        panic!("expected a DSL error, got {error:?}");
+    };
+    assert_eq!(
+        error.message,
+        "S001: Chain for argument 'blendTex' in blendMode() may contain only effect calls"
+    );
+    assert_eq!((error.line, error.column), (2, 31));
 }
 
 #[test]

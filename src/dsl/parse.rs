@@ -390,6 +390,7 @@ impl Parser {
             render: None,
             loc,
         };
+        while self.take_if(&[";"]) {}
         if self.at_directive("shaders") {
             self.parse_shaders_pragma(&program)?;
         }
@@ -440,18 +441,21 @@ impl Parser {
                 program.bindings.push(binding);
             } else if self.take_if(&["render"]) {
                 let start = self.tokens[self.current - 1].location();
-                if program.render.is_some() {
-                    return Err(DslError::new(
-                        "Program may only declare one render surface",
-                        &start,
-                    ));
-                }
                 self.consume("(", "Expected \"(\"")?;
                 let mut surface = self.parse_surface()?;
                 surface.loc = start;
                 self.consume(")", "Expected \")\"")?;
-                self.take_if(&[";"]);
                 program.render = Some(surface);
+                // Render is the final statement: only trailing semicolons may
+                // follow it. A second render is rejected by this same check.
+                while self.take_if(&[";"]) {}
+                if !self.at_end() {
+                    return Err(DslError::new(
+                        "Expected end of input",
+                        &self.peek(0).location(),
+                    ));
+                }
+                break;
             } else {
                 program.chains.push(self.parse_statement()?);
                 self.take_if(&[";"]);

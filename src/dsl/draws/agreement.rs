@@ -70,8 +70,32 @@ pub(super) fn observe(seed: u32, key: &str, u: u32) {
 fn check(program: &Value) -> Result<(), String> {
     let name = program["name"].as_str().unwrap();
     let source = program["dsl"].as_str().unwrap();
+    // These draw fixtures predate starter validation. Their plans still
+    // have to agree, and the public compiler must reject them with S006.
+    let missing_write = matches!(
+        name,
+        "part-unused-chain-let-shifts-names"
+            | "part-chain-let-with-random-use"
+            | "part-use-arg-unread-chain-let"
+            | "part-chain-let-name-in-use-arg"
+            | "part-chain-let-name-in-subchain"
+            | "part-chain-let-name-in-array"
+            | "GAP-051-compound-effect-let-as-texture"
+            | "GAP-051-copy-let-with-use-as-texture"
+    );
+    if missing_write {
+        match compile_dsl(source, name) {
+            Err(error) if error.message.starts_with("S006:") => {}
+            Err(error) => return Err(format!("expected S006, got {error}")),
+            Ok(_) => return Err("expected a missing write error".into()),
+        }
+    }
     TRACE.set(Some(Vec::new()));
-    let compiled = compile_dsl(source, name);
+    let compiled = if missing_write {
+        super::super::compile::compile_plan(source, name)
+    } else {
+        compile_dsl(source, name)
+    };
     let mut draws = TRACE.take().unwrap();
     let plan = compiled.map_err(|e| e.message)?;
     let mut expected: Vec<Draw> = program["draws"]

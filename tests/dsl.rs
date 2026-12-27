@@ -768,7 +768,7 @@ fn parser_preserves_search_order_render_namespace_and_optional_semicolons() {
         "dup.dsl",
     )
     .unwrap_err();
-    assert!(error.message.contains("only declare one render"));
+    assert_eq!(error.message, "Expected end of input");
     let late_search = parse_dsl("solid().write(o0); search synth", "late-search.dsl").unwrap_err();
     assert_eq!((late_search.line, late_search.column), (1, 20));
     assert!(
@@ -3000,4 +3000,67 @@ fn picked_names_distinguish_state_and_surface_references_from_unknown_names() {
 fn picked_volume_and_geometry_stay_callable_by_read3d() {
     let source = "search synth, synth3d, filter, mixer\nlet k = pick(vol1, vol1)\nlet g = pick(geo1, geo1)\nnoise3d().write3d(vol1, geo1)\nread3d(k, g).write3d(vol2, geo2)\nnoise().write(o0)\n";
     compile_dsl(source, "volume").unwrap();
+}
+
+#[test]
+fn render_ends_the_program_after_empty_separators() {
+    let prefix = "search synth\nnoise().write(o0)\nrender(o0);;\n";
+    parse_dsl(prefix, "end").unwrap();
+    for suffix in [
+        "let k = 1",
+        "part p { .invert() }",
+        "noise().write(o1)",
+        "render(o0)",
+    ] {
+        let source = format!("{prefix}{suffix}");
+        let error = parse_dsl(&source, "end").unwrap_err();
+        assert!(
+            error.message.contains("Expected end of input"),
+            "{suffix}: {error}"
+        );
+        assert_eq!((error.line, error.column), (4, 1), "{suffix}: {error}");
+    }
+}
+
+#[test]
+fn parser_skips_leading_separators_before_search_and_keeps_order() {
+    for separator in [";", ";;"] {
+        let source =
+            format!("{separator}\nsearch synth, filter\nnoise().blur().write(o0)\nrender(o0)\n");
+        let ast = parse_dsl(&source, "prefix").unwrap();
+        assert_eq!(ast.search, ["synth", "filter"], "{separator:?}");
+        assert_eq!(ast.render.as_ref().unwrap().name, "o0", "{separator:?}");
+    }
+}
+
+#[test]
+fn held_value_nodes_do_not_hide_random_effect_tails() {
+    for head in [
+        "osc(type: sine, min: rand(0, 1))",
+        "midi(channel: rand())",
+        "audio(min: rand())",
+    ] {
+        let source = format!(
+            "search synth, filter\nseed 3\nlet c = {head}.tint()\nnoise().write(o0)\nrender(o0)"
+        );
+        compile_dsl(&source, "value").unwrap();
+        let invalid = source.replace(".tint()", ".tint(alpha: rand())");
+        let error = compile_dsl(&invalid, "value").unwrap_err();
+        assert!(error.message.starts_with("S013"), "{head}: {error}");
+    }
+}
+
+#[test]
+fn held_part_arguments_are_not_effect_arguments() {
+    let prefix = "search synth, filter\nseed 3\npart p {\nlet a = 1\n.tint(alpha: a)\n}\n";
+    for chain in ["use(p, a: rand(0, 1)).tint()", "tint().use(p, a: rand())"] {
+        let source =
+            format!("{prefix}let t = {chain}\nnoise().tint(alpha: rand()).write(o0)\nrender(o0)");
+        compile_dsl(&source, "use").unwrap();
+        let invalid = source
+            .replace(".tint()", ".tint(alpha: rand())")
+            .replace("= tint()", "= tint(alpha: rand())");
+        let error = compile_dsl(&invalid, "use").unwrap_err();
+        assert!(error.message.starts_with("S013"), "{chain}: {error}");
+    }
 }

@@ -277,7 +277,7 @@ impl CompileScope {
     }
 }
 
-pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslError> {
+pub(super) fn compile_plan(source: &str, source_name: &str) -> Result<RenderPlan, DslError> {
     let ast = parse_dsl(source, source_name)?;
     if ast.search.is_empty() {
         return Err(DslError::new("Missing required search directive", &ast.loc));
@@ -353,16 +353,6 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
                 &ast.loc,
             )
         })?;
-    // Upstream stops the program when a diagnostic has error severity
-    // (runtime/compiler.js: `ERR_COMPILATION_FAILED`), so a value the
-    // validator could not use cannot reach the renderer.
-    if let Some(error) = scope
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.severity == "error")
-    {
-        return Err(DslError::new(error.message.clone(), &error.loc));
-    }
     let (element_keys, media_steps) = assign_plan_media_steps(&mut chains, catalog);
     Ok(RenderPlan {
         control_flow: scope.control_flow,
@@ -376,6 +366,21 @@ pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslErr
         render_surface,
         ast,
     })
+}
+
+pub fn compile_dsl(source: &str, source_name: &str) -> Result<RenderPlan, DslError> {
+    let plan = compile_plan(source, source_name)?;
+    // Upstream stops the program when a diagnostic has error severity
+    // (runtime/compiler.js: `ERR_COMPILATION_FAILED`), so a value the
+    // validator could not use cannot reach the renderer.
+    if let Some(error) = plan
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.severity == "error")
+    {
+        return Err(DslError::new(error.message.clone(), &error.loc));
+    }
+    Ok(plan)
 }
 
 fn assign_plan_media_steps(
@@ -660,15 +665,21 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
     if let DslValue::Chain(chain) = &binding.value {
         if let Some(DslChainElement::Call(first)) = chain.calls.first() {
             if call_definition(first, scope).is_some_and(is_starter_effect) {
-                return Err(DslError::new(
-                    "S006: Starter chain missing write() call",
-                    &first.loc,
-                ));
+                scope.diagnostics.push(DslDiagnostic {
+                    code: "S006".into(),
+                    severity: "error".into(),
+                    message: format!("S006: Starter chain missing write() call: '{}'", first.name),
+                    loc: first.loc.clone(),
+                });
             }
         }
         for element in &chain.calls {
+            // The validator checks effect calls. Part uses and value nodes
+            // can draw their own arguments, even when held in a chain.
             if let DslChainElement::Call(call) = element {
-                check_held(call)?;
+                if !matches!(call.name.as_str(), "use" | "osc" | "midi" | "audio") {
+                    check_held(call)?;
+                }
             }
         }
         let stored = held::chain(chain, scope, Some(&binding.name))?;
@@ -762,8 +773,6 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
     Ok(())
 }
 
-// An effect alias declares when the name resolves in the search namespaces, as
-// upstream's registry lookup does.
 // The parser keeps these surface references and state values as identifiers.
 fn valid_pick_reference(name: &str) -> bool {
     let prefix = name.trim_end_matches(|ch: char| ch.is_ascii_digit());
@@ -779,6 +788,8 @@ fn valid_pick_reference(name: &str) -> bool {
             ))
 }
 
+// An effect alias declares when the name resolves in the search namespaces, as
+// upstream's registry lookup does.
 fn resolvable_effect(scope: &CompileScope, name: &str) -> bool {
     scope.search.iter().any(|namespace| {
         scope
