@@ -241,6 +241,10 @@ struct CompileScope {
     names: draws::Names,
     parts: parts::Parts,
     expanding: BTreeSet<String>,
+    // Saved chain bindings whose expansion is in progress. Reentry is detected
+    // by identity of the captured chain, so shadowing or alias copies of the
+    // same binding still report the cycle without a depth cap.
+    expanding_chains: Vec<std::rc::Rc<held::Captures>>,
     saved: Vec<std::rc::Rc<held::Captures>>,
     value_key: Option<String>,
     search: Vec<String>,
@@ -300,6 +304,7 @@ pub(super) fn compile_plan(source: &str, source_name: &str) -> Result<RenderPlan
         names: draws::Names::for_program(&ast),
         parts: parts::Parts::new(&ast.parts)?,
         expanding: BTreeSet::new(),
+        expanding_chains: Vec::new(),
         saved: Vec::new(),
         value_key: None,
         search: ast.search.clone(),
@@ -1012,6 +1017,7 @@ fn compile_chain(
         };
         let mut held_key = scope.saved_key(&call);
         let saved_depth = scope.saved.len();
+        let expanding_depth = scope.expanding_chains.len();
         let mut value_binding_call = false;
         match bound {
             Some(Binding::Alias(alias)) => call.name = alias,
@@ -1028,6 +1034,21 @@ fn compile_chain(
                         &call.loc,
                     ));
                 };
+                // A saved chain of one call can still hold itself as an
+                // argument (`let c = (blendMode(blendTex: noise().c()))`), which
+                // re-enters this same expansion. Identity of the captures names
+                // the binding, so an alias copy reports the cycle too.
+                if scope
+                    .expanding_chains
+                    .iter()
+                    .any(|active| std::rc::Rc::ptr_eq(active, &chosen.saved))
+                {
+                    return Err(DslError::new(
+                        format!("Circular effect binding '{}'", call.name),
+                        &call.loc,
+                    ));
+                }
+                scope.expanding_chains.push(chosen.saved.clone());
                 scope.saved.push(chosen.saved);
                 call = merge_partial(stored, &call)?;
                 if let Some(def) = call_definition(&call, scope) {
@@ -1050,6 +1071,22 @@ fn compile_chain(
                         key.at_call(&call, scope)
                     }
                 });
+                // A saved effect that refers to itself re-enters its own
+                // expansion: `let c = blendMode(blendTex: noise().c())`. The
+                // captures identify the binding, so a copy or a shadowing let
+                // of the same declaration still reports the cycle instead of
+                // recursing until the stack overflows.
+                if scope
+                    .expanding_chains
+                    .iter()
+                    .any(|active| std::rc::Rc::ptr_eq(active, &partial.saved))
+                {
+                    return Err(DslError::new(
+                        format!("Circular effect binding '{}'", call.name),
+                        &call.loc,
+                    ));
+                }
+                scope.expanding_chains.push(partial.saved.clone());
                 scope.saved.push(partial.saved);
                 call = merge_partial(&partial.call, &call)?;
             }
@@ -1145,6 +1182,7 @@ fn compile_chain(
         }
         let resolved = resolve_args(&call.args, scope, definition, key.as_deref(), origin);
         scope.saved.truncate(saved_depth);
+        scope.expanding_chains.truncate(expanding_depth);
         scope.seed = enclosing_seed;
         let inline_chains = scope.pending.take().unwrap_or_default();
         scope.pending = outer_pending;
