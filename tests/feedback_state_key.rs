@@ -1,4 +1,4 @@
-use noisemaker_cpu::{compile_dsl, ElementKey, RenderPlan, RenderStep};
+use noisemaker_cpu::{ElementKey, RenderPlan, RenderStep, compile_dsl};
 
 fn hero_key() -> ElementKey {
     ElementKey {
@@ -55,8 +55,9 @@ fn feedback_id_survives_inserted_step_ahead_of_it() {
             ),
         ]
     );
+    let moved = effects(&plan_b);
     assert_eq!(
-        effects(&plan_b),
+        moved,
         vec![
             ("synth/noise", None, None),
             ("synth/noise", None, None),
@@ -67,18 +68,28 @@ fn feedback_id_survives_inserted_step_ahead_of_it() {
             ),
         ]
     );
-    // The hero key stays distinct from every other element's key.
-    for key in effects(&plan_b)
-        .into_iter()
-        .filter(|(_, id, _)| *id != Some("hero"))
-        .filter_map(|(_, _, key)| key)
-    {
-        assert_ne!(key, "id_hero@filter.feedback");
-    }
     // The inserted statement and its chain alias take physical slots too, so
     // the hero step's index shifts from 1 to 3 while its state key does not.
     assert_eq!(hero_step_indices(&plan_a), vec![1]);
     assert_eq!(hero_step_indices(&plan_b), vec![3]);
+
+    let source_other = source_b.replace("_id: \"hero\"", "_id: \"other\"");
+    let plan_other = compile_dsl(&source_other, "<test>").expect("compile source_other");
+    assert!(
+        plan_other.diagnostics.is_empty(),
+        "{:?}",
+        plan_other.diagnostics
+    );
+    let other = effects(&plan_other);
+    assert_eq!(
+        other[2],
+        (
+            "filter/feedback",
+            Some("other"),
+            Some("id_other@filter.feedback")
+        )
+    );
+    assert_ne!(other[2].2, moved[2].2);
 }
 
 // The feedback step occupies a different physical slot once the unrelated
