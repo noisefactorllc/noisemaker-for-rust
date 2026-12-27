@@ -899,6 +899,73 @@ fn dsl_2x_rounds_and_clamps_finite_int_literals_on_real_noise_and_preserves_1x_a
 }
 
 #[test]
+fn dsl_2x_half_step_int_refusal_precedes_clamp_and_negative_half_step_stays_bounded() {
+    // A half-step magnitude below 2^24 still round-trips to 2^24, so the S016
+    // refusal must run on the authored value before octaves' [1, 8] clamp.
+    // Clamping first would reduce it to 8 and let the program compile.
+    let error = compile_dsl(
+        "search synth\nnoise(octaves: 16777215.5).write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect_err("expected an S016 refusal for the positive half-step");
+    assert!(
+        error.message.contains(
+            "Integer parameter 'octaves' in noise() must round to an exact integer within |value| < 16777216"
+        ),
+        "expected an S016 refusal: {}",
+        error.message
+    );
+    // The refused value is the authored half-step, not a clamped one.
+    assert!(
+        error.message.ends_with("(got 16777215.5)"),
+        "refusal must precede the clamp: {}",
+        error.message
+    );
+
+    // The negative half-step stays below the limit and rounds toward positive
+    // infinity to -16777215, which the bound then clamps without a precision
+    // failure.
+    assert_eq!(math_round(-16777215.5), -16777215.0);
+    let plan = compile_dsl(
+        "search synth\nnoise(octaves: -16777215.5).write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect("negative half-step must compile as a bounded value");
+    let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+        panic!("expected effect step");
+    };
+    assert_eq!(params["octaves"], ParamValue::Int(1));
+    assert!(
+        plan.diagnostics.iter().all(|d| d.severity != "error"),
+        "negative half-step must not fail compilation: {:?}",
+        plan.diagnostics
+    );
+    assert_eq!(plan.diagnostics.len(), 1, "{:?}", plan.diagnostics);
+    assert_eq!(plan.diagnostics[0].code, "S002");
+    assert_eq!(plan.diagnostics[0].severity, "warning");
+    assert_eq!(
+        plan.diagnostics[0].message,
+        "Argument out of range for 'octaves' in noise() (got -16777215, clamped to 1)"
+    );
+
+    // Just below the boundary the rounded value stays representable, so the
+    // same statement clamps instead of refusing: the failure is specific to
+    // the half-step that rounds onto 2^24, not to all large magnitudes.
+    let clamped = compile_dsl(
+        "search synth\nnoise(octaves: 16777215.4).write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect("a magnitude that rounds below 2^24 must clamp, not refuse");
+    let RenderStep::Effect { params, .. } = &clamped.chains[0].steps[0] else {
+        panic!("expected effect step");
+    };
+    assert_eq!(params["octaves"], ParamValue::Int(8));
+    assert_eq!(clamped.diagnostics.len(), 1, "{:?}", clamped.diagnostics);
+    assert_eq!(clamped.diagnostics[0].code, "S002");
+    assert_eq!(clamped.diagnostics[0].severity, "warning");
+}
+
+#[test]
 fn non_pipeline_effects_compile_as_starters_and_inline_starters() {
     for (namespace, func, expected_id, first_surface) in [
         ("mixer", "mashup", "mixer/mashup", Some("baseTex")),
