@@ -16,6 +16,11 @@ pub(super) struct Captures {
     // the label of that callee. A later copy that resolves the callee to an
     // effect draws under this declaration rather than opening a new let key.
     declared: Option<(String, String)>,
+    // The declaration named the effect it calls (`let noise = noise()`), so it
+    // owns an element rather than aliasing the built-in name. A copy of it is
+    // that declaration's next element. Set by `partial()` from the declaration
+    // name and the callee it names; `copy()` never infers it from the binding.
+    self_named: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -204,15 +209,19 @@ pub(super) fn partial(
     // that name draws after it. A call that resolves to no effect definition
     // still counts when it copies a saved chain or partial call: expanding it
     // would otherwise reuse the source's index. Every declaration counts once.
-    let counts = call_definition(&resolved, scope).is_some()
-        || matches!(bound, Some(Binding::Chain(_) | Binding::Partial(_)));
+    let definition = call_definition(&resolved, scope);
+    // `let noise = noise()` names the effect it calls, so it owns an element
+    // and a copy of it is a second element. `let a = noise()` does not.
+    let self_named = definition.is_some() && resolved.name == name;
+    let counts =
+        definition.is_some() || matches!(bound, Some(Binding::Chain(_) | Binding::Partial(_)));
     // Only a resolved effect builds a key from the prefix, and it always counts.
     let prefix = if counts {
         scope.names.let_key(name, true)
     } else {
         String::new()
     };
-    let key = if let Some(def) = call_definition(&resolved, scope) {
+    let key = if let Some(def) = definition {
         let origin = if scope.legacy_1x {
             None
         } else {
@@ -258,6 +267,7 @@ pub(super) fn partial(
         saved.declared = Some((prefix, label));
     }
     saved.arguments(&own, scope, true)?;
+    saved.self_named = self_named;
     Ok(Binding::Partial(Partial {
         call: resolved,
         key,
@@ -346,6 +356,43 @@ pub(super) fn copy(
         // source element again.
         if let Some(redeclared) = rebound(held, &binding.name, scope)? {
             return Ok(Binding::Partial(redeclared));
+        }
+        // A declaration that named the effect it calls (`let noise = noise()`)
+        // owns the element it draws. A copy of it is a second element, and the
+        // engine numbers it as a fresh declaration at the copy site would be
+        // numbered: the copying name's own let prefix and the next occurrence of
+        // the operation. Reusing the source's key would draw the declaration
+        // again. A copy of a copy stays on that path, because the copy is itself
+        // a declaration of the same call under its own name. A declaration under
+        // another name (`let a = noise()`) owns no element, so its copy keeps
+        // the source's key.
+        if held.saved.self_named {
+            let mut call = held.call.clone();
+            if let Some(Binding::Alias(alias)) = scope.call_binding(&call) {
+                call.name = alias;
+            }
+            if let Some(def) = call_definition(&call, scope) {
+                let origin = if scope.legacy_1x {
+                    None
+                } else {
+                    draws::origin(&call, def)?
+                };
+                let operation = draws::operation(def, origin);
+                let label = element_id(&call)
+                    .map(|id| id.to_owned())
+                    .or_else(|| held.key.as_ref().map(|key| key.own_name.clone()));
+                if let Some(label) = label {
+                    let prefix = scope.names.let_key(&binding.name, true);
+                    let mut copied = held.clone();
+                    copied.call = call;
+                    copied.key = Some(PartialKey {
+                        prefix: format!("{prefix}/{operation}"),
+                        own_name: label,
+                    });
+                    Rc::make_mut(&mut copied.saved).self_named = true;
+                    return Ok(Binding::Partial(copied));
+                }
+            }
         }
         scope.names.let_key(&binding.name, true);
     }
