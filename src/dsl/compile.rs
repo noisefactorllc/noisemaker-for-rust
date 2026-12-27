@@ -241,10 +241,13 @@ struct CompileScope {
     names: draws::Names,
     parts: parts::Parts,
     expanding: BTreeSet<String>,
-    // Saved chain bindings whose expansion is in progress. Reentry is detected
-    // by identity of the captured chain, so shadowing or alias copies of the
-    // same binding still report the cycle without a depth cap.
-    expanding_chains: Vec<std::rc::Rc<held::Captures>>,
+    // Source index of each chain argument whose expansion is open, while its
+    // arguments resolve. The same argument node reopened here is a cycle; a
+    // saved chain used again after its own expansion closed is not.
+    open_chains: Vec<usize>,
+    // Binding whose arguments are resolving. Names a cycle the guard finds on
+    // a reopened argument, since that argument belongs to this expansion.
+    expanding_names: Vec<String>,
     saved: Vec<std::rc::Rc<held::Captures>>,
     value_key: Option<String>,
     search: Vec<String>,
@@ -265,7 +268,30 @@ struct CompileScope {
 
 impl CompileScope {
     fn compile_inline_chain(&mut self, chain: &DslChain) -> Result<Evaluated, DslError> {
-        let compiled = compile_chain(chain, self, true)?;
+        // A chain argument that is still open cannot be its own argument. The
+        // guard watches the source node, so it pops as soon as that argument
+        // closes and does not refuse a later reuse of the same saved binding.
+        if self.open_chains.contains(&chain.loc.index) {
+            let name = self.expanding_names.last().cloned().unwrap_or_else(|| {
+                chain
+                    .calls
+                    .iter()
+                    .rev()
+                    .find_map(|element| match element {
+                        DslChainElement::Call(call) => Some(call.name.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+            });
+            return Err(DslError::new(
+                format!("Circular effect binding '{name}'"),
+                &chain.loc,
+            ));
+        }
+        self.open_chains.push(chain.loc.index);
+        let compiled = compile_chain(chain, self, true);
+        self.open_chains.pop();
+        let compiled = compiled?;
         let surface = format!("inline:{}", self.inline_count);
         self.inline_count += 1;
         let name = surface.clone();
@@ -304,7 +330,8 @@ pub(super) fn compile_plan(source: &str, source_name: &str) -> Result<RenderPlan
         names: draws::Names::for_program(&ast),
         parts: parts::Parts::new(&ast.parts)?,
         expanding: BTreeSet::new(),
-        expanding_chains: Vec::new(),
+        open_chains: Vec::new(),
+        expanding_names: Vec::new(),
         saved: Vec::new(),
         value_key: None,
         search: ast.search.clone(),
@@ -1017,7 +1044,6 @@ fn compile_chain(
         };
         let mut held_key = scope.saved_key(&call);
         let saved_depth = scope.saved.len();
-        let expanding_depth = scope.expanding_chains.len();
         let mut value_binding_call = false;
         match bound {
             Some(Binding::Alias(alias)) => call.name = alias,
@@ -1036,19 +1062,9 @@ fn compile_chain(
                 };
                 // A saved chain of one call can still hold itself as an
                 // argument (`let c = (blendMode(blendTex: noise().c()))`), which
-                // re-enters this same expansion. Identity of the captures names
-                // the binding, so an alias copy reports the cycle too.
-                if scope
-                    .expanding_chains
-                    .iter()
-                    .any(|active| std::rc::Rc::ptr_eq(active, &chosen.saved))
-                {
-                    return Err(DslError::new(
-                        format!("Circular effect binding '{}'", call.name),
-                        &call.loc,
-                    ));
-                }
-                scope.expanding_chains.push(chosen.saved.clone());
+                // re-enters this same expansion. The open-argument guard in
+                // `compile_inline_chain` catches that reentry.
+                scope.expanding_names.push(call.name.clone());
                 scope.saved.push(chosen.saved);
                 call = merge_partial(stored, &call)?;
                 if let Some(def) = call_definition(&call, scope) {
@@ -1073,20 +1089,10 @@ fn compile_chain(
                 });
                 // A saved effect that refers to itself re-enters its own
                 // expansion: `let c = blendMode(blendTex: noise().c())`. The
-                // captures identify the binding, so a copy or a shadowing let
-                // of the same declaration still reports the cycle instead of
-                // recursing until the stack overflows.
-                if scope
-                    .expanding_chains
-                    .iter()
-                    .any(|active| std::rc::Rc::ptr_eq(active, &partial.saved))
-                {
-                    return Err(DslError::new(
-                        format!("Circular effect binding '{}'", call.name),
-                        &call.loc,
-                    ));
-                }
-                scope.expanding_chains.push(partial.saved.clone());
+                // open-argument guard in `compile_inline_chain` catches the
+                // reentry at the repeated argument, including through a copy or
+                // a shadowing let of the same declaration.
+                scope.expanding_names.push(call.name.clone());
                 scope.saved.push(partial.saved);
                 call = merge_partial(&partial.call, &call)?;
             }
@@ -1182,7 +1188,7 @@ fn compile_chain(
         }
         let resolved = resolve_args(&call.args, scope, definition, key.as_deref(), origin);
         scope.saved.truncate(saved_depth);
-        scope.expanding_chains.truncate(expanding_depth);
+        scope.expanding_names.truncate(saved_depth);
         scope.seed = enclosing_seed;
         let inline_chains = scope.pending.take().unwrap_or_default();
         scope.pending = outer_pending;

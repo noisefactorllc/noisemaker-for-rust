@@ -39,6 +39,68 @@ fn assert_unknown_effect(body: &str, name: &str) {
     );
 }
 
+// The same saved texture used twice, the second time inside the argument that
+// overrides its own blendTex. `m` is not inside itself: the inner `m` resolves
+// its arguments from the declaration, and both uses close before the next
+// opens. This program is accepted by the engine and must stay accepted.
+#[test]
+fn a_saved_texture_may_be_reused_inside_a_nested_argument() {
+    let plan = compile(
+        "let m = blendMode(blendTex: noise())\nnoise().m(blendTex: noise().m()).write(o0)\nrender(o0)",
+    )
+    .expect("reusing a saved texture in a nested argument is not a cycle");
+    assert!(
+        plan.diagnostics.is_empty(),
+        "unexpected diagnostics {:?}",
+        plan.diagnostics
+    );
+    let outside = plan
+        .chains
+        .iter()
+        .flat_map(|chain| &chain.steps)
+        .find_map(|step| match step {
+            RenderStep::Effect {
+                effect_id,
+                inline_chains,
+                ..
+            } if effect_id == "mixer/blendMode" => Some(inline_chains),
+            _ => None,
+        })
+        .expect("the call-site blendMode");
+    assert_eq!(outside.len(), 1, "blendTex holds one chain");
+    let inner = &outside[0].chain.steps;
+    let RenderStep::Effect {
+        effect_id: first, ..
+    } = &inner[0]
+    else {
+        panic!("expected the argument to begin with a generator");
+    };
+    assert_eq!(first, "synth/noise");
+    let RenderStep::Effect {
+        effect_id: reused,
+        inline_chains: reused_args,
+        ..
+    } = &inner[1]
+    else {
+        panic!("the saved mixer must expand inside the argument");
+    };
+    assert_eq!(reused, "mixer/blendMode");
+    let RenderStep::Effect {
+        effect_id: producer,
+        params,
+        ..
+    } = &reused_args[0].chain.steps[0]
+    else {
+        panic!("expected the saved blendTex producer");
+    };
+    assert_eq!(producer, "synth/noise");
+    assert_eq!(
+        params["octaves"],
+        ParamValue::Int(2),
+        "the inner reuse keeps the saved argument: {params:?}"
+    );
+}
+
 #[test]
 fn a_saved_texture_that_contains_itself_reports_a_cycle() {
     assert_cycle(
