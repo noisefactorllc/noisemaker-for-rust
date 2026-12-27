@@ -4150,4 +4150,201 @@ mod tests {
         };
         assert_eq!(effect_id, "synth/noise", "first declaration effect id");
     }
+
+    // The eight output surfaces a program can write are independent channels:
+    // writing o0..o7 in one program keeps one stored surface per name, and each
+    // channel reads back exactly what that channel's own chain wrote.
+    fn multi_output_base() -> String {
+        const COLORS: [&str; 8] = [
+            "#ff0000", "#00ff00", "#0000ff", "#ffffff", "#000000", "#ffff00", "#00ffff", "#ff00ff",
+        ];
+        let mut source = String::from("search synth\n");
+        for (index, color) in COLORS.iter().enumerate() {
+            source.push_str(&format!("solid(color: {color}).write(o{index})\n"));
+        }
+        source
+    }
+
+    fn channel_pixels(source: &str) -> Vec<u8> {
+        let options = crate::renderer::RenderOptions {
+            width: 2,
+            height: 1,
+            seed: 3,
+            ..crate::renderer::RenderOptions::default()
+        };
+        let mut renderer = crate::renderer::CpuRenderer::new().expect("renderer");
+        renderer
+            .render(source, &options)
+            .unwrap_or_else(|error| panic!("render failed: {error:?}"))
+            .surface
+            .to_rgba8()
+    }
+
+    fn write_surfaces(plan: &RenderPlan) -> Vec<String> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .filter_map(|step| match step {
+                RenderStep::Write { surface, .. } => Some(surface.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn read_surfaces(plan: &RenderPlan) -> Vec<String> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .filter_map(|step| match step {
+                RenderStep::Read { surface, .. } => Some(surface.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn step_shape(plan: &RenderPlan) -> Vec<Vec<String>> {
+        plan.chains
+            .iter()
+            .map(|chain| {
+                chain
+                    .steps
+                    .iter()
+                    .map(|step| match step {
+                        RenderStep::Effect { effect_id, .. } => format!("effect:{effect_id}"),
+                        RenderStep::Write { surface, .. } => format!("write:{surface}"),
+                        RenderStep::Read { surface, .. } => format!("read:{surface}"),
+                        other => format!("{other:?}"),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn multi_output_writes_to_o0_through_o7_stay_isolated() {
+        const EXPECTED: [[u8; 4]; 8] = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 255, 255],
+            [0, 0, 0, 255],
+            [255, 255, 0, 255],
+            [0, 255, 255, 255],
+            [255, 0, 255, 255],
+        ];
+        let base = multi_output_base();
+        // Every channel paints a distinct colour, so a swapped or shared
+        // surface cannot pass by accident.
+        for left in 0..EXPECTED.len() {
+            for right in (left + 1)..EXPECTED.len() {
+                assert_ne!(EXPECTED[left], EXPECTED[right], "channels are not distinct");
+            }
+        }
+        let source = format!("{base}read(o7).write(o0)\nrender(o0)\n");
+        let plan = compile_dsl(&source, "multi-output").expect("multi-output program compiles");
+        assert!(
+            plan.diagnostics.is_empty(),
+            "unexpected diagnostics {:?}",
+            plan.diagnostics
+        );
+        let mut expected_writes: Vec<String> = (0..8).map(|index| format!("o{index}")).collect();
+        expected_writes.push("o0".into());
+        assert_eq!(
+            write_surfaces(&plan),
+            expected_writes,
+            "each write must name its own surface"
+        );
+        assert_eq!(
+            read_surfaces(&plan),
+            ["o7".to_string()],
+            "the cross-channel read must read the neighbouring surface"
+        );
+
+        // Reading a channel back into o0 renders exactly that channel's pixels,
+        // so a clobber by any neighbouring write shows up as another colour.
+        for (index, expected) in EXPECTED.iter().enumerate() {
+            let read_back = format!("{base}read(o{index}).write(o0)\nrender(o0)\n");
+            let pixels = channel_pixels(&read_back);
+            assert_eq!(pixels.len(), 2 * 4, "o{index}: unexpected pixel count");
+            for (slot, pixel) in pixels.chunks_exact(4).enumerate() {
+                assert_eq!(
+                    pixel, expected,
+                    "o{index} pixel {slot} is {pixel:?}, expected {expected:?}"
+                );
+                assert_ne!(
+                    pixel,
+                    EXPECTED[(index + 1) % 8],
+                    "o{index} holds the neighbouring channel's value"
+                );
+            }
+        }
+
+        // The rendered surface follows the last write to o0, not the first.
+        let rendered = channel_pixels(&source);
+        for pixel in rendered.chunks_exact(4) {
+            assert_eq!(pixel, EXPECTED[7], "render(o0) is {pixel:?}, expected o7");
+        }
+    }
+
+    // A `let` that is never used still holds an earlier value; compiling it must
+    // not rebind or shift the live chain's own output surfaces.
+    #[test]
+    fn unused_saved_chain_with_an_earlier_value_keeps_live_output_bindings() {
+        const LIVE: &str =
+            "noise(seed: 5).write(o0)\nsolid(color: #00ff00).write(o1)\nrender(o1)\n";
+        let control = format!("search synth, filter\nseed 7\n{LIVE}");
+        let with_unused = format!(
+            "search synth, filter\nseed 7\nlet saved = noise(seed: 64)\n\
+             let chain = noise(seed: 64).blur()\nlet k = 4\n{LIVE}"
+        );
+
+        let control_plan = compile_dsl(&control, "control").expect("control compiles");
+        let unused_plan = compile_dsl(&with_unused, "unused").expect("unused let compiles");
+        // The unused saves must be recorded as declarations, not dropped from
+        // the AST, so the test would notice a parse-level loss too.
+        assert_eq!(
+            unused_plan
+                .ast
+                .bindings
+                .iter()
+                .map(|binding| binding.name.as_str())
+                .collect::<Vec<_>>(),
+            ["saved", "chain", "k"],
+            "unused saves must still be declared"
+        );
+        for (label, plan) in [("control", &control_plan), ("unused", &unused_plan)] {
+            assert!(
+                plan.diagnostics.is_empty(),
+                "{label}: unexpected diagnostics {:?}",
+                plan.diagnostics
+            );
+            assert_eq!(
+                write_surfaces(plan),
+                ["o0".to_string(), "o1".to_string()],
+                "{label}: live writes must keep their own surfaces"
+            );
+        }
+        assert_eq!(
+            step_shape(&unused_plan),
+            step_shape(&control_plan),
+            "the unused saves must not add or retarget steps"
+        );
+        assert_eq!(
+            channel_pixels(&with_unused),
+            channel_pixels(&control),
+            "unused saves changed the rendered pixels"
+        );
+
+        // Non-vacuity: the earlier value is real, so calling it would paint a
+        // different surface than the live o0 chain does.
+        let saved_used = "search synth, filter\nseed 7\nlet saved = noise(seed: 64)\n\
+                          saved().write(o0)\nsolid(color: #00ff00).write(o1)\nrender(o0)\n";
+        let live_o0 = "search synth, filter\nseed 7\nnoise(seed: 5).write(o0)\n\
+                       solid(color: #00ff00).write(o1)\nrender(o0)\n";
+        assert_ne!(
+            channel_pixels(saved_used),
+            channel_pixels(live_o0),
+            "the unused value is indistinguishable, so the check proves nothing"
+        );
+    }
 }
