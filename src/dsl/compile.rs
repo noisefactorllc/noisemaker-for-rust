@@ -1076,22 +1076,34 @@ fn compile_chain(
                 // a9f7c28 refuses the same source with `Binding "a" is not
                 // callable` and no code. Only a single stored call can stand
                 // in for one effect call.
-                let [DslChainElement::Call(stored)] = chosen.chain.calls.as_slice() else {
-                    return Err(DslError::new(
-                        format!("S001: Unknown effect: '{}'", call.name),
-                        &call.loc,
-                    ));
-                };
-                // A saved chain of one call can still hold itself as an
-                // argument (`let c = (blendMode(blendTex: noise().c()))`), which
-                // re-enters this same expansion. The open-argument guard in
-                // `compile_inline_chain` catches that reentry.
-                scope.expanding_names.push(call.name.clone());
-                scope.saved.push(chosen.saved);
-                call = merge_partial(stored, &call)?;
-                if let Some(def) = call_definition(&call, scope) {
-                    let op = draws::operation(def, draws::origin(&call, def)?);
-                    held_key = Some(scope.names.scoped(&format!("{op}@{}", call.name)));
+                match chosen.chain.calls.as_slice() {
+                    [DslChainElement::Call(stored)] => {
+                        // A saved chain of one call can still hold itself as an
+                        // argument (`let c = (blendMode(blendTex: noise().c()))`),
+                        // which re-enters this same expansion. The open-argument
+                        // guard in `compile_inline_chain` catches that reentry.
+                        scope.expanding_names.push(call.name.clone());
+                        scope.saved.push(chosen.saved);
+                        call = merge_partial(stored, &call)?;
+                        if let Some(def) = call_definition(&call, scope) {
+                            let op = draws::operation(def, draws::origin(&call, def)?);
+                            held_key = Some(scope.names.scoped(&format!("{op}@{}", call.name)));
+                        }
+                    }
+                    // A `let` may reuse a built-in effect's name for the chain
+                    // it stores (`let solid = noise().noise()`). The pinned
+                    // validator still resolves a direct call of that name to
+                    // the built-in effect, so the saved chain shadows the name
+                    // only where a chain is used as a value. The direct call
+                    // below resolves through the catalog; only a name that is
+                    // no effect at all stays unknown.
+                    _ if call_definition(&call, scope).is_none() => {
+                        return Err(DslError::new(
+                            format!("S001: Unknown effect: '{}'", call.name),
+                            &call.loc,
+                        ));
+                    }
+                    _ => {}
                 }
             }
             Some(Binding::Partial(partial)) => {
