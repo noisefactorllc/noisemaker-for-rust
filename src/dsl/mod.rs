@@ -17,6 +17,9 @@ mod unparse;
 #[cfg(test)]
 #[path = "unparse_tests.rs"]
 mod unparse_tests;
+#[cfg(test)]
+#[path = "write_read_surface_refs_2x_tests.rs"]
+mod write_read_surface_refs_2x_tests;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Location {
