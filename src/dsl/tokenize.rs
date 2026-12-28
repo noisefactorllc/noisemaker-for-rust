@@ -195,7 +195,9 @@ impl Scanner<'_> {
                 let lexeme = &self.source[start..self.index];
                 let value = lexeme
                     .parse::<f64>()
-                    .map_err(|_| DslError::new("Invalid number", &location))?;
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| DslError::new("Number out of range", &location))?;
                 self.push(
                     TokenKind::Number,
                     lexeme.into(),

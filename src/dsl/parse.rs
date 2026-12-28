@@ -1306,6 +1306,128 @@ fn parse_color(lexeme: &str) -> Vec<f64> {
 }
 
 #[cfg(test)]
+mod number_literals_2x_tests {
+    use super::super::{compile_dsl, tokenize_dsl};
+    use super::parse_dsl;
+
+    fn program(body: &str) -> String {
+        format!("search synth, filter\nseed 3\n{body}\nrender(o0)\n")
+    }
+
+    // The compiler reports the value it received, so the diagnostic text is the
+    // observation that the literal arrived as that exact number.
+    fn diagnostics(body: &str) -> Vec<String> {
+        compile_dsl(&program(body), "numbers.dsl")
+            .expect("value numbers compile")
+            .diagnostics
+            .into_iter()
+            .map(|diagnostic| diagnostic.message)
+            .collect()
+    }
+
+    #[test]
+    fn number_literals_2x_scientific_and_negative_values_reach_the_compiler() {
+        assert_eq!(
+            diagnostics("noise(scaleX: 1e-3).write(o0)"),
+            vec![
+                "Argument out of range for 'scaleX' in noise() (got 0.001, clamped to 1)"
+                    .to_string()
+            ]
+        );
+        assert_eq!(
+            diagnostics("noise(scaleX: 2.5e+2).write(o0)"),
+            vec![
+                "Argument out of range for 'scaleX' in noise() (got 250, clamped to 100)"
+                    .to_string()
+            ]
+        );
+        assert_eq!(
+            diagnostics("noise(scaleX: -1e-3).write(o0)"),
+            vec![
+                "Argument out of range for 'scaleX' in noise() (got -0.001, clamped to 1)"
+                    .to_string()
+            ]
+        );
+        // Every accepted spelling parses and compiles without a diagnostic.
+        for literal in [".5e+2", "1.0e0"].iter() {
+            let body = format!("noise(scaleX: {literal}).write(o0)");
+            let plan = compile_dsl(&program(&body), "numbers.dsl").expect("literal compiles");
+            assert!(
+                plan.diagnostics.is_empty(),
+                "{literal}: {:?}",
+                plan.diagnostics
+            );
+        }
+        // A unary sign is its own operator token, so `+1e-3` is a plus token
+        // followed by the number 1e-3.
+        let tokens = tokenize_dsl("+1e-3", "numbers.dsl").expect("signed literal lexes");
+        assert_eq!(tokens[0].lexeme, "+");
+        assert_eq!(tokens[0].number_value, None);
+        assert_eq!(tokens[1].number_value, Some(0.001));
+        // Upper-case exponents and digitless fractions are the same number.
+        for (literal, expected) in [("1E-3", 0.001), ("1.e5", 100_000.0)].iter() {
+            let tokens = tokenize_dsl(literal, "numbers.dsl").expect("literal lexes");
+            assert_eq!(tokens[0].number_value, Some(*expected), "{literal}");
+        }
+        // An exponent too large for f64 must be a located error, not infinity.
+        for literal in ["1e400", "1e999999"].iter() {
+            let body = format!("noise(scaleX: {literal}).write(o0)");
+            let error = tokenize_dsl(&body, "numbers.dsl").unwrap_err();
+            assert_eq!(
+                (error.line, error.column, error.message.as_str()),
+                (1, 15, "Number out of range"),
+                "{literal}"
+            );
+            // The previous behaviour let these through as `inf`.
+            assert!(
+                parse_dsl(&program(&body), "numbers.dsl").is_err(),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn number_literals_2x_malformed_exponents_are_located() {
+        for literal in ["1e", "1e+", "1e-", "1E"] {
+            let body = format!("noise(scaleX: {literal}).write(o0)");
+            let error = parse_dsl(&program(&body), "numbers.dsl").unwrap_err();
+            assert_eq!(
+                (error.line, error.column, error.message.as_str()),
+                (3, 15, "Invalid number"),
+                "{literal}"
+            );
+            let error = tokenize_dsl(&body, "numbers.dsl").unwrap_err();
+            assert_eq!((error.line, error.column), (1, 15), "{literal}");
+        }
+    }
+
+    #[test]
+    fn number_literals_2x_second_fraction_never_becomes_a_silent_value() {
+        // `1.2.3` lexes as the numbers 1.2 and .3; the second fraction is a
+        // stray token, so the parser fails at its line and column instead of
+        // truncating the literal or producing NaN.
+        let body = "noise(scaleX: 1.2.3).write(o0)";
+        let numbers: Vec<String> = tokenize_dsl(body, "numbers.dsl")
+            .expect("split lexing")
+            .into_iter()
+            .filter(|token| token.kind == super::super::TokenKind::Number)
+            .map(|token| token.lexeme)
+            .collect();
+        assert_eq!(numbers, vec!["1.2".to_string(), ".3".to_string()]);
+        let error = parse_dsl(&program(body), "numbers.dsl").unwrap_err();
+        assert_eq!((error.line, error.column), (3, 18), "{error}");
+        assert!(error.message.contains("Expected"), "{error}");
+        for literal in ["1.0.0", "1..2", "1.2e3.4"].iter() {
+            let body = format!("noise(scaleX: {literal}).write(o0)");
+            assert!(
+                parse_dsl(&program(&body), "numbers.dsl").is_err(),
+                "{literal}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod utf8_bom_2x_tests {
     use super::super::{DslBinding, DslChain, DslProgram, compile_dsl, unparse_dsl};
     use super::parse_dsl;
