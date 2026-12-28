@@ -3269,6 +3269,116 @@ mod tests {
         }
     }
 
+    // audio()/midi() resolve their band/mode/channel/min/max keywords from the
+    // argument list only. A let of the same spelling is therefore just a value:
+    // it neither becomes a keyword slot nor keeps a positional argument from
+    // taking one, and the call still yields the unsupported-input default.
+    #[test]
+    fn audio_midi_shadow_let_names_are_not_keywords() {
+        let baseline =
+            compile_dsl("search synth\nnoise(seed: 1).write(o0)", "keywords.dsl").unwrap();
+        let RenderStep::Effect {
+            params: baseline_params,
+            ..
+        } = &baseline.chains[0].steps[0]
+        else {
+            panic!("expected a baseline effect step")
+        };
+        for source in [
+            "search synth\nlet band = 3\nnoise(scaleX: audio(band: band)).write(o0)",
+            "search synth\nlet band = 3\nnoise(scaleX: audio(band)).write(o0)",
+            "search synth\nlet low = 3\nlet high = 5\nnoise(scaleX: audio(band: low, min: high)).write(o0)",
+            "search synth\nlet band = 3\nlet min = 0.2\nnoise(scaleX: audio(band, min)).write(o0)",
+            "search synth\nlet mode = 2\nlet note = 60\nnoise(scaleX: midi(channel: 1, mode: mode, cc: note)).write(o0)",
+            "search synth\nlet mode = 2\nnoise(scaleX: midi(1, mode)).write(o0)",
+            "search synth\nlet channel = 1\nnoise(scaleX: midi(channel, 2)).write(o0)",
+            // A let named like a keyword is still an ordinary value in a
+            // positional slot; lets named low/high/note fill the slots their
+            // positions select, never the keyword spellings.
+            // A let does not consume a slot, so the full positional arity still
+            // fits: three for audio(), five for midi().
+            "search synth\nlet band = 3\nnoise(scaleX: audio(1, 2, 3)).write(o0)",
+            "search synth\nlet mode = 2\nnoise(scaleX: midi(1, 2, 3, 4, 5)).write(o0)",
+            "search synth\nlet band = 3\nnoise(scaleX: audio(0.1, band)).write(o0)",
+            "search synth\nlet low = 3\nlet high = 5\nlet note = 60\nnoise(scaleX: midi(channel: 1, mode: 2, cc: note, min: low, max: high)).write(o0)",
+        ] {
+            let plan = compile_dsl(source, "keywords.dsl").unwrap();
+            let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+                panic!("expected an effect step for {source}")
+            };
+            assert_eq!(params["scaleX"], baseline_params["scaleX"], "{source}");
+            assert!(
+                !matches!(params["scaleX"], ParamValue::Automation(_)),
+                "{source} must not create live automation"
+            );
+        }
+        // A same-named let does not occupy a keyword slot, so the arity check
+        // still sees the surplus positional argument.
+        for (source, call) in [
+            (
+                "search synth\nlet band = 3\nnoise(scaleX: audio(1, 2, 3, 4)).write(o0)",
+                "audio",
+            ),
+            (
+                "search synth\nlet mode = 2\nnoise(scaleX: midi(1, 2, 3, 4, 5, 6, 7)).write(o0)",
+                "midi",
+            ),
+        ] {
+            let error = compile_dsl(source, "keywords.dsl").unwrap_err();
+            assert_eq!(
+                error.message,
+                format!("{call}() has an excess positional argument"),
+                "{source}"
+            );
+        }
+        // The keyword spellings are not reserved words for effect calls: a let
+        // named audio still supplies a plain value.
+        let plan = compile_dsl(
+            "search synth\nlet audio = 4\nnoise(scaleX: audio).write(o0)",
+            "keywords.dsl",
+        )
+        .unwrap();
+        let RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+            panic!("expected an effect step")
+        };
+        assert_eq!(params["scaleX"], ParamValue::Float(4.0));
+    }
+
+    // _seed: takes a literal (compile-time arithmetic is folded), so any random
+    // draw placed there, directly or inside a larger expression, is S013; an
+    // out-of-range literal stays S012 and a literal seed still compiles.
+    #[test]
+    fn audio_midi_shadow_s013_random_part_seed() {
+        const S013: &str = "S013: A random call cannot set _seed: it must be a literal";
+        for source in [
+            "search synth\nnoise(_seed: randInt(1, 5)).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: randInt(1, 5)).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: rand()).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: chance(0.5)).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: pick(1, 2)).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: randInt(1, 5) + 0).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: randInt(1, 5) * rand()).write(o0)",
+            "search synth\npart p {\nnoise()\n}\npart q {\nuse(p, _seed: randInt(1, 5))\n}\nuse(q).write(o0)",
+            "search synth\npart p {\nnoise(_seed: rand())\n}\nuse(p).write(o0)",
+        ] {
+            let error = compile_dsl(source, "seed.dsl").unwrap_err();
+            assert_eq!(error.message, S013, "{source}");
+        }
+        for source in [
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: 3).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: 2 + 3).write(o0)",
+        ] {
+            compile_dsl(source, "seed.dsl").unwrap_or_else(|e| panic!("{source}: {e}"));
+        }
+        for source in [
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: 3.5).write(o0)",
+            "search synth\npart p {\nnoise()\n}\nuse(p, _seed: 4294967296).write(o0)",
+        ] {
+            let error = compile_dsl(source, "seed.dsl").unwrap_err();
+            assert!(error.message.starts_with("S012"), "{source}: {error}");
+        }
+    }
+
     #[test]
     fn alias_resolves_and_canonical_wins() {
         let definition = definition_with_alias();
