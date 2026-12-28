@@ -139,6 +139,7 @@ impl Scanner<'_> {
             // lines. Upstream's lexer keeps its content raw, without escape
             // processing, and its unparser writes a multi-line string in this form.
             if character == '"' && self.peek(1) == Some('"') && self.peek(2) == Some('"') {
+                let start = self.index;
                 let rest = &self.source[self.index + 3..];
                 let Some(offset) = rest.find("\"\"\"") else {
                     return Err(DslError::new("L002: Unterminated string", &location));
@@ -153,13 +154,8 @@ impl Scanner<'_> {
                 for _ in 0..3 {
                     self.advance();
                 }
-                self.push(
-                    TokenKind::String,
-                    value.clone(),
-                    None,
-                    Some(value),
-                    &location,
-                );
+                let lexeme = self.source[start..self.index].to_string();
+                self.push(TokenKind::String, lexeme, None, Some(value), &location);
                 continue;
             }
             // Canonical noisemaker 2.x closes a literal with the same quote that
@@ -2126,6 +2122,162 @@ mod unterminated_l002_l003_tests {
                 .find(|token| token.kind == super::TokenKind::String)
                 .expect(source);
             assert_eq!(string.string_value.as_deref(), Some("ab"), "{source:?}");
+        }
+    }
+}
+
+/// Parity checks on the literal shapes the DSL lexer accepts, following the
+/// canonical `shaders/src/lang/lexer.js` rules: a single-line literal in either
+/// quote style, an open one reported as `L002` at its opening quote, and the
+/// multi-line `"""..."""` form whose content stays raw. `74d20168` covers the
+/// escape map; these tests pin the delimiters, the escaped line break and the
+/// `L002` span, and hold the token shape the parser depends on.
+#[cfg(test)]
+mod string_literal_lexing_2x_tests {
+    use super::{Token, TokenKind, tokenize_dsl};
+
+    fn lex(source: &str) -> Vec<Token> {
+        tokenize_dsl(source, "<test>").expect("source tokenizes")
+    }
+
+    fn value_of(source: &str) -> String {
+        let tokens = lex(source);
+        assert_eq!(tokens[0].kind, TokenKind::String, "source {source:?}");
+        tokens[0].string_value.clone().expect("a string value")
+    }
+
+    /// Message plus 1-based line/column and byte index of the single failure.
+    fn diagnostic(source: &str) -> (String, usize, usize, usize) {
+        let error = tokenize_dsl(source, "<test>").expect_err("the source is rejected");
+        assert_eq!(error.source_name, "<test>", "source {source:?}");
+        (error.message, error.line, error.column, error.index)
+    }
+
+    #[test]
+    fn string_literal_lexing_2x_quote_escapes_do_not_close_the_literal() {
+        // Each style closes only on its own delimiter, so an escaped quote and
+        // an escaped apostrophe are content rather than terminators.
+        assert_eq!(value_of(r#""a\"b""#), "a\"b");
+        assert_eq!(value_of(r#"'a\'b'"#), "a'b");
+        assert_eq!(value_of(r#""\"\\""#), "\"\\");
+        // A quote of the other style needs no escape at all.
+        assert_eq!(value_of(r#"'a"b'"#), "a\"b");
+        assert_eq!(value_of(r#""a'b""#), "a'b");
+        assert_eq!(value_of(r#""\x27""#), r"\x27");
+        // The empty literal of either style is one empty string token.
+        assert_eq!(value_of(r#""""#), "");
+        assert_eq!(value_of("''"), "");
+    }
+
+    #[test]
+    fn string_literal_lexing_2x_escaped_lf_continues_the_literal() {
+        // The escape swallows one character, so an escaped LF never ends the
+        // literal and the following token lands on the line after the break.
+        let tokens = lex("\"a\\\nb\"\nnoise()");
+        assert_eq!((tokens[0].line, tokens[0].column), (1, 1));
+        assert_eq!(tokens[0].string_value.as_deref(), Some("a\\\nb"));
+        assert_eq!((tokens[1].lexeme.as_str(), tokens[1].line), ("noise", 3));
+        // `\<CR><LF>` escapes only the CR, so the raw LF that follows still
+        // ends the literal and is reported at the opening quote.
+        for (source, index) in [("\"a\\\r\nb\"", 0), ("noise(tag: \"a\\\r\nb\")", 11)] {
+            let (message, line, column, got) = diagnostic(source);
+            assert_eq!(message, "L002: Unterminated string", "source {source:?}");
+            assert_eq!((line, got), (1, index), "source {source:?}");
+            assert_eq!(column, index + 1, "source {source:?}");
+        }
+    }
+
+    #[test]
+    fn string_literal_lexing_2x_open_quoted_strings_are_l002_at_the_opener() {
+        // End of input, a dangling escape and a raw line break all fail once,
+        // for both styles, at the quote that opened the literal.
+        for source in [
+            "\"",
+            "\"ab",
+            "\"ab\\",
+            "\"ab\ncd\"",
+            "\"ab\r\ncd\"",
+            "'",
+            "'ab",
+            "'ab\\",
+            "'ab\ncd'",
+            "'ab\r\ncd'",
+        ] {
+            let (message, line, column, index) = diagnostic(source);
+            assert_eq!(message, "L002: Unterminated string", "source {source:?}");
+            assert_eq!((line, column, index), (1, 1, 0), "source {source:?}");
+        }
+        // Inside a call the quote is the anchor, not the call, and a later
+        // source line reports that line with the column of its own quote.
+        let nested = diagnostic("noise(tag: 'ab\ncd')");
+        assert_eq!((nested.1, nested.2, nested.3), (1, 12, 11));
+        let later = diagnostic("search synth\nnoise(tag: \"ab");
+        assert_eq!((later.1, later.2, later.3), (2, 12, 24));
+    }
+
+    #[test]
+    fn string_literal_lexing_2x_triple_quotes_keep_multiline_content_raw() {
+        assert_eq!(value_of("\"\"\"\"\"\""), "");
+        assert_eq!(value_of("\"\"\"hi\"\"\""), "hi");
+        // LF and CRLF inside the delimiters are content, never terminators.
+        assert_eq!(value_of("\"\"\"a\nb\"\"\""), "a\nb");
+        assert_eq!(
+            value_of("\"\"\"line1\r\nline2\nline3\"\"\""),
+            "line1\r\nline2\nline3"
+        );
+        // A run shorter than three quotes is content, and escapes are not
+        // processed in this form.
+        assert_eq!(value_of("\"\"\"say \"hi\" now\"\"\""), "say \"hi\" now");
+        assert_eq!(value_of("\"\"\"a\"\"b\"\"\""), "a\"\"b");
+        assert_eq!(value_of("\"\"\"\\n\\t\"\"\""), "\\n\\t");
+        // The literal is one token, and the next token starts on the line where
+        // the closing run ended.
+        let tokens = lex("\"\"\"a\nb\"\"\"\nnoise()");
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        assert_eq!((tokens[0].line, tokens[0].column), (1, 1));
+        assert_eq!((tokens[1].lexeme.as_str(), tokens[1].line), ("noise", 3));
+    }
+
+    #[test]
+    fn string_literal_lexing_2x_unterminated_triple_quotes_are_l002_at_the_opener() {
+        // Any text or line break without the closing run is one `L002`, however
+        // much of the delimiter is present.
+        for source in [
+            "\"\"\"",
+            "\"\"\"ab",
+            "\"\"\"a\nb",
+            "\"\"\"a\"",
+            "\"\"\"a\nb\"\"",
+            "\"\"\"\"",
+        ] {
+            let (message, line, column, index) = diagnostic(source);
+            assert_eq!(message, "L002: Unterminated string", "source {source:?}");
+            assert_eq!((line, column, index), (1, 1, 0), "source {source:?}");
+        }
+        // In a call the opener is the reported column, and the failure is a
+        // clean diagnostic rather than a panic or a retry.
+        let nested = diagnostic("noise(tag: \"\"\"open\n");
+        assert_eq!(nested.0, "L002: Unterminated string");
+        assert_eq!((nested.1, nested.2, nested.3), (1, 12, 11));
+    }
+
+    #[test]
+    fn string_literal_lexing_2x_lexeme_is_the_source_spelling_of_every_form() {
+        // The parser compares non-string tokens by lexeme, so the token shape
+        // has to stay uniform: a `String` lexeme is always its source text,
+        // delimiters included, and its value is always the decoded content.
+        for (source, lexeme, value) in [
+            (r#""a\nb""#, r#""a\nb""#, "a\nb"),
+            ("'a\\tb'", "'a\\tb'", "a\tb"),
+            ("\"\"\"a\nb\"\"\"", "\"\"\"a\nb\"\"\"", "a\nb"),
+            ("\"\"\"hi\"\"\"", "\"\"\"hi\"\"\"", "hi"),
+        ] {
+            let tokens = lex(source);
+            assert_eq!(tokens[0].kind, TokenKind::String, "source {source:?}");
+            assert_eq!(tokens[0].lexeme, lexeme, "source {source:?}");
+            assert_eq!(tokens[0].string_value.as_deref(), Some(value), "{source:?}");
+            // The lexeme covers exactly the literal in the source.
+            assert_eq!(tokens[1].index, source.len(), "source {source:?}");
         }
     }
 }
