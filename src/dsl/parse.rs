@@ -1304,3 +1304,82 @@ fn parse_color(lexeme: &str) -> Vec<f64> {
     }
     values
 }
+
+#[cfg(test)]
+mod utf8_bom_2x_tests {
+    use super::super::{DslBinding, DslChain, DslProgram, compile_dsl, unparse_dsl};
+    use super::parse_dsl;
+
+    const PROGRAM: &str =
+        "search synth\nlet saved = noise(seed: 64)\nnoise(seed: 5).write(o0)\nrender(o0)\n";
+
+    // Every statement's 1-based line and column, in source order. Byte offsets
+    // are not compared: a BOM necessarily shifts them by its own three bytes.
+    fn places(program: &DslProgram) -> Vec<(usize, usize)> {
+        let mut places: Vec<(usize, usize)> = vec![(program.loc.line, program.loc.column)];
+        places.extend(
+            program
+                .bindings
+                .iter()
+                .map(|binding: &DslBinding| (binding.loc.line, binding.loc.column)),
+        );
+        places.extend(
+            program
+                .chains
+                .iter()
+                .map(|chain: &DslChain| (chain.loc.line, chain.loc.column)),
+        );
+        if let Some(render) = &program.render {
+            places.push((render.loc.line, render.loc.column));
+        }
+        places
+    }
+
+    #[test]
+    fn utf8_bom_2x_parses_search_let_and_chain_at_line_one() {
+        let bare = parse_dsl(PROGRAM, "bom.dsl").expect("the plain source parses");
+        assert_eq!(
+            places(&bare),
+            vec![(1, 1), (2, 1), (3, 1), (4, 1)],
+            "search, let, chain and render each open a statement"
+        );
+        let bommed = parse_dsl(&format!("\u{feff}{PROGRAM}"), "bom.dsl")
+            .expect("a leading BOM does not change the program");
+        assert_eq!(places(&bommed), places(&bare));
+        assert_eq!(unparse_dsl(&bommed), unparse_dsl(&bare));
+        let indented = parse_dsl(&format!("\u{feff}   {PROGRAM}"), "bom.dsl")
+            .expect("a BOM then indentation does not change the program");
+        // The program location is its first token, so it follows indentation;
+        // every statement keeps its own line and column.
+        assert_eq!((indented.loc.line, indented.loc.column), (1, 4));
+        assert_eq!(places(&indented)[1..], places(&bare)[1..]);
+        assert_eq!(unparse_dsl(&indented), unparse_dsl(&bare));
+    }
+
+    #[test]
+    fn utf8_bom_2x_keeps_parse_and_compile_diagnostics_in_place() {
+        let invalid = "search synth\nnotReal 3\n";
+        let bare = parse_dsl(invalid, "bom.dsl").unwrap_err();
+        let bommed = parse_dsl(&format!("\u{feff}{invalid}"), "bom.dsl").unwrap_err();
+        assert_eq!((bare.line, bare.column), (2, 9), "{bare}");
+        assert_eq!(
+            (bare.line, bare.column, &bare.message),
+            (bommed.line, bommed.column, &bommed.message)
+        );
+        assert_eq!(bommed.index, bare.index + '\u{feff}'.len_utf8());
+        let unroutable = "search synth\nnoise().write(5)\n";
+        let bare_error = compile_dsl(unroutable, "bom.dsl").unwrap_err();
+        let bom_error = compile_dsl(&format!("\u{feff}{unroutable}"), "bom.dsl").unwrap_err();
+        assert_eq!(bare_error.line, 2, "{bare_error}");
+        assert_eq!(
+            (bare_error.line, bare_error.column, &bare_error.message),
+            (bom_error.line, bom_error.column, &bom_error.message)
+        );
+        let plan = compile_dsl(
+            "\u{feff}search synth\nsolid(color: #ff0000).write(o0)\nrender(o0)\n",
+            "bom.dsl",
+        )
+        .expect("a leading BOM still compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    }
+}

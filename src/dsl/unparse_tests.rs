@@ -3,8 +3,8 @@
 // literal text `[object Object]`, which no longer parses.
 #[cfg(test)]
 mod tests {
-    use crate::dsl::{parse_dsl, unparse_dsl, Location};
-    use crate::{compile_dsl, DslDiagnostic, DslProgram};
+    use crate::dsl::{Location, parse_dsl, unparse_dsl};
+    use crate::{DslDiagnostic, DslProgram, compile_dsl};
 
     // Arrow-function effect bindings: positional and named arguments, a
     // `Math.*` call, an arrow inside a `vec3`, an arrow-only chain, a

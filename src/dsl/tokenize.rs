@@ -38,10 +38,17 @@ impl Token {
 }
 
 pub fn tokenize_dsl(source: &str, source_name: &str) -> Result<Vec<Token>, DslError> {
+    // A leading byte-order mark is file encoding, not program text: skip it so
+    // it neither becomes a token nor shifts the 1-based line and column.
+    let index = if source.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
     let mut scanner = Scanner {
         source,
         source_name,
-        index: 0,
+        index,
         line: 1,
         column: 1,
         tokens: Vec::new(),
@@ -538,6 +545,62 @@ mod tests {
             (2, 8),
             "a bare CR advances the column, not the line: {carriaged}"
         );
+    }
+
+    #[test]
+    fn utf8_bom_2x_is_skipped_before_the_first_token() {
+        // A byte-order mark opens a UTF-8 file; it is not part of the program
+        // and does not consume a column, so `search` stays at line 1, column 1.
+        assert_eq!(
+            positions("\u{feff}search synth\nseed 3\nnoise()"),
+            vec![
+                ("search".to_string(), 1, 1),
+                ("synth".to_string(), 1, 8),
+                ("seed".to_string(), 2, 1),
+                ("3".to_string(), 2, 6),
+                ("noise".to_string(), 3, 1),
+                ("(".to_string(), 3, 6),
+                (")".to_string(), 3, 7),
+                (String::new(), 3, 8),
+            ]
+        );
+    }
+
+    #[test]
+    fn utf8_bom_2x_leaves_a_bom_only_source_empty() {
+        assert_eq!(positions("\u{feff}"), vec![(String::new(), 1, 1)]);
+        assert_eq!(positions("\u{feff}\n"), vec![(String::new(), 2, 1)]);
+    }
+
+    #[test]
+    fn utf8_bom_2x_sits_beside_leading_whitespace() {
+        // Whitespace between the BOM and the statement is still whitespace, and
+        // its columns count from the start of the line, not from the BOM.
+        assert_eq!(
+            positions("\u{feff} \t search synth"),
+            vec![
+                ("search".to_string(), 1, 4),
+                ("synth".to_string(), 1, 11),
+                (String::new(), 1, 16),
+            ]
+        );
+        assert_eq!(
+            positions("\u{feff}\r\nsearch synth"),
+            vec![
+                ("search".to_string(), 2, 1),
+                ("synth".to_string(), 2, 8),
+                (String::new(), 2, 13),
+            ]
+        );
+    }
+
+    #[test]
+    fn utf8_bom_2x_is_only_skipped_at_the_start() {
+        // A BOM inside the program is not a byte-order mark; it stays an
+        // unexpected character and the diagnostic points at it.
+        let error = tokenize_dsl("search synth\n\u{feff}noise()", "<test>").unwrap_err();
+        assert_eq!((error.line, error.column), (2, 1), "{error}");
+        assert!(error.message.contains("Unexpected character"), "{error}");
     }
 
     #[test]
