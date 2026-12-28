@@ -827,6 +827,14 @@ impl Parser {
         let allow_mixed = matches!(name.lexeme.as_str(), "midi" | "audio" | "use");
         if !self.check(")") {
             loop {
+                // An empty argument has no value: a leading comma (`f(,)`) or two
+                // commas in a row (`f(a,,b)`).
+                if self.is_punctuation(",") {
+                    return Err(DslError::new(
+                        "Expected DSL value",
+                        &self.peek(0).location(),
+                    ));
+                }
                 let is_named =
                     self.peek(0).kind == TokenKind::Identifier && self.peek(1).lexeme == ":";
                 if name.lexeme == "write" && is_named {
@@ -888,6 +896,12 @@ impl Parser {
                 }
                 if !self.take_if(&[","]) {
                     break;
+                }
+                // A comma must be followed by a value: `f(a,)` has none. Report it
+                // as a missing value instead of the argument-mode conflict below.
+                if self.check(")") {
+                    let loc = self.tokens[self.current - 1].location();
+                    return Err(DslError::new("Expected DSL value", &loc));
                 }
             }
         }
@@ -1584,5 +1598,98 @@ mod string_escapes_2x_tests {
         assert_eq!(error.message, "Unterminated string");
         // The literal opens at the quote on line 2, not at the newline on 3.
         assert_eq!((error.line, error.column), (2, 12), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod malformed_args_2x_tests {
+    use super::super::{DslError, compile_dsl, parse_dsl};
+
+    // A fixed three-line header means a reported line is always 2 and a column
+    // always lands inside the malformed call on that line.
+    fn source(body: &str) -> String {
+        format!("search synth\n{body}.write(o0)\nrender(o0)\n")
+    }
+
+    fn err(body: &str) -> DslError {
+        parse_dsl(&source(body), "args.dsl").expect_err(body)
+    }
+
+    #[test]
+    fn malformed_args_2x_missing_value_after_colon_reports_one_error() {
+        for (body, column) in [
+            ("noise(scale:)", 13),
+            ("noise(scale:, octaves: 2)", 13),
+            ("noise(seed: 2, scale:)", 22),
+        ] {
+            let error = err(body);
+            assert_eq!(error.message, "Expected DSL value", "{body}");
+            assert_eq!((error.line, error.column), (2, column), "{body}");
+            let compiled = compile_dsl(&source(body), "args.dsl").expect_err(body);
+            assert_eq!(
+                (compiled.message.as_str(), compiled.line, compiled.column),
+                (error.message.as_str(), error.line, error.column),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_args_2x_empty_and_double_commas_name_the_empty_argument() {
+        for (body, column) in [
+            ("noise(,)", 7),
+            ("noise(1,,2)", 9),
+            ("noise(1, ,2)", 10),
+            ("noise(seed: 1,,octaves: 2)", 15),
+        ] {
+            let error = err(body);
+            assert_eq!(error.message, "Expected DSL value", "{body}");
+            assert_eq!((error.line, error.column), (2, column), "{body}");
+        }
+    }
+
+    #[test]
+    fn malformed_args_2x_trailing_comma_is_rejected_at_the_comma() {
+        // A trailing comma leaves an empty slot, so it fails as a missing value
+        // located on that comma, never quietly accepted or dropped.
+        for body in [
+            "noise(1,)",
+            "noise(seed: 2,)",
+            "noise(seed: 2, )",
+            "noise(scale: 1,)",
+            "pick(1, 2,)",
+        ] {
+            let error = err(body);
+            assert_eq!(error.message, "Expected DSL value", "{body}");
+            let comma = body.rfind(',').expect("body has a trailing comma") + 1;
+            assert_eq!((error.line, error.column), (2, comma), "{body}");
+        }
+    }
+
+    #[test]
+    fn malformed_args_2x_subchain_trailing_comma_stays_tolerated() {
+        // subchain() names are validated as warnings upstream, so its trailing
+        // comma keeps compiling; the rule above stays local to ordinary calls.
+        for source in [
+            "search synth, filter\nnoise(seed: 1).subchain(name: \"a\",) { .invert() }.write(o0)\nrender(o0)\n",
+            "search synth, filter\nnoise(seed: 1).subchain() { .invert() }.write(o0)\nrender(o0)\n",
+        ] {
+            assert!(parse_dsl(source, "subchain.dsl").is_ok(), "{source}");
+            assert!(compile_dsl(source, "subchain.dsl").is_ok(), "{source}");
+        }
+    }
+
+    #[test]
+    fn malformed_args_2x_well_formed_argument_lists_still_parse() {
+        for body in [
+            "noise()",
+            "noise(1)",
+            "noise(1, 2, 3)",
+            "noise(seed: 2, octaves: 3)",
+            "noise(scale: pick(1, 2))",
+            "noise(scale: [1, 2])",
+        ] {
+            assert!(parse_dsl(&source(body), "args.dsl").is_ok(), "{body}");
+        }
     }
 }
