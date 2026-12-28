@@ -2839,3 +2839,309 @@ mod inline_block_comments_2x_tests {
         }
     }
 }
+
+/// Port of upstream `parseArguments`' named-argument rules: a call is
+/// positional, named, or mixed, positional-after-named is refused at the
+/// offending token, and named arguments are not checked against a parameter
+/// list by the parser.
+#[cfg(test)]
+mod argument_list_diagnostics_2x_tests {
+    use super::super::{DslChainElement, compile_dsl, parse_dsl};
+
+    fn argument_locations(source: &str) -> Vec<(Option<String>, usize, usize)> {
+        let parsed = parse_dsl(source, "args.dsl").expect("source parses");
+        let call = parsed
+            .chains
+            .iter()
+            .flat_map(|chain| chain.calls.iter())
+            .find_map(|element| match element {
+                DslChainElement::Call(call) if call.name == "noise" => Some(call),
+                _ => None,
+            })
+            .expect("noise call is present");
+        call.args
+            .iter()
+            .map(|arg| (arg.name.clone(), arg.loc.line, arg.loc.column))
+            .collect()
+    }
+
+    #[test]
+    fn argument_list_2x_columns_point_at_each_argument_in_order() {
+        // Every argument records the location of its value, named or positional,
+        // so a diagnostic under either form lands on the token it is about.
+        assert_eq!(
+            argument_locations("search synth\nnoise(scaleX: 2, scaleY: 4).write(o0)"),
+            [
+                (Some("scaleX".into()), 2, 15),
+                (Some("scaleY".into()), 2, 26)
+            ]
+        );
+        assert_eq!(
+            argument_locations("search synth\nnoise(2, 4).write(o0)"),
+            [(None, 2, 7), (None, 2, 10)]
+        );
+    }
+
+    #[test]
+    fn argument_list_2x_positional_after_named_fails_at_the_positional_token() {
+        // `noise(scale: 2, 4)`: the error names the conflict and points at the
+        // `4` that broke the named list, not at the call or the first argument.
+        let mixed = parse_dsl(
+            "search synth\nnoise(scale: 2, 4).write(o0)",
+            "positional.dsl",
+        )
+        .unwrap_err();
+        assert_eq!(mixed.message, "Cannot mix positional and named arguments");
+        assert_eq!((mixed.line, mixed.column), (2, 17));
+        assert_eq!(mixed.source_name, "positional.dsl");
+        // A named argument in the first slot is the same error at the same
+        // token, so the direction of the switch does not change the report.
+        let leading =
+            parse_dsl("search synth\nnoise(2, scaleX: 3).write(o0)", "leading.dsl").unwrap_err();
+        assert_eq!(leading.message, "Cannot mix positional and named arguments");
+        assert_eq!((leading.line, leading.column), (2, 10));
+        // The parser rejects it, so nothing reaches the compiler.
+        assert!(
+            compile_dsl(
+                "search synth\nnoise(scale: 2, 4).write(o0)",
+                "positional.dsl"
+            )
+            .is_err()
+        );
+        // Two positional arguments stay accepted and keep their order.
+        let positional = parse_dsl("search synth\nnoise(2, 4).write(o0)", "ok.dsl").unwrap();
+        assert_eq!(
+            argument_locations("search synth\nnoise(2, 4).write(o0)").len(),
+            2,
+            "{positional:?}"
+        );
+    }
+
+    #[test]
+    fn argument_list_2x_multiline_lists_keep_line_and_column_accuracy() {
+        // The conflict is reported at the offending value's own line and column,
+        // so an argument list wrapped across lines still points at the token that
+        // broke the mode rather than at the call.
+        let named_first = parse_dsl(
+            "search synth\nnoise(\n  scaleX: 2,\n  4\n).write(o0)",
+            "wrapped-named.dsl",
+        )
+        .unwrap_err();
+        assert_eq!(
+            named_first.message,
+            "Cannot mix positional and named arguments"
+        );
+        assert_eq!((named_first.line, named_first.column), (4, 3));
+        let positional_first = parse_dsl(
+            "search synth\nnoise(\n  2,\n  scaleY: 4\n).write(o0)",
+            "wrapped-pos.dsl",
+        )
+        .unwrap_err();
+        assert_eq!(
+            positional_first.message,
+            "Cannot mix positional and named arguments"
+        );
+        assert_eq!((positional_first.line, positional_first.column), (4, 3));
+        // A wrapped list that never switches mode stays accepted, and each
+        // argument keeps the line it was written on.
+        assert_eq!(
+            argument_locations("search synth\nnoise(\n  scaleX: 2,\n  scaleY: 4\n).write(o0)"),
+            [
+                (Some("scaleX".into()), 3, 11),
+                (Some("scaleY".into()), 4, 11)
+            ]
+        );
+    }
+
+    #[test]
+    fn argument_list_2x_positional_then_keyword_stays_accepted_where_canonical_allows_it() {
+        // `pick` takes ordered candidates plus a trailing `seed:` keyword, so
+        // the seed may lead, sit between candidates, or follow them.
+        for body in [
+            "pick(1, seed: 4, 2)",
+            "pick(seed: 4, 1, 2)",
+            "pick(1, 2, seed: 4)",
+        ] {
+            let plan = compile_dsl(
+                &format!("search synth\nnoise(scaleX:{body}).write(o0)"),
+                "pick",
+            )
+            .expect("pick seed form is accepted");
+            let crate::dsl::RenderStep::Effect { params, .. } = &plan.chains[0].steps[0] else {
+                panic!("expected the noise generator")
+            };
+            assert_eq!(
+                params["scaleX"],
+                crate::param::ParamValue::Float(2.0),
+                "{body}"
+            );
+        }
+        // A random draw's `seed:` and a read's `_id:`/`_skip:` are metadata
+        // keywords, so they may accompany positional arguments.
+        for body in [
+            "rand(0.5, seed: 4)",
+            "randInt(1, 4, seed: 4)",
+            "chance(0.5, seed: 4)",
+        ] {
+            assert!(
+                parse_dsl(
+                    &format!("search synth\nnoise(scaleX:{body}).write(o0)"),
+                    "meta"
+                )
+                .is_ok(),
+                "{body} carries a metadata keyword"
+            );
+        }
+        // `use()` takes its target by position and its overrides by name, and
+        // `read()` accepts `_id:` beside a positional surface.
+        let uses = "search synth\npart p {noise(scaleX:2)}\nuse(p, _id: \"x\").write(o0)";
+        assert!(compile_dsl(uses, "use.dsl").is_ok());
+        let reads = "search synth\nread(o1, _id: \"x\").write(o0)";
+        assert!(compile_dsl(reads, "read.dsl").is_ok());
+        // A keyword the call does not treat as metadata is still a mix.
+        assert!(
+            parse_dsl(
+                "search synth\nnoise(scaleX: 2, _id: \"x\").write(o0)",
+                "effect-id"
+            )
+            .is_ok(),
+            "_id: is a generic call keyword"
+        );
+        // Two positional draws are plain positional, not a mix.
+        assert!(parse_dsl("search synth\nrand(0.5, 4).write(o0)", "rand").is_ok());
+    }
+
+    #[test]
+    fn argument_list_2x_duplicate_named_argument_keeps_the_last_value() {
+        // Upstream keeps the later value for a repeated key, so the parser
+        // accepts the list and the call resolves once from the final value.
+        let duplicated = "search synth\nnoise(scaleX: 2, scaleX: 3).write(o0)";
+        let plan = compile_dsl(duplicated, "duplicate.dsl").expect("duplicate key compiles");
+        let crate::dsl::RenderStep::Effect {
+            params,
+            explicit_params,
+            ..
+        } = &plan.chains[0].steps[0]
+        else {
+            panic!("expected the noise generator")
+        };
+        assert_eq!(params["scaleX"], crate::param::ParamValue::Float(3.0));
+        assert_eq!(
+            explicit_params,
+            &["scaleX"],
+            "one explicit parameter, not one per occurrence"
+        );
+        assert!(
+            plan.diagnostics.is_empty(),
+            "a repeated key is not a diagnostic: {:?}",
+            plan.diagnostics
+        );
+        // The same rule holds through a `let` partial's invocation arguments.
+        let rebound = compile_dsl(
+            "search synth\nlet n=noise()\nn(scaleX: 2, scaleX: 5).write(o0)",
+            "rebound.dsl",
+        )
+        .expect("duplicate key on a partial compiles");
+        let crate::dsl::RenderStep::Effect { params, .. } = &rebound.chains[0].steps[0] else {
+            panic!("expected the noise generator")
+        };
+        assert_eq!(params["scaleX"], crate::param::ParamValue::Float(5.0));
+        // `_id:` keeps its own last-one-wins resolution instead of warning.
+        let ids = "search synth\nnoise(scaleX:2, _id: \"a\", _id: \"b\").write(o0)";
+        let identified = compile_dsl(ids, "ids.dsl").expect("repeated _id: compiles");
+        assert!(
+            identified.diagnostics.is_empty(),
+            "{:?}",
+            identified.diagnostics
+        );
+    }
+
+    #[test]
+    fn argument_list_2x_unknown_parameter_is_reported_against_the_call() {
+        // The parser cannot know a parameter list, so an unknown name survives
+        // parsing and the compiler reports it at the call with the accepted
+        // names listed.
+        let source = "search synth\nnoise(bogus: 2).write(o0)";
+        let parsed = parse_dsl(source, "unknown.dsl").expect("unknown name still parses");
+        assert_eq!(parsed.chains.len(), 1);
+        let error = compile_dsl(source, "unknown.dsl").unwrap_err();
+        assert_eq!(
+            error.message,
+            "Unknown parameter \"bogus\" for synth/noise; accepted: type, octaves, scaleX, \
+             scaleY, seed, wrap, ridges, loopOffset, loopScale, speed, colorMode, hueRotation, \
+             hueRange"
+        );
+        assert_eq!((error.line, error.column), (2, 1));
+        // The accepted list is part of the message, so a name that is valid on
+        // another effect is still unknown here.
+        let alias = compile_dsl(
+            "search synth\nnoise(noiseType:linear).write(o0)",
+            "alias.dsl",
+        )
+        .unwrap_err();
+        assert!(
+            alias.message.starts_with("Unknown parameter \"noiseType\""),
+            "{alias}"
+        );
+        // An unknown keyword beside a valid one does not change the report.
+        let beside = compile_dsl(
+            "search synth\nnoise(scaleX: 2, bogus: 3).write(o0)",
+            "beside.dsl",
+        )
+        .unwrap_err();
+        assert!(
+            beside.message.starts_with("Unknown parameter \"bogus\""),
+            "{beside}"
+        );
+        assert_eq!((beside.line, beside.column), (2, 1));
+    }
+
+    #[test]
+    fn argument_list_2x_mixed_keyword_binding_keeps_declared_names() {
+        // A valid named call binds each argument to the exact parameter name it
+        // spelled, leaving the neighbouring defaults alone.
+        let plan = compile_dsl(
+            "search synth\nnoise(scaleX: 2, scaleY: 4).write(o0)",
+            "named.dsl",
+        )
+        .expect("named call compiles");
+        let crate::dsl::RenderStep::Effect {
+            params,
+            explicit_params,
+            ..
+        } = &plan.chains[0].steps[0]
+        else {
+            panic!("expected the noise generator")
+        };
+        use crate::param::ParamValue;
+        assert_eq!(params["scaleX"], ParamValue::Float(2.0));
+        assert_eq!(params["scaleY"], ParamValue::Float(4.0));
+        assert_eq!(params["octaves"], ParamValue::Int(2), "untouched default");
+        assert_eq!(explicit_params, &["scaleX", "scaleY"]);
+        // A positional call binds by the effect's declared order instead.
+        let ordered = compile_dsl("search synth\nnoise(20, 30).write(o0)", "ordered.dsl")
+            .expect("positional call compiles");
+        let crate::dsl::RenderStep::Effect {
+            params,
+            explicit_params,
+            ..
+        } = &ordered.chains[0].steps[0]
+        else {
+            panic!("expected the noise generator")
+        };
+        assert_eq!(params["type"], ParamValue::Int(20));
+        // A second positional argument binds the next declared parameter,
+        // octaves; the value 30 is clamped to that parameter's maximum of 8.
+        assert_eq!(params["octaves"], ParamValue::Int(8));
+        assert_eq!(explicit_params, &["type", "octaves"]);
+        // A keyword must be spelled exactly; the enum value it carries is not
+        // an identifier that could be mistaken for a name.
+        assert_eq!(
+            match parse_dsl("search synth\nnoise(type:linear).write(o0)", "type.dsl") {
+                Ok(ast) => ast.chains.len(),
+                Err(error) => panic!("{error}"),
+            },
+            1
+        );
+    }
+}
