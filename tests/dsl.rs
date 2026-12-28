@@ -661,7 +661,7 @@ fn tokenizer_failures_are_located_and_fail_closed() {
         ("@", "Unexpected character"),
         ("\"open", "Unterminated string"),
         ("/* open", "Unterminated block comment"),
-        ("#12", "Colors must use"),
+        ("#12", "L001: Unexpected character '#' at line 1 col 1"),
         ("1e+", "Invalid number"),
     ] {
         let error = tokenize_dsl(source, "bad.dsl").unwrap_err();

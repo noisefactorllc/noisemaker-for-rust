@@ -97,21 +97,41 @@ impl Scanner<'_> {
             }
             let location = self.location();
             if character == '#' {
+                // Upstream's hex literal is `#` plus 3, 6 or 8 hex digits, and
+                // it must not run into an identifier: `#123g` is not a color
+                // with a stray suffix, it is an invalid literal. Consume the
+                // whole run of identifier characters, then validate the exact
+                // digit count and the absence of any non-hex tail.
                 let start = self.index;
                 self.advance();
+                let digits_start = self.index;
                 while self
                     .peek(0)
                     .is_some_and(|character| character.is_ascii_hexdigit())
                 {
                     self.advance();
                 }
-                let lexeme = &self.source[start..self.index];
-                if !matches!(lexeme.len(), 4 | 7 | 9) {
+                let digits = self.index - digits_start;
+                let tail = self
+                    .peek(0)
+                    .is_some_and(|character| character.is_ascii_alphanumeric() || character == '_');
+                if tail {
+                    while self.peek(0).is_some_and(|character| {
+                        character.is_ascii_alphanumeric() || character == '_'
+                    }) {
+                        self.advance();
+                    }
+                }
+                if tail || !matches!(digits, 3 | 6 | 8) {
                     return Err(DslError::new(
-                        "Colors must use #RGB, #RRGGBB, or #RRGGBBAA",
+                        format!(
+                            "L001: Unexpected character '#' at line {} col {}",
+                            location.line, location.column
+                        ),
                         &location,
                     ));
                 }
+                let lexeme = &self.source[start..self.index];
                 self.push(TokenKind::Color, lexeme.into(), None, None, &location);
                 continue;
             }
@@ -1642,5 +1662,135 @@ mod comment_boundaries_2x_tests {
                 (String::new(), 2, 8),
             ]
         );
+    }
+}
+
+/// Canonical noisemaker 2.x `lexer.js` accepts a hex color only as `#` plus 3,
+/// 6 or 8 hex digits, and only when no identifier character follows the last
+/// digit. Every other `#` form is the lexer diagnostic `L001` anchored on the
+/// `#`. These tests pin both halves of that contract.
+#[cfg(test)]
+mod hex_color_literals_2x {
+    use super::{TokenKind, tokenize_dsl};
+
+    fn color_lexemes(source: &str) -> Vec<String> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .filter(|token| token.kind == TokenKind::Color)
+            .map(|token| token.lexeme)
+            .collect()
+    }
+
+    #[test]
+    fn hex_color_literals_2x_valid_lengths_are_single_color_tokens() {
+        // 4, 7 and 9 characters including the `#`; mixed case is preserved.
+        for literal in ["#fff", "#123456", "#12345678", "#aBc", "#AbCdEf09"] {
+            let tokens = tokenize_dsl(literal, "<test>").expect("literal tokenizes");
+            assert_eq!(tokens.len(), 2, "{literal}: one color plus EOF");
+            assert_eq!(
+                (tokens[0].kind, tokens[0].lexeme.as_str()),
+                (TokenKind::Color, literal),
+                "{literal}"
+            );
+            assert_eq!(
+                (tokens[0].line, tokens[0].column, tokens[0].index),
+                (1, 1, 0),
+                "{literal}"
+            );
+            assert_eq!(tokens[1].kind, TokenKind::Eof, "{literal}");
+            assert_eq!(
+                color_lexemes(literal),
+                vec![literal.to_string()],
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn hex_color_literals_2x_stop_before_a_non_identifier_character() {
+        // The literal ends at the first character that cannot continue an
+        // identifier, so a following `)`, space or `;` keeps its own token.
+        for source in [
+            "solid(color:#fff).write(o0)",
+            "noise(tint:#123456)",
+            "let c = #12345678;",
+            "#aBc #AbCdEf09",
+        ] {
+            let tokens = tokenize_dsl(source, "<test>").expect("source tokenizes");
+            let colors: Vec<&str> = tokens
+                .iter()
+                .filter(|token| token.kind == TokenKind::Color)
+                .map(|token| token.lexeme.as_str())
+                .collect();
+            assert!(!colors.is_empty(), "{source}");
+            for lexeme in colors {
+                assert!(
+                    matches!(lexeme.len(), 4 | 7 | 9),
+                    "{source}: {lexeme:?} keeps its exact width"
+                );
+            }
+        }
+        assert_eq!(
+            color_lexemes("#fff)"),
+            vec!["#fff".to_string()],
+            "a closing parenthesis never joins the literal"
+        );
+    }
+
+    #[test]
+    fn hex_color_literals_2x_invalid_forms_raise_l001() {
+        // Every form outside the three exact lengths, and every form whose
+        // digit run runs into an identifier character, is a lexer error.
+        for source in [
+            "#",
+            "#1",
+            "#12",
+            "#1234",
+            "#12345",
+            "#1234567",
+            "#123456789",
+            "#ggg",
+            "#123g",
+            "#123456z",
+            "#123_",
+        ] {
+            let error = tokenize_dsl(source, "<test>").expect_err("not a color");
+            assert_eq!(
+                error.message, "L001: Unexpected character '#' at line 1 col 1",
+                "{source:?}"
+            );
+            assert_eq!(
+                (
+                    error.source_name.as_str(),
+                    error.line,
+                    error.column,
+                    error.index
+                ),
+                ("<test>", 1, 1, 0),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hex_color_literals_2x_l001_location_follows_the_hash() {
+        // The diagnostic is anchored on the `#`, not on the stray suffix.
+        for (source, line, column, index) in [
+            ("search synth\nsolid(color: #12).write(o0)", 2, 14, 26),
+            ("noise()\n#1234567", 2, 1, 8),
+        ] {
+            let error = tokenize_dsl(source, "<test>").expect_err("not a color");
+            assert_eq!(
+                (error.line, error.column, error.index),
+                (line, column, index),
+                "{source:?}: {error}"
+            );
+            assert_eq!(
+                error.message,
+                format!("L001: Unexpected character '#' at line {line} col {column}"),
+                "{source:?}"
+            );
+        }
     }
 }
