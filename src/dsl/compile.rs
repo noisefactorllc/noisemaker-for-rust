@@ -4479,6 +4479,190 @@ mod tests {
             ParamValue::Int(5)
         );
     }
+
+    // `_seed` pins the seed of one draw. A literal whole number in range is
+    // accepted; every other shape of value is rejected with S012, and a random
+    // call in the seed position is rejected with S013 before S012 is reached.
+    fn seed_plan(body: &str) -> RenderPlan {
+        let source = format!("search synth, filter\nseed 5\n{body}\nrender(o0)");
+        let plan = compile_dsl(&source, "seed_s012.dsl")
+            .unwrap_or_else(|error| panic!("{body}: unexpected error {error}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{body}: unexpected diagnostics {:?}",
+            plan.diagnostics
+        );
+        plan
+    }
+
+    fn seed_of(body: &str) -> ParamValue {
+        seed_plan(body)
+            .chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .find_map(|step| match step {
+                RenderStep::Effect { params, .. } => params.get("seed").cloned(),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{body}: expected an effect step"))
+    }
+
+    fn seed_error(body: &str) -> DslError {
+        compile_dsl(
+            &format!("search synth, filter\nseed 5\n{body}"),
+            "seed_s012.dsl",
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{body}: expected a diagnostic"))
+    }
+
+    #[test]
+    fn seed_s012_rejects_non_integer_and_non_finite_literals() {
+        // Fractional, non-finite, out-of-range, and non-numeric values all
+        // report the same S012 contract on the argument itself.
+        for (body, line) in [
+            ("noise(_seed:1.5).write(o0)", 3),
+            ("noise(_seed:1+0.5).write(o0)", 3),
+            ("noise(_seed:3/2).write(o0)", 3),
+            ("noise(_seed:-0.5).write(o0)", 3),
+            ("noise(_seed:-3).write(o0)", 3),
+            ("noise(_seed:0/0).write(o0)", 3),
+            ("noise(_seed:1/0).write(o0)", 3),
+            ("noise(_seed:1e300).write(o0)", 3),
+            ("noise(_seed:4294967296).write(o0)", 3),
+            ("noise(_seed:true).write(o0)", 3),
+            ("noise(_seed:\"3\").write(o0)", 3),
+            // No `randFloat` builtin ships in 2.x, so this name is not a random
+            // call: it reaches the seed check as a non-numeric value and is S012.
+            ("noise(_seed:randFloat(0,1)).write(o0)", 3),
+        ] {
+            let error = seed_error(body);
+            assert!(
+                error
+                    .message
+                    .starts_with("S012: _seed must be a whole number from 0 to 4294967295"),
+                "{body}: {error}"
+            );
+            assert_eq!(error.line, line, "{body}");
+        }
+    }
+
+    #[test]
+    fn seed_s012_rejects_variable_identifiers_even_when_whole() {
+        // A seed must be pinned in the source, so even a whole-number binding
+        // is not accepted as a seed: an identifier never reaches the draw.
+        for (body, line) in [
+            ("let s = 2\nnoise(_seed:s).write(o0)", 4),
+            ("let s = 2+3\nnoise(_seed:s).write(o0)", 4),
+            ("let s = 1.5\nnoise(_seed:s).write(o0)", 4),
+            ("let s = randInt(1,5)\nnoise(_seed:s).write(o0)", 4),
+        ] {
+            let error = seed_error(body);
+            assert!(
+                error
+                    .message
+                    .starts_with("S012: _seed must be a whole number from 0 to 4294967295"),
+                "{body}: {error}"
+            );
+            assert_eq!(error.line, line, "{body}");
+        }
+        // A part's `use()` applies the same rule to its `_seed` override.
+        for (body, line) in [
+            ("part p {noise()}\nuse(p,_seed:1.5).write(o0)", 4),
+            ("part p {noise()}\nlet s = 2\nuse(p,_seed:s).write(o0)", 5),
+        ] {
+            let error = seed_error(body);
+            assert!(
+                error.message.contains("S012: _seed must be a whole number"),
+                "{body}: {error}"
+            );
+            assert_eq!(error.line, line, "{body}");
+        }
+    }
+
+    #[test]
+    fn seed_s012_random_seed_source_reports_s013() {
+        // A random call may not choose the seed of the draw it sits in, so the
+        // random form is S013 rather than S012, including inside arithmetic.
+        for body in [
+            "noise(_seed:randInt(1,5)).write(o0)",
+            "noise(_seed:pick(1,2,3)).write(o0)",
+            "noise(_seed:rand()).write(o0)",
+            "noise(_seed:rand(0,1)).write(o0)",
+            "noise(_seed:chance(0.5)).write(o0)",
+            "noise(_seed:randColor(0,1,0.5)).write(o0)",
+            "noise(_seed:choices(1,2)).write(o0)",
+            "noise(_seed:randInt(1,5)+1).write(o0)",
+        ] {
+            let error = seed_error(body);
+            assert!(
+                error
+                    .message
+                    .starts_with("S013: A random call cannot set _seed"),
+                "{body}: {error}"
+            );
+            assert_eq!(error.line, 3, "{body}");
+        }
+        let error = seed_error("part p {noise()}\nuse(p,_seed:randInt(1,5)).write(o0)");
+        assert!(
+            error
+                .message
+                .starts_with("S013: A random call cannot set _seed"),
+            "{error}"
+        );
+        assert_eq!(error.line, 4);
+    }
+
+    #[test]
+    fn seed_s012_integer_literals_compile_and_draw_deterministically() {
+        // Accepted integer literals reach the draw and replace the inherited
+        // seed, so the same source twice is identical and a pinned seed differs
+        // from both the inherited draw and another pinned seed.
+        assert_eq!(seed_of("noise(_seed:0).write(o0)"), ParamValue::Int(86));
+        assert_eq!(seed_of("noise(_seed:9).write(o0)"), ParamValue::Int(92));
+        assert_eq!(seed_of("noise(_seed:2+3).write(o0)"), ParamValue::Int(61));
+        assert_eq!(seed_of("noise(_seed:2*0.5).write(o0)"), ParamValue::Int(36));
+        assert_eq!(
+            seed_of("noise(_seed:4294967295).write(o0)"),
+            ParamValue::Int(17)
+        );
+        assert_eq!(
+            seed_of("noise().write(o0)"),
+            ParamValue::Int(84),
+            "the inherited seed is a different draw"
+        );
+
+        // Seeded draws repeat exactly, at both parameter and pixel level.
+        for body in [
+            "noise(_seed:0).write(o0)",
+            "noise(_seed:9).write(o0)",
+            "noise(_seed:2+3).write(o0)",
+        ] {
+            let source = format!("search synth\nseed 5\n{body}\nrender(o0)");
+            let pixels = channel_pixels(&source);
+            assert_eq!(pixels.len(), 2 * 4, "{body}: unexpected pixel count");
+            assert_eq!(
+                pixels,
+                channel_pixels(&source),
+                "{body}: pixels are not stable"
+            );
+            assert_eq!(
+                seed_of(body),
+                seed_of(body),
+                "{body}: params are not stable"
+            );
+        }
+        for (left, right) in [
+            ("noise(_seed:0).write(o0)", "noise(_seed:9).write(o0)"),
+            ("noise(_seed:0).write(o0)", "noise().write(o0)"),
+        ] {
+            assert_ne!(
+                channel_pixels(&format!("search synth\nseed 5\n{left}\nrender(o0)")),
+                channel_pixels(&format!("search synth\nseed 5\n{right}\nrender(o0)")),
+                "{left} vs {right}: the seeds must paint differently"
+            );
+        }
+    }
 }
 
 // Surface read/write diagnostics and pass isolation for the 2.x contract:
