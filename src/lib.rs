@@ -30,6 +30,9 @@ mod surface_target_validation_2x;
 mod texture_format;
 mod value;
 mod vm;
+#[cfg(test)]
+#[path = "zero_dimension_guards_tests.rs"]
+mod zero_dimension_guards_tests;
 
 pub use adapters::{fragment_adapter_keys, historic_palette_dimensions, palette_dimensions};
 pub use automation::{

@@ -316,6 +316,7 @@ impl CpuRenderer {
         started: Instant,
         mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>),
     ) -> Result<RenderResult, RenderError> {
+        validate_frame_dimensions(options.width, options.height)?;
         if let Some(control) = plan.control_flow.first() {
             return Err(RenderError::ControlFlow(control));
         }
@@ -667,6 +668,7 @@ pub fn render_effect(
     inputs: &BTreeMap<String, Surface>,
     options: &RenderOptions,
 ) -> Result<Surface, RenderError> {
+    validate_frame_dimensions(options.width, options.height)?;
     let mut mapped;
     let mut inputs = inputs;
     if let Some(aliases) = effect_catalog()?
@@ -1928,6 +1930,15 @@ fn inherit_volume_size(
         if let Some(define) = &spec.define {
             normalized.uniforms.insert(define.clone(), value);
         }
+    }
+    Ok(())
+}
+
+fn validate_frame_dimensions(width: u32, height: u32) -> Result<(), RenderError> {
+    if width == 0 || height == 0 {
+        return Err(RenderError::Surface(SurfaceError::ZeroDimension {
+            dimension: if width == 0 { "width" } else { "height" },
+        }));
     }
     Ok(())
 }
