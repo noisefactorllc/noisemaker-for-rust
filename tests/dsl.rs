@@ -635,7 +635,7 @@ fn part_maybe_compiles_untaken_blocks_and_keeps_occurrences_and_scope() {
 #[test]
 fn tokenizer_tracks_locations_comments_strings_and_numbers() {
     let tokens = tokenize_dsl(
-        "  // first\n/* block */ let x = \"a\\nb\\t!\"; let y=.5e+2",
+        "  // first\n/* block */ let x = \"a\\nb\\t!\"; let y=.5",
         "sample.dsl",
     )
     .unwrap();
@@ -650,8 +650,8 @@ fn tokenizer_tracks_locations_comments_strings_and_numbers() {
         .unwrap();
     assert_eq!(string.lexeme, "\"a\\nb\\t!\"");
     assert_eq!(string.string_value.as_deref(), Some("a\nb\t!"));
-    let number = tokens.iter().find(|token| token.lexeme == ".5e+2").unwrap();
-    assert_eq!(number.number_value, Some(50.0));
+    let number = tokens.iter().find(|token| token.lexeme == ".5").unwrap();
+    assert_eq!(number.number_value, Some(0.5));
     assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
 }
 
@@ -662,7 +662,6 @@ fn tokenizer_failures_are_located_and_fail_closed() {
         ("\"open", "Unterminated string"),
         ("/* open", "Unterminated block comment"),
         ("#12", "L001: Unexpected character '#' at line 1 col 1"),
-        ("1e+", "Invalid number"),
     ] {
         let error = tokenize_dsl(source, "bad.dsl").unwrap_err();
         assert_eq!(
@@ -677,6 +676,29 @@ fn tokenizer_failures_are_located_and_fail_closed() {
         assert!(error.message.contains(message), "{source}: {error}");
         assert!(error.to_string().starts_with("bad.dsl:1:1:"));
     }
+    // A literal too wide for f64 is the remaining fail-closed number error, at
+    // the start of the literal.
+    let wide = format!("1{}", "0".repeat(400));
+    let error = tokenize_dsl(&wide, "bad.dsl").unwrap_err();
+    assert_eq!(
+        (
+            error.source_name.as_str(),
+            error.line,
+            error.column,
+            error.index
+        ),
+        ("bad.dsl", 1, 1, 0)
+    );
+    assert!(error.message.contains("Number out of range"), "{error}");
+    assert!(error.to_string().starts_with("bad.dsl:1:1:"));
+    // `1e+` is no longer a number error: the mantissa is the number and `e` is
+    // an identifier start.
+    let exponent_tokens = tokenize_dsl("1e+", "bad.dsl").expect("no exponent grammar");
+    let exponent_letters: Vec<&str> = exponent_tokens
+        .iter()
+        .map(|token| token.lexeme.as_str())
+        .collect();
+    assert_eq!(exponent_letters, vec!["1", "e", "+", ""]);
     assert!(
         tokenize_dsl("@", "bad.dsl")
             .unwrap_err()
@@ -1415,8 +1437,10 @@ fn edition_1_in_range_float_arguments_compile_without_a_diagnostic() {
 
 #[test]
 fn compiler_rejects_finite_f64_that_overflows_the_f32_parameter_boundary() {
+    // 1e39 as spelled digits: finite in f64, larger than f32::MAX. There is no
+    // exponent grammar, so the literal is written out in full.
     let error = compile_dsl(
-        "search filter; read(o0).palette(rotation:1e100).write(o1)",
+        "search filter; read(o0).palette(rotation:1000000000000000000000000000000000000000).write(o1)",
         "f32-overflow.dsl",
     )
     .unwrap_err();

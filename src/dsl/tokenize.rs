@@ -197,24 +197,18 @@ impl Scanner<'_> {
                 while self.peek(0).is_some_and(|value| value.is_ascii_digit()) {
                     self.advance();
                 }
-                if self.peek(0) == Some('.') {
+                // The fraction exists only when the dot is followed by a digit,
+                // so `1.` is the number 1 plus a dot and `1.2.3` is 1.2 then .3.
+                if self.peek(0) == Some('.')
+                    && self.peek(1).is_some_and(|value| value.is_ascii_digit())
+                {
                     self.advance();
                     while self.peek(0).is_some_and(|value| value.is_ascii_digit()) {
                         self.advance();
                     }
                 }
-                if matches!(self.peek(0), Some('e' | 'E')) {
-                    self.advance();
-                    if matches!(self.peek(0), Some('+' | '-')) {
-                        self.advance();
-                    }
-                    if !self.peek(0).is_some_and(|value| value.is_ascii_digit()) {
-                        return Err(DslError::new("Invalid number", &location));
-                    }
-                    while self.peek(0).is_some_and(|value| value.is_ascii_digit()) {
-                        self.advance();
-                    }
-                }
+                // There is no exponent grammar: `e` starts an identifier, so
+                // `1e5` is the number 1 followed by the identifier `e5`.
                 let lexeme = &self.source[start..self.index];
                 let value = lexeme
                     .parse::<f64>()
@@ -901,20 +895,17 @@ mod number_literals_2x_tests {
     }
 
     #[test]
-    fn number_literals_2x_integers_decimals_and_scientific_notation() {
+    fn number_literals_2x_integers_and_decimals() {
         // The value is the parsed f64, not a prefix of the spelling, and the
         // offset of the EOF token is the width of the literal.
         for (source, lexeme, value) in [
             ("7", "7", 7.0),
             ("0.5", "0.5", 0.5),
             (".5", ".5", 0.5),
+            (".25", ".25", 0.25),
             ("5.0", "5.0", 5.0),
-            ("1e5", "1e5", 100_000.0),
-            ("1E-3", "1E-3", 0.001),
-            ("1e+5", "1e+5", 100_000.0),
-            ("2.5e+2", "2.5e+2", 250.0),
-            (".5e2", ".5e2", 50.0),
-            ("1.2e3", "1.2e3", 1_200.0),
+            ("2.5", "2.5", 2.5),
+            ("1.2", "1.2", 1.2),
         ] {
             let tokens = scanned(source);
             assert_eq!(
@@ -932,18 +923,18 @@ mod number_literals_2x_tests {
     fn number_literals_2x_locations_count_from_the_literal_start() {
         // A literal on a later line reports that line and the column where it
         // begins, so a diagnostic can point at the literal itself.
-        let tokens = scanned("search synth\nseed 3\nnoise(scaleX: 2.5e+2)");
+        let tokens = scanned("search synth\nseed 3\nnoise(scaleX: 2.5)");
         let number = tokens
             .iter()
             .find(|token| token.0 == TokenKind::Number && token.3 == 3)
             .expect("a number token on the third line");
         assert_eq!(
             number,
-            &(TokenKind::Number, "2.5e+2".to_string(), Some(250.0), 3, 15)
+            &(TokenKind::Number, "2.5".to_string(), Some(2.5), 3, 15)
         );
         assert_eq!(
             tokens.last().map(|token| (token.3, token.4)),
-            Some((3, 22)),
+            Some((3, 19)),
             "the EOF token sits just past the closing parenthesis"
         );
     }
@@ -961,11 +952,11 @@ mod number_literals_2x_tests {
             ]
         );
         assert_eq!(
-            scanned("-2.5e-2"),
+            scanned("-2.5"),
             vec![
                 (TokenKind::Operator, "-".to_string(), None, 1, 1),
-                (TokenKind::Number, "2.5e-2".to_string(), Some(0.025), 1, 2),
-                (TokenKind::Eof, String::new(), None, 1, 8),
+                (TokenKind::Number, "2.5".to_string(), Some(2.5), 1, 2),
+                (TokenKind::Eof, String::new(), None, 1, 5),
             ]
         );
         // A method chain after a call keeps every punctuation token in place.
@@ -990,7 +981,7 @@ mod number_literals_2x_tests {
         );
         // The same holds when the argument is a negative literal: the minus
         // stays separate, and `)` and `.` still follow the number.
-        let signed = scanned("noise(scaleX: -2.5e-2).out(o0)");
+        let signed = scanned("noise(scaleX: -2.5).out(o0)");
         let tail: Vec<(&str, usize)> = signed
             .iter()
             .skip_while(|token| token.1 != "-")
@@ -1000,41 +991,51 @@ mod number_literals_2x_tests {
             tail,
             vec![
                 ("-", 15),
-                ("2.5e-2", 16),
-                (")", 22),
-                (".", 23),
-                ("out", 24),
-                ("(", 27),
-                ("o0", 28),
-                (")", 30),
-                ("", 31)
+                ("2.5", 16),
+                (")", 19),
+                (".", 20),
+                ("out", 21),
+                ("(", 24),
+                ("o0", 25),
+                (")", 27),
+                ("", 28)
             ]
         );
     }
 
     #[test]
-    fn number_literals_2x_malformed_exponents_are_located_errors() {
-        // A dangling exponent has no digits, so the literal is rejected where
-        // it starts rather than truncated to its mantissa. One error, no panic.
-        for source in ["1e", "1e+", "1e-", "1E-"] {
-            let error =
-                tokenize_dsl(source, "<test>").expect_err("a dangling exponent is an error");
+    fn number_literals_2x_exponent_letters_are_identifiers_not_errors() {
+        // There is no exponent grammar in 2.x, so a dangling exponent is not a
+        // number error: the number stops at its mantissa and `e` starts an
+        // identifier, which the parser rejects later on its own column.
+        for (source, lexemes) in [
+            ("1e", vec!["1", "e"]),
+            ("1e+", vec!["1", "e", "+"]),
+            ("1e-", vec!["1", "e", "-"]),
+            ("1E-", vec!["1", "E", "-"]),
+        ] {
+            let scanned_tokens = tokenize_dsl(source, "<test>").expect("source tokenizes");
+            let found: Vec<&str> = scanned_tokens
+                .iter()
+                .map(|token| token.lexeme.as_str())
+                .collect();
+            assert_eq!(&found[..lexemes.len()], &lexemes[..], "{source}");
+            assert_eq!(found.len(), lexemes.len() + 1, "{source}: one EOF token");
+            assert_eq!(scanned_tokens[0].number_value, Some(1.0), "{source}");
             assert_eq!(
-                (error.line, error.column, error.message.as_str()),
-                (1, 1, "Invalid number"),
+                scanned_tokens[1].kind,
+                TokenKind::Identifier,
                 "{source}"
             );
-            assert_eq!(error.source_name, "<test>", "{source}");
-            assert_eq!(error.index, 0, "{source}");
-            // The same source on a later line reports that line and the column
-            // of the literal, so the diagnostic follows the source layout.
+            assert_eq!(scanned_tokens[1].number_value, None, "{source}");
+            // The same source on a later line keeps the mantissa's column.
             let placed = format!("search synth\nnoise(scaleX: {source}).out(o0)");
-            let error = tokenize_dsl(&placed, "<test>").expect_err("still an error");
-            assert_eq!(
-                (error.line, error.column),
-                (2, 15),
-                "{source} reported at the wrong place"
-            );
+            let tokens = tokenize_dsl(&placed, "<test>").expect("still lexes");
+            let number = tokens
+                .iter()
+                .find(|token| token.kind == TokenKind::Number)
+                .expect("a number on the second line");
+            assert_eq!((number.line, number.column), (2, 15), "{source}");
         }
     }
 
@@ -1050,6 +1051,17 @@ mod number_literals_2x_tests {
                 (TokenKind::Eof, String::new(), None, 1, 6),
             ]
         );
+        // `0.5.foo` is a number, a dot and an identifier: the dot before a
+        // letter never begins a fraction.
+        assert_eq!(
+            scanned("0.5.foo"),
+            vec![
+                (TokenKind::Number, "0.5".to_string(), Some(0.5), 1, 1),
+                (TokenKind::Punctuation, ".".to_string(), None, 1, 4),
+                (TokenKind::Identifier, "foo".to_string(), None, 1, 5),
+                (TokenKind::Eof, String::new(), None, 1, 8),
+            ]
+        );
         // A digit run glued to letters is a number then an identifier, with the
         // identifier at the column right after the digits.
         assert_eq!(
@@ -1060,20 +1072,23 @@ mod number_literals_2x_tests {
                 (TokenKind::Eof, String::new(), None, 1, 6),
             ]
         );
-        // A glued suffix after an exponent keeps the exponent in the number.
+        // The exponent letter is an identifier start, so the mantissa stops
+        // before it and the tail is a separate identifier.
         assert_eq!(
             scanned("1e5x"),
             vec![
-                (TokenKind::Number, "1e5".to_string(), Some(100_000.0), 1, 1),
-                (TokenKind::Identifier, "x".to_string(), None, 1, 4),
+                (TokenKind::Number, "1".to_string(), Some(1.0), 1, 1),
+                (TokenKind::Identifier, "e5x".to_string(), None, 1, 2),
                 (TokenKind::Eof, String::new(), None, 1, 5),
             ]
         );
-        // The neighbouring forms split the same way instead of hanging.
+        // The neighbouring forms split the same way instead of hanging. In
+        // `1..2` the first dot starts a fresh fraction, so the two numbers are
+        // `1` and `.2` around a lone dot token.
         for (source, numbers) in [
-            ("1..2", vec!["1.", ".2"]),
+            ("1..2", vec!["1", ".2"]),
             ("1.0.0", vec!["1.0", ".0"]),
-            ("1.2e3.4", vec!["1.2e3", ".4"]),
+            ("1.2.3", vec!["1.2", ".3"]),
         ] {
             let found: Vec<String> = tokenize_dsl(source, "<test>")
                 .expect("source tokenizes")
@@ -1087,15 +1102,13 @@ mod number_literals_2x_tests {
 
     #[test]
     fn number_literals_2x_zero_and_leading_zero_spellings_keep_their_value() {
-        // A zero mantissa, an all-zero exponent and leading zeros are the value
-        // they spell; the lexeme stays exactly as written for diagnostics.
+        // A zero mantissa and leading zeros are the decimal value they spell;
+        // there is no octal reading and the lexeme stays exactly as written.
         for (source, lexeme, value) in [
             ("0", "0", 0.0),
             ("0.0", "0.0", 0.0),
-            ("0e0", "0e0", 0.0),
             ("007", "007", 7.0),
-            ("0.5e0", "0.5e0", 0.5),
-            (".5E+2", ".5E+2", 50.0),
+            ("00.5", "00.5", 0.5),
         ] {
             assert_eq!(
                 scanned(source),
@@ -1108,6 +1121,117 @@ mod number_literals_2x_tests {
         }
     }
 }
+
+// Focused edge cases for the dot in a number literal, checked as whole token
+// streams against the canonical noisemaker 2.x lexer (lang/lexer.js). The dot
+// only continues a literal when a digit follows it, and an exponent letter is
+// always an identifier start.
+#[cfg(test)]
+mod number_literals_dot_2x_tests {
+    use super::{TokenKind, tokenize_dsl};
+
+    // Kind, lexeme, and numeric value (when any) for every token, so the split
+    // of a literal is asserted exactly and no stray token is ignored.
+    fn stream(source: &str) -> Vec<(TokenKind, String, Option<f64>)> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| (token.kind, token.lexeme, token.number_value))
+            .collect()
+    }
+
+    fn number(lexeme: &str, value: f64) -> (TokenKind, String, Option<f64>) {
+        (TokenKind::Number, lexeme.to_string(), Some(value))
+    }
+
+    fn ident(lexeme: &str) -> (TokenKind, String, Option<f64>) {
+        (TokenKind::Identifier, lexeme.to_string(), None)
+    }
+
+    fn dot() -> (TokenKind, String, Option<f64>) {
+        (TokenKind::Punctuation, ".".to_string(), None)
+    }
+
+    fn eof() -> (TokenKind, String, Option<f64>) {
+        (TokenKind::Eof, String::new(), None)
+    }
+
+    #[test]
+    fn number_literals_dot_2x_leading_dot_float_is_one_number() {
+        assert_eq!(
+            stream(".5"),
+            vec![number(".5", 0.5), eof()],
+            "leading dot keeps one NUMBER"
+        );
+        assert_eq!(stream(".25"), vec![number(".25", 0.25), eof()]);
+        // A second dot after a leading-dot literal starts a new fraction.
+        assert_eq!(
+            stream(".5.25"),
+            vec![number(".5", 0.5), number(".25", 0.25), eof()]
+        );
+    }
+
+    #[test]
+    fn number_literals_dot_2x_trailing_dot_is_number_then_dot() {
+        // A dot with no digit after it never belongs to the literal.
+        assert_eq!(stream("1."), vec![number("1", 1.0), dot(), eof()]);
+        // In chain position the same split is what the parser sees.
+        assert_eq!(
+            stream("1..2"),
+            vec![number("1", 1.0), dot(), number(".2", 0.2), eof()]
+        );
+        assert_eq!(
+            stream("1.)"),
+            vec![
+                number("1", 1.0),
+                dot(),
+                (TokenKind::Punctuation, ")".to_string(), None),
+                eof()
+            ]
+        );
+    }
+
+    #[test]
+    fn number_literals_dot_2x_multi_dot_splits_into_two_numbers() {
+        // The version-directive reliance: `1.2.3` is `1.2` then `.3`.
+        assert_eq!(
+            stream("1.2.3"),
+            vec![number("1.2", 1.2), number(".3", 0.3), eof()]
+        );
+        assert_eq!(
+            stream("0.5.foo"),
+            vec![number("0.5", 0.5), dot(), ident("foo"), eof()]
+        );
+    }
+
+    #[test]
+    fn number_literals_dot_2x_leading_zero_decimals_are_decimal() {
+        // No octal reading and no error: leading zeros are decimal digits and
+        // the lexeme keeps the spelling.
+        assert_eq!(stream("007"), vec![number("007", 7.0), eof()]);
+        assert_eq!(stream("00.5"), vec![number("00.5", 0.5), eof()]);
+        assert_eq!(stream("0007.25"), vec![number("0007.25", 7.25), eof()]);
+    }
+
+    #[test]
+    fn number_literals_dot_2x_exponent_letter_is_an_identifier() {
+        // `e` is an identifier start, so it never joins the literal.
+        assert_eq!(
+            stream("1e5"),
+            vec![number("1", 1.0), ident("e5"), eof()]
+        );
+        assert_eq!(
+            stream("1.e5"),
+            vec![number("1", 1.0), dot(), ident("e5"), eof()]
+        );
+        assert_eq!(
+            stream("1.0e5"),
+            vec![number("1.0", 1.0), ident("e5"), eof()]
+        );
+        assert_eq!(stream(".5e2"), vec![number(".5", 0.5), ident("e2"), eof()]);
+    }
+}
+
 #[cfg(test)]
 mod string_escapes_2x_tests {
     use super::{TokenKind, tokenize_dsl};

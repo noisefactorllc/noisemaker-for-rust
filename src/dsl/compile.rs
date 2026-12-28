@@ -4917,7 +4917,7 @@ mod tests {
             ("noise(_seed:-3).write(o0)", 3),
             ("noise(_seed:0/0).write(o0)", 3),
             ("noise(_seed:1/0).write(o0)", 3),
-            ("noise(_seed:1e300).write(o0)", 3),
+            ("noise(_seed:1000000000000000000000000000000).write(o0)", 3),
             ("noise(_seed:4294967296).write(o0)", 3),
             ("noise(_seed:true).write(o0)", 3),
             ("noise(_seed:\"3\").write(o0)", 3),
