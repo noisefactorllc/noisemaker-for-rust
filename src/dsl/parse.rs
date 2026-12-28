@@ -1505,3 +1505,84 @@ mod utf8_bom_2x_tests {
         assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
     }
 }
+
+#[cfg(test)]
+mod string_escapes_2x_tests {
+    use super::super::unparse_dsl;
+    use super::{DslChainElement, DslValue, parse_dsl};
+
+    // The value of the first argument of the first call of the first chain.
+    fn first_argument(source: &str) -> DslValue {
+        let program = parse_dsl(source, "escapes.dsl").expect("the source parses");
+        let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+            panic!("the first chain element is a call");
+        };
+        call.args[0].value.clone()
+    }
+
+    #[test]
+    fn string_escapes_2x_parse_reads_escaped_quote_and_backslash() {
+        assert_eq!(
+            first_argument("search synth\nnoise(tag: \"a\\\"b\").write(o0)\nrender(o0)\n"),
+            DslValue::String("a\"b".into())
+        );
+        assert_eq!(
+            first_argument("search synth\nnoise(tag: \"a\\\\b\").write(o0)\nrender(o0)\n"),
+            DslValue::String("a\\b".into())
+        );
+        // `\\` is one backslash, so the next quote closes the literal.
+        assert_eq!(
+            first_argument("search synth\nnoise(tag: \"a\\\\\").write(o0)\nrender(o0)\n"),
+            DslValue::String("a\\".into())
+        );
+    }
+
+    #[test]
+    fn string_escapes_2x_unparse_writes_escapes_that_parse_back() {
+        let source =
+            "search synth\nnoise(tag: \"a\\nb\", ids: [\"c\\\\d\"]).write(o0)\nrender(o0)\n";
+        assert_eq!(first_argument(source), DslValue::String("a\nb".into()));
+
+        let text = unparse_dsl(&parse_dsl(source, "escapes.dsl").expect("the source parses"));
+        assert!(text.contains(r#""a\nb""#), "unparsed text:\n{text}");
+        assert!(
+            !text.contains("a\nb"),
+            "a raw newline would end the literal:\n{text}"
+        );
+        assert!(text.contains(r#""c\\d""#), "unparsed text:\n{text}");
+
+        // The escape the unparser writes must parse back to the same value, so
+        // a reprint stays stable instead of failing on its second pass.
+        let reparsed = parse_dsl(&text, "escapes.dsl").expect("the reprint parses");
+        assert_eq!(unparse_dsl(&reparsed), text);
+        let DslChainElement::Call(call) = &reparsed.chains[0].calls[0] else {
+            panic!("the first chain element is a call");
+        };
+        assert_eq!(call.args[0].value, DslValue::String("a\nb".into()));
+        let DslValue::Array { values, .. } = &call.args[1].value else {
+            panic!("the second argument is an array");
+        };
+        assert_eq!(values, &vec![DslValue::String("c\\d".into())]);
+    }
+
+    #[test]
+    fn string_escapes_2x_unterminated_at_eof_is_one_parse_diagnostic() {
+        let error = parse_dsl("search synth\nseed 3\nnoise(tag: \"ab", "escapes.dsl").unwrap_err();
+        assert_eq!(error.message, "Unterminated string");
+        assert_eq!(error.source_name, "escapes.dsl");
+        // The diagnostic points at the opening quote on line 3.
+        assert_eq!((error.line, error.column), (3, 12), "{error}");
+    }
+
+    #[test]
+    fn string_escapes_2x_unescaped_newline_is_one_parse_diagnostic() {
+        let error = parse_dsl(
+            "search synth\nnoise(tag: \"ab\ncd\").write(o0)\nrender(o0)\n",
+            "escapes.dsl",
+        )
+        .unwrap_err();
+        assert_eq!(error.message, "Unterminated string");
+        // The literal opens at the quote on line 2, not at the newline on 3.
+        assert_eq!((error.line, error.column), (2, 12), "{error}");
+    }
+}

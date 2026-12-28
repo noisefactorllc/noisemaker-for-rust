@@ -797,3 +797,54 @@ mod block_comment_token_sep {
         assert_eq!(effects, vec!["synth/noise", "filter/feedback"]);
     }
 }
+
+#[cfg(test)]
+mod string_escapes_2x_tests {
+    use super::{TokenKind, tokenize_dsl};
+
+    fn value_of(source: &str) -> String {
+        let tokens = tokenize_dsl(source, "<test>").expect("source tokenizes");
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        tokens[0].string_value.clone().expect("a string value")
+    }
+
+    #[test]
+    fn string_escapes_2x_accept_escaped_quote_and_backslash() {
+        assert_eq!(value_of("\"a\\\"b\""), "a\"b");
+        assert_eq!(value_of("\"a\\\\b\""), "a\\b");
+        assert_eq!(value_of("\"\\\"\""), "\"");
+        assert_eq!(value_of("\"a\\\"b\\\"c\""), "a\"b\"c");
+        // A doubled backslash does not escape the closing quote.
+        assert_eq!(value_of("\"a\\\\\""), "a\\");
+        assert_eq!(value_of("\"é\\\"ü\""), "é\"ü");
+        // The lexeme keeps the source spelling, so a diagnostic can quote it.
+        let tokens = tokenize_dsl("\"a\\\"b\"", "<test>").expect("source tokenizes");
+        assert_eq!(tokens[0].lexeme, "\"a\\\"b\"");
+    }
+
+    #[test]
+    fn string_escapes_2x_unterminated_at_eof_names_line_and_column() {
+        let error = tokenize_dsl("search synth\nseed 3\nnoise(tag: \"ab", "<test>").unwrap_err();
+        assert_eq!(error.message, "Unterminated string");
+        assert_eq!((error.line, error.column), (3, 12), "{error}");
+        // A trailing backslash swallows the closing quote, so the string is open.
+        let escaped = tokenize_dsl("noise(tag: \"a\\\"", "<test>").unwrap_err();
+        assert_eq!(escaped.message, "Unterminated string");
+        assert_eq!((escaped.line, escaped.column), (1, 12), "{escaped}");
+    }
+
+    #[test]
+    fn string_escapes_2x_unescaped_newline_names_line_and_column() {
+        let error = tokenize_dsl("search synth\nnoise(tag: \"ab\ncd\")", "<test>").unwrap_err();
+        assert_eq!(error.message, "Unterminated string");
+        assert_eq!((error.line, error.column), (2, 12), "{error}");
+        // The diagnostic is one error and the lexer does not panic: the same
+        // source through the parser returns the same location.
+        let parsed =
+            super::super::parse_dsl("search synth\nnoise(tag: \"ab\ncd\")", "<test>").unwrap_err();
+        assert_eq!((parsed.line, parsed.column), (2, 12), "{parsed}");
+        // An escaped line break is not an unescaped one and keeps the string.
+        let ok = tokenize_dsl("noise(tag: \"a\\\nb\")", "<test>").expect("source tokenizes");
+        assert_eq!(ok[4].string_value.as_deref(), Some("a\\\nb"));
+    }
+}

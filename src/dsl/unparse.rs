@@ -269,11 +269,21 @@ fn write_value(out: &mut String, value: &DslValue, indent: &str) {
 }
 
 fn write_string(out: &mut String, text: &str) {
-    let _ = write!(
-        out,
-        "\"{}\"",
-        text.replace('\\', "\\\\").replace('"', "\\\"")
-    );
+    // A raw line break would end the literal, so the control characters that
+    // the lexer decodes are written back as escapes; the reprint then reads
+    // back as the same value instead of failing on its second pass.
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            other => escaped.push(other),
+        }
+    }
+    let _ = write!(out, "\"{escaped}\"");
 }
 
 // `parse_dsl` reads a scalar back from this text, so a whole number keeps
