@@ -1521,6 +1521,192 @@ mod utf8_bom_2x_tests {
 }
 
 #[cfg(test)]
+mod utf8_bom_contract_2x_tests {
+    use super::super::{DslValue, RenderStep, compile_dsl, unparse_dsl};
+    use super::{DslChainElement, parse_dsl};
+
+    // A leading BOM before `search`, a comment, a directive or whitespace must
+    // leave parse output, unparsed text and compile diagnostics unchanged. Byte
+    // offsets are excluded on purpose: a BOM shifts them by its own three bytes,
+    // while the reported 1-based lines and columns must not move.
+    const SOURCES: [&str; 6] = [
+        "search synth\nseed 3\nnoise().write(o0)\nrender(o0)\n",
+        "/* lead */ search synth\nnoise().write(o0)\nrender(o0)\n",
+        "// lead\nsearch synth\nnoise().write(o0)\nrender(o0)\n",
+        "search synth\nshaders 1\nnoise().write(o0)\nrender(o0)\n",
+        "search synth\nseed 7\ngamut p3\nmigration 2\nnoise().write(o0)\nrender(o0)\n",
+        "\r\nsearch synth\nnoise().write(o0)\nrender(o0)\n",
+    ];
+
+    #[test]
+    fn utf8_bom_2x_leading_bom_matches_bom_free_compilation() {
+        for source in SOURCES {
+            let bare = parse_dsl(source, "bom.dsl").expect("the plain source parses");
+            let bommed = parse_dsl(&format!("\u{feff}{source}"), "bom.dsl")
+                .expect("a leading BOM does not change the program");
+            let places = |program: &super::DslProgram| {
+                let mut places: Vec<(usize, usize)> = vec![(program.loc.line, program.loc.column)];
+                places.extend(
+                    program
+                        .bindings
+                        .iter()
+                        .map(|binding| (binding.loc.line, binding.loc.column)),
+                );
+                places.extend(
+                    program
+                        .chains
+                        .iter()
+                        .map(|chain| (chain.loc.line, chain.loc.column)),
+                );
+                places.push((
+                    program.render.as_ref().map_or(0, |render| render.loc.line),
+                    program
+                        .render
+                        .as_ref()
+                        .map_or(0, |render| render.loc.column),
+                ));
+                places
+            };
+            assert_eq!(places(&bommed), places(&bare), "source {source:?}");
+            assert_eq!(
+                unparse_dsl(&bommed),
+                unparse_dsl(&bare),
+                "source {source:?}"
+            );
+            let bare_plan = compile_dsl(source, "bom.dsl").expect("the plain source compiles");
+            let bom_plan = compile_dsl(&format!("\u{feff}{source}"), "bom.dsl")
+                .expect("a leading BOM does not change compilation");
+            assert_eq!(
+                bom_plan.diagnostics, bare_plan.diagnostics,
+                "source {source:?}"
+            );
+            assert_eq!(bom_plan.search, bare_plan.search, "source {source:?}");
+            assert_eq!(bom_plan.ast.gamut, bare_plan.ast.gamut, "source {source:?}");
+            assert_eq!(bom_plan.render_surface, bare_plan.render_surface);
+            // Step kinds and locations agree; the map keys are a plain debug
+            // rendering so a mismatch names the step instead of a byte offset.
+            assert_eq!(shape(&bom_plan), shape(&bare_plan), "source {source:?}");
+        }
+    }
+
+    fn shape(plan: &super::super::RenderPlan) -> Vec<(String, usize, usize)> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .map(|step| {
+                let (kind, loc) = match step {
+                    RenderStep::Read { loc, .. } => ("read", loc),
+                    RenderStep::Effect { loc, .. } => ("effect", loc),
+                    RenderStep::Write { loc, .. } => ("write", loc),
+                    RenderStep::Read3d { loc, .. } => ("read3d", loc),
+                    RenderStep::Write3d { loc, .. } => ("write3d", loc),
+                };
+                (kind.to_owned(), loc.line, loc.column)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn utf8_bom_2x_string_bom_survives_into_parsed_value_and_compiled_param() {
+        // `filter/text` takes a string `text` parameter, so a BOM inside that
+        // literal must reach the compiled step as data. Raw and `\uFEFF`
+        // spellings of the same character agree.
+        let source = |literal: &str| {
+            format!(
+                "search synth, filter\nnoise().text(text: \"{literal}\").write(o0)\nrender(o0)\n"
+            )
+        };
+        let raw = source("a\u{feff}b");
+        let escaped = source("a\\uFEFFb");
+        let text_of = |source: &str| {
+            let program = parse_dsl(source, "bom.dsl").expect("the string source parses");
+            let call = program
+                .chains
+                .iter()
+                .flat_map(|chain| chain.calls.iter())
+                .find_map(|element| match element {
+                    DslChainElement::Call(call) if call.name == "text" => Some(call),
+                    _ => None,
+                })
+                .expect("the text call parses");
+            match &call.args[0].value {
+                DslValue::String(value) => value.clone(),
+                other => panic!("text is a string, got {other:?}"),
+            }
+        };
+        assert_eq!(text_of(&raw), "a\u{feff}b");
+        assert_eq!(text_of(&escaped), "a\u{feff}b");
+        // The unparser writes the BOM back out, so a round trip keeps the byte.
+        let program = parse_dsl(&raw, "bom.dsl").expect("the string source parses");
+        let text = unparse_dsl(&program);
+        assert!(text.contains('\u{feff}'), "unparsed text:\n{text}");
+        let reparsed = parse_dsl(&text, "bom.dsl").expect("the unparsed text parses");
+        assert_eq!(
+            unparse_dsl(&reparsed),
+            text,
+            "unparsing a BOM literal is stable"
+        );
+        // Compilation carries it into the step's parameter unchanged.
+        let plan = compile_dsl(&raw, "bom.dsl").expect("the string source compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        let carried =
+            plan.chains
+                .iter()
+                .flat_map(|chain| chain.steps.iter())
+                .any(|step| match step {
+                    RenderStep::Effect {
+                        effect_id, params, ..
+                    } => {
+                        effect_id == "filter/text"
+                            && params.get("text")
+                                == Some(&crate::ParamValue::String("a\u{feff}b".to_owned()))
+                    }
+                    _ => false,
+                });
+        assert!(
+            carried,
+            "a compiled step keeps the BOM in `text`: {:?}",
+            shape(&plan)
+        );
+    }
+
+    #[test]
+    fn utf8_bom_2x_stray_bom_fails_through_parse_and_compile_with_a_location() {
+        // Not leading and not inside a string: `parse_dsl` and `compile_dsl`
+        // report the lexer's single located error and neither panics.
+        let source = "search synth\nnoise()\u{feff}.write(o0)\n";
+        let parsed = parse_dsl(source, "bom.dsl").expect_err("a stray BOM is an error");
+        assert_eq!((parsed.line, parsed.column), (2, 8), "{parsed}");
+        assert_eq!(
+            parsed.message, "Unexpected character \"\u{feff}\"",
+            "{parsed}"
+        );
+        let compiled = compile_dsl(source, "bom.dsl").expect_err("a stray BOM is an error");
+        assert_eq!(
+            (compiled.line, compiled.column, &compiled.message),
+            (parsed.line, parsed.column, &parsed.message)
+        );
+        // A leading BOM is fine; a second one right after it is not.
+        let double = parse_dsl("\u{feff}\u{feff}search synth\n", "bom.dsl")
+            .expect_err("only one leading BOM is stripped");
+        assert_eq!(
+            (double.line, double.column, double.index),
+            (1, 1, 3),
+            "{double}"
+        );
+        // A BOM inside a literal on the same line is content, not an error.
+        assert!(
+            parse_dsl(
+                "search synth\nnoise(tag: \"\u{feff}\").write(o0)\n",
+                "bom.dsl"
+            )
+            .is_ok(),
+            "a BOM inside a literal is data"
+        );
+    }
+}
+
+#[cfg(test)]
 mod string_escapes_2x_tests {
     use super::super::unparse_dsl;
     use super::{DslChainElement, DslValue, parse_dsl};

@@ -906,3 +906,104 @@ mod string_escapes_2x_tests {
         assert_eq!(ok[4].string_value.as_deref(), Some("a\\\nb"));
     }
 }
+
+#[cfg(test)]
+mod utf8_bom_parity_2x_tests {
+    use super::{TokenKind, tokenize_dsl};
+
+    // Kind, line and column of every token, including the EOF token. Byte
+    // offsets are excluded on purpose: a leading BOM shifts them by three bytes
+    // while the reported positions must not move at all.
+    fn shape(source: &str) -> Vec<(TokenKind, usize, usize)> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| (token.kind, token.line, token.column))
+            .collect()
+    }
+
+    fn bommed(source: &str) -> String {
+        format!("\u{feff}{source}")
+    }
+
+    #[test]
+    fn utf8_bom_2x_matches_a_bom_free_opening_comment_or_directive() {
+        // A BOM directly before `search`, before a block comment and before a
+        // line comment all leave the same token positions as BOM-free source.
+        for source in [
+            "search synth\nseed 3\nnoise()\n",
+            "/* lead */ search synth\nnoise()\n",
+            "/*lead*/search synth\nnoise()\n",
+            "// lead\nsearch synth\nnoise()\n",
+            "shaders 1\nsearch synth\nnoise().write(o0)\nrender(o0)\n",
+            "search synth\nseed 7\ngamut p3\nmigration 2\nnoise().write(o0)\nrender(o0)\n",
+            "search synth\nlet saved = noise(seed: 64)\nsaved.write(o0)\nrender(o0)\n",
+            "\r\nsearch synth\nnoise()\n",
+        ] {
+            assert_eq!(shape(&bommed(source)), shape(source), "source {source:?}");
+        }
+        // Anchored once so the intent is readable: the BOM consumes no column.
+        assert_eq!(
+            shape("\u{feff}/* lead */ search synth\n"),
+            vec![
+                (TokenKind::Keyword, 1, 12),
+                (TokenKind::Identifier, 1, 19),
+                (TokenKind::Eof, 2, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn utf8_bom_2x_inside_a_string_is_string_content() {
+        // A BOM inside a quoted literal is data: it stays in the value exactly
+        // once whether it is written raw or as the `\uFEFF` escape.
+        let raw = tokenize_dsl("\"a\u{feff}b\"", "<test>").expect("raw BOM literal tokenizes");
+        assert_eq!(raw[0].kind, TokenKind::String);
+        assert_eq!(raw[0].lexeme, "\"a\u{feff}b\"");
+        assert_eq!(raw[0].string_value.as_deref(), Some("a\u{feff}b"));
+        let escaped = tokenize_dsl("\"a\\uFEFFb\"", "<test>").expect("escaped BOM tokenizes");
+        assert_eq!(escaped[0].string_value.as_deref(), Some("a\u{feff}b"));
+        // A triple-quoted literal keeps the BOM as well.
+        let triple = tokenize_dsl("\"\"\"x\u{feff}y\"\"\"", "<test>").expect("triple quoted");
+        assert_eq!(triple[0].string_value.as_deref(), Some("x\u{feff}y"));
+        // A BOM after the opening quote of an otherwise BOM-free file is content,
+        // not a byte-order mark, so no leading-only stripping reaches it.
+        let trailing = tokenize_dsl("search synth\nnoise(tag: \"\u{feff}\")", "<test>")
+            .expect("a BOM-only literal tokenizes");
+        let value = trailing
+            .iter()
+            .find(|token| token.kind == TokenKind::String)
+            .and_then(|token| token.string_value.clone());
+        assert_eq!(value.as_deref(), Some("\u{feff}"));
+    }
+
+    #[test]
+    fn utf8_bom_2x_stray_outside_a_string_is_a_located_error() {
+        // Not leading and not inside a string: the lexer stops at the BOM with
+        // one diagnostic that points at it. No panic and no infinite loop.
+        for (source, line, column, index) in [
+            ("search synth\n\u{feff}noise()\n", 2, 1, 13),
+            (
+                "\u{feff}search synth\nnoise()\u{feff}.write(o0)\n",
+                2,
+                8,
+                23,
+            ),
+            ("search synth\nnoise()\u{feff}", 2, 8, 20),
+            // Only the single leading BOM is stripped, so the second is stray.
+            ("\u{feff}\u{feff}search synth\n", 1, 1, 3),
+        ] {
+            let error = tokenize_dsl(source, "<test>").expect_err("a stray BOM is an error");
+            assert_eq!(
+                (error.line, error.column, error.index),
+                (line, column, index),
+                "source {source:?}: {error}"
+            );
+            assert_eq!(
+                error.message, "Unexpected character \"\u{feff}\"",
+                "{error}"
+            );
+            assert_eq!(error.source_name, "<test>", "{error}");
+        }
+    }
+}
