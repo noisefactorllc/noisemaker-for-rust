@@ -1881,6 +1881,241 @@ mod malformed_args_2x_tests {
 }
 
 #[cfg(test)]
+mod comment_in_arg_list_2x_tests {
+    use super::super::{DslValue, compile_dsl, parse_dsl, unparse_dsl};
+    use super::DslChainElement;
+
+    // Same fixed three-line header as the malformed-argument tests, so the body
+    // starts on line 2, column 1 and reported lines stay predictable.
+    fn source(body: &str) -> String {
+        format!("search synth, filter\n{body}.write(o0)\nrender(o0)\n")
+    }
+
+    fn first_call(body: &str) -> super::DslCall {
+        let program = parse_dsl(&source(body), "comments.dsl").expect(body);
+        let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+            panic!("the first chain element is a call: {body}");
+        };
+        call.clone()
+    }
+
+    // (name, value, line, column) for each argument, in source order.
+    fn args(body: &str) -> Vec<(Option<String>, String, usize, usize)> {
+        first_call(body)
+            .args
+            .iter()
+            .map(|argument| {
+                let value = match &argument.value {
+                    DslValue::Number(number) => format!("{number}"),
+                    DslValue::String(text) => text.clone(),
+                    other => format!("{other:?}"),
+                };
+                (
+                    argument.name.clone(),
+                    value,
+                    argument.loc.line,
+                    argument.loc.column,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_line_comment_between_named_arguments() {
+        // The comment sits after the comma on line 2; the second argument is
+        // still parsed, named, and located on line 3 where it is written.
+        let call = first_call("noise(seed: 1, // c\n octaves: 2)");
+        assert_eq!(call.arg_mode.as_deref(), Some("named"));
+        assert_eq!(
+            args("noise(seed: 1, // c\n octaves: 2)"),
+            vec![
+                (Some("seed".to_string()), "1".to_string(), 2, 13),
+                (Some("octaves".to_string()), "2".to_string(), 3, 11),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_line_comment_between_positional_arguments() {
+        let call = first_call("noise(1, // c\n 2)");
+        assert_eq!(call.arg_mode.as_deref(), Some("positional"));
+        assert_eq!(
+            args("noise(1, // c\n 2)"),
+            vec![(None, "1".to_string(), 2, 7), (None, "2".to_string(), 3, 2),]
+        );
+        // Inside a nested call the same rule holds at a deeper column.
+        assert_eq!(
+            args("noise(scale: pick(1, // c\n 2))"),
+            vec![(
+                Some("scale".to_string()),
+                {
+                    let program =
+                        parse_dsl(&source("noise(scale: pick(1, // c\n 2))"), "comments.dsl")
+                            .expect("nested comment parses");
+                    let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+                        panic!("outer chain element is a call");
+                    };
+                    let DslValue::Call(inner) = &call.args[0].value else {
+                        panic!("the scale argument is a call");
+                    };
+                    assert_eq!(inner.args.len(), 2);
+                    assert_eq!(inner.name, "pick");
+                    assert_eq!((inner.args[1].loc.line, inner.args[1].loc.column), (3, 2));
+                    format!("{:?}", call.args[0].value)
+                },
+                2,
+                14
+            )],
+        );
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_line_comment_directly_before_closing_paren() {
+        // The comment is the last token on the line, so the `)` opens line 3 and
+        // the list still has exactly the one argument written before it.
+        let call = first_call("noise(seed: 1 // c\n)");
+        assert_eq!(call.arg_mode.as_deref(), Some("named"));
+        assert_eq!(call.args.len(), 1);
+        assert_eq!((call.args[0].loc.line, call.args[0].loc.column), (2, 13));
+        // A comment-only body is an empty argument list, not an error.
+        let empty = first_call("noise(// c\n)");
+        assert!(empty.args.is_empty(), "{:?}", empty.args);
+        assert_eq!(empty.arg_mode, None);
+        let empty_block = first_call("noise(/* c */)");
+        assert!(empty_block.args.is_empty(), "{:?}", empty_block.args);
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_block_comment_between_arguments() {
+        // A block comment before the value does not shift the argument name or
+        // drop the value; the value starts where the comment ended.
+        assert_eq!(
+            args("noise(seed: /* c */ 1, octaves: 2)"),
+            vec![
+                (Some("seed".to_string()), "1".to_string(), 2, 21),
+                (Some("octaves".to_string()), "2".to_string(), 2, 33),
+            ]
+        );
+        // A block comment between the name and its colon keeps them separate.
+        assert_eq!(
+            args("noise(seed/*c*/: 1)"),
+            vec![(Some("seed".to_string()), "1".to_string(), 2, 18)]
+        );
+        // The same in a nested list, where the comment ends right before `)`.
+        assert_eq!(
+            args("noise(scale: [1, /* c */ 2])"),
+            vec![(
+                Some("scale".to_string()),
+                {
+                    let program =
+                        parse_dsl(&source("noise(scale: [1, /* c */ 2])"), "comments.dsl")
+                            .expect("nested block comment parses");
+                    let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+                        panic!("outer chain element is a call");
+                    };
+                    let DslValue::Array { values, .. } = &call.args[0].value else {
+                        panic!("the scale argument is an array");
+                    };
+                    assert_eq!(values.len(), 2);
+                    format!("{:?}", call.args[0].value)
+                },
+                2,
+                14
+            )],
+        );
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_commented_call_compiles_and_unparses_cleanly() {
+        // End to end: the commented source produces the same plan and the same
+        // unparsed program as the comment-free source, with no diagnostics.
+        let plain = "search synth\nnoise(seed: 1, octaves: 2).write(o0)\nrender(o0)\n";
+        let commented = "search synth\nnoise(seed: 1, // c\n octaves: 2).write(o0)\nrender(o0)\n";
+        let plan = compile_dsl(commented, "comments.dsl").expect("commented source compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(plan.chains[0].steps.len(), 2);
+        let plain_program = parse_dsl(plain, "comments.dsl").expect("plain source parses");
+        let commented_program =
+            parse_dsl(commented, "comments.dsl").expect("commented source parses");
+        assert_eq!(unparse_dsl(&commented_program), unparse_dsl(&plain_program));
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_trailing_comment_at_eof_without_newline() {
+        // No trailing newline: the last statement and its surface survive, the
+        // render line is unchanged, and no error is raised.
+        for source in [
+            "search synth\nnoise().write(o0)\nrender(o0) // tail",
+            "search synth\nnoise().write(o0)\nrender(o0)// tail",
+            "search synth\nnoise().write(o0)\nrender(o0)/* tail */",
+            "search synth\nnoise().write(o0)\nrender(o0)\n/* tail\n */",
+        ] {
+            let program = parse_dsl(source, "eof.dsl").expect(source);
+            assert_eq!(
+                program
+                    .render
+                    .as_ref()
+                    .map(|surface| (surface.name.as_str(), surface.loc.line)),
+                Some(("o0", 3)),
+                "{source:?}"
+            );
+            let plan = compile_dsl(source, "eof.dsl").expect(source);
+            assert_eq!(plan.render_surface, "o0", "{source:?}");
+        }
+        // The write argument is not swallowed by the trailing comment either.
+        let program =
+            parse_dsl("search synth\nnoise().write(o0)// tail", "eof.dsl").expect("parses");
+        let DslChainElement::Call(call) = &program.chains[0].calls[1] else {
+            panic!("the second chain element is the write call");
+        };
+        assert_eq!(call.name, "write");
+        assert_eq!(call.args.len(), 1);
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_unterminated_block_comment_at_eof_is_a_located_error() {
+        // The lexer error reaches the parser unchanged, anchored on the opener.
+        for (source, line, column) in [
+            ("search synth\nnoise().write(o0)\nrender(o0)\n/* open", 4, 1),
+            ("search synth\nnoise(scale: 1, /* open", 2, 17),
+            ("search synth\nnoise(/*", 2, 7),
+        ] {
+            let error = parse_dsl(source, "eof.dsl").expect_err(source);
+            assert_eq!(error.message, "Unterminated block comment", "{source:?}");
+            assert_eq!((error.line, error.column), (line, column), "{source:?}");
+            let compiled = compile_dsl(source, "eof.dsl").expect_err(source);
+            assert_eq!(
+                (compiled.message.as_str(), compiled.line, compiled.column),
+                (error.message.as_str(), error.line, error.column),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn comment_in_arg_list_2x_slashes_inside_strings_are_string_text() {
+        // A `//` or `/*` in a quoted literal is one string argument; the `)`
+        // after it still closes the list and the literal keeps its text.
+        assert_eq!(
+            args("noise(name: \"a//b\")"),
+            vec![(Some("name".to_string()), "a//b".to_string(), 2, 13)]
+        );
+        assert_eq!(
+            args("noise(name: \"/*c*/\")"),
+            vec![(Some("name".to_string()), "/*c*/".to_string(), 2, 13)]
+        );
+        // A real comment right after the literal is still a comment.
+        assert_eq!(
+            args("noise(name: \"a//b\" /* c */, seed: 1)"),
+            vec![
+                (Some("name".to_string()), "a//b".to_string(), 2, 13),
+                (Some("seed".to_string()), "1".to_string(), 2, 35),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
 mod array_literals_2x_tests {
     use super::super::{DslError, DslValue, Location, unparse_dsl};
     use super::{DslChainElement, parse_dsl};

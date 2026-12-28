@@ -1366,3 +1366,281 @@ mod reserved_word_boundaries_2x_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod comment_boundaries_2x_tests {
+    use super::{TokenKind, tokenize_dsl};
+
+    // (lexeme, line, column) for every token, EOF included.
+    fn positions(source: &str) -> Vec<(String, usize, usize)> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| (token.lexeme, token.line, token.column))
+            .collect()
+    }
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| token.kind)
+            .collect()
+    }
+
+    fn error(source: &str) -> (String, usize, usize, usize) {
+        let error = tokenize_dsl(source, "<test>").expect_err("source must not tokenize");
+        (error.message.clone(), error.line, error.column, error.index)
+    }
+
+    #[test]
+    fn comment_boundaries_2x_line_comment_between_positional_arguments() {
+        // The comment swallows the rest of line one, so `2` and the closing
+        // paren land on line two at their true columns; both arguments survive.
+        assert_eq!(
+            positions("noise(1, // c\n 2)"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("1".to_string(), 1, 7),
+                (",".to_string(), 1, 8),
+                ("2".to_string(), 2, 2),
+                (")".to_string(), 2, 3),
+                (String::new(), 2, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_boundaries_2x_line_comment_between_named_arguments() {
+        assert_eq!(
+            positions("noise(seed: 3, // c\n octaves: 2)"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("seed".to_string(), 1, 7),
+                (":".to_string(), 1, 11),
+                ("3".to_string(), 1, 13),
+                (",".to_string(), 1, 14),
+                ("octaves".to_string(), 2, 2),
+                (":".to_string(), 2, 9),
+                ("2".to_string(), 2, 11),
+                (")".to_string(), 2, 12),
+                (String::new(), 2, 13),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_boundaries_2x_line_comment_before_the_closing_paren() {
+        // A comment as the last thing before `)` adds no token and does not
+        // move the paren off its own line one column.
+        assert_eq!(
+            positions("noise(seed: 3 // c\n)"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("seed".to_string(), 1, 7),
+                (":".to_string(), 1, 11),
+                ("3".to_string(), 1, 13),
+                (")".to_string(), 2, 1),
+                (String::new(), 2, 2),
+            ]
+        );
+        // The whole argument list may be comments only: that is an empty list,
+        // not a stray token.
+        assert_eq!(
+            kinds("noise(// c\n)"),
+            vec![
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Punctuation,
+                TokenKind::Eof,
+            ]
+        );
+        assert_eq!(
+            kinds("noise(/* c */)"),
+            vec![
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Punctuation,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_boundaries_2x_block_comment_inside_an_argument_list() {
+        // A single-line block comment is transparent: the next value keeps the
+        // column where the comment ended.
+        assert_eq!(
+            positions("noise(1, /* c */ 2)"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("1".to_string(), 1, 7),
+                (",".to_string(), 1, 8),
+                ("2".to_string(), 1, 18),
+                (")".to_string(), 1, 19),
+                (String::new(), 1, 20),
+            ]
+        );
+        // A block comment that spans a line advance the line counter for the
+        // token after it, exactly as raw source would.
+        assert_eq!(
+            positions("noise(1, /* x\ny */ 2)"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("1".to_string(), 1, 7),
+                (",".to_string(), 1, 8),
+                ("2".to_string(), 2, 6),
+                (")".to_string(), 2, 7),
+                (String::new(), 2, 8),
+            ]
+        );
+        // A comment between the name and its colon does not fuse them either.
+        assert_eq!(
+            kinds("noise(seed/*c*/: 3)"),
+            vec![
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Number,
+                TokenKind::Punctuation,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_boundaries_2x_trailing_line_comment_at_eof_without_newline() {
+        // The comment runs to end of input with no newline; the token before it
+        // is kept and the stream still ends in exactly one EOF token.
+        assert_eq!(
+            positions("noise().write(o0) // tail"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                (")".to_string(), 1, 7),
+                (".".to_string(), 1, 8),
+                ("write".to_string(), 1, 9),
+                ("(".to_string(), 1, 14),
+                ("o0".to_string(), 1, 15),
+                (")".to_string(), 1, 17),
+                (String::new(), 1, 26),
+            ]
+        );
+        assert_eq!(
+            positions("x//"),
+            vec![("x".to_string(), 1, 1), (String::new(), 1, 4)]
+        );
+        // A comment alone is an empty program, not an error and not a token.
+        assert_eq!(positions("//only"), vec![(String::new(), 1, 7)]);
+        assert_eq!(positions("//"), vec![(String::new(), 1, 3)]);
+    }
+
+    #[test]
+    fn comment_boundaries_2x_trailing_block_comment_at_eof_without_newline() {
+        // A comment closed exactly at end of input is complete.
+        assert_eq!(
+            kinds("noise().write(o0)/* tail */"),
+            vec![
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Punctuation,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Surface,
+                TokenKind::Punctuation,
+                TokenKind::Eof,
+            ]
+        );
+        assert_eq!(positions("/* tail */"), vec![(String::new(), 1, 11)]);
+        // A block comment spanning lines to EOF still advances the EOF line.
+        assert_eq!(
+            positions("noise()/*a\nb*/"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                (")".to_string(), 1, 7),
+                (String::new(), 2, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_boundaries_2x_unterminated_block_comment_at_eof_is_located() {
+        // The opener is the anchor, so the error names the `/*` line/column/byte
+        // index and never falls back to a silent EOF.
+        for (source, line, column, index) in [
+            ("noise(1, /* open", 1, 10, 9),
+            ("x/*", 1, 2, 1),
+            ("search synth\nnoise()\n/* open", 3, 1, 21),
+            ("noise(/*", 1, 7, 6),
+        ] {
+            let (message, got_line, got_column, got_index) = error(source);
+            assert_eq!(message, "Unterminated block comment", "{source:?} message");
+            assert_eq!(
+                (got_line, got_column, got_index),
+                (line, column, index),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn comment_boundaries_2x_slashes_inside_strings_stay_string_text() {
+        // `//` and `/*` inside a quoted literal are content, so the call keeps
+        // its string argument and the `)` after it, and a comment that follows
+        // the literal is still a comment.
+        assert_eq!(
+            positions("noise(\"//not a comment\")"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("\"//not a comment\"".to_string(), 1, 7),
+                (")".to_string(), 1, 24),
+                (String::new(), 1, 25),
+            ]
+        );
+        assert_eq!(
+            positions("noise(\"/*not a comment*/\")"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("\"/*not a comment*/\"".to_string(), 1, 7),
+                (")".to_string(), 1, 26),
+                (String::new(), 1, 27),
+            ]
+        );
+        // A quoted opener never starts a comment and a quoted closer never ends
+        // one: the block comment after the literal is scanned as a comment.
+        assert_eq!(
+            positions("noise(\"a/*\")/*x*/"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                ("\"a/*\"".to_string(), 1, 7),
+                (")".to_string(), 1, 12),
+                (String::new(), 1, 18),
+            ]
+        );
+        // The line counter after a literal containing slashes is unchanged.
+        assert_eq!(
+            positions("let s = \"/*\"\nnoise()"),
+            vec![
+                ("let".to_string(), 1, 1),
+                ("s".to_string(), 1, 5),
+                ("=".to_string(), 1, 7),
+                ("\"/*\"".to_string(), 1, 9),
+                ("noise".to_string(), 2, 1),
+                ("(".to_string(), 2, 6),
+                (")".to_string(), 2, 7),
+                (String::new(), 2, 8),
+            ]
+        );
+    }
+}
