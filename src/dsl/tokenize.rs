@@ -625,3 +625,173 @@ mod tests {
         assert!(error.message.contains("Unterminated string"), "{error}");
     }
 }
+
+/// A single-line `/*...*/` block comment is trivia: it must end the token
+/// before it and start the token after it. Gluing the two neighbours into one
+/// lexeme would turn `filter/*c*/feedback()` into a call on `filterfeedback`,
+/// and would resolve `search synth, filter` to a namespace nobody declared.
+#[cfg(test)]
+mod block_comment_token_sep {
+    use super::*;
+
+    fn lexemes(source: &str) -> Vec<String> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| token.lexeme)
+            .collect()
+    }
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| token.kind)
+            .collect()
+    }
+
+    fn positions(source: &str) -> Vec<(String, usize, usize)> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| (token.lexeme, token.line, token.column))
+            .collect()
+    }
+
+    #[test]
+    fn block_comment_token_sep_splits_adjacent_identifiers() {
+        // The reported case: a namespace list where the comment sits directly
+        // between the namespace name and the following name, with no space.
+        assert_eq!(
+            lexemes("search synth, filter/*c*/feedback()"),
+            vec!["search", "synth", ",", "filter", "feedback", "(", ")", ""]
+        );
+        assert_eq!(
+            kinds("search synth, filter/*c*/feedback()"),
+            vec![
+                TokenKind::Keyword,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Punctuation,
+                TokenKind::Eof,
+            ]
+        );
+        // An empty body and a doubled comment are both normal single-line
+        // block comments, so they separate neighbours the same way.
+        assert_eq!(lexemes("a/**/b"), vec!["a", "b", ""]);
+        assert_eq!(lexemes("a/*c*//*d*/b"), vec!["a", "b", ""]);
+    }
+
+    #[test]
+    fn block_comment_token_sep_does_not_join_or_drop_neighbours() {
+        // Every adjacency keeps both sides and adds no token of its own.
+        for (source, expected) in [
+            (
+                "noise/*c*/(seed: 1)",
+                vec!["noise", "(", "seed", ":", "1", ")", ""],
+            ),
+            ("filter/*c*/feedback", vec!["filter", "feedback", ""]),
+            ("o0/*c*/.x", vec!["o0", ".", "x", ""]),
+            ("1/*c*/2", vec!["1", "2", ""]),
+            ("#f80/*c*/;", vec!["#f80", ";", ""]),
+            ("search/*c*/synth", vec!["search", "synth", ""]),
+        ] {
+            assert_eq!(lexemes(source), expected, "{source}");
+        }
+        // A keyword stays a keyword and a surface reference stays a surface
+        // reference; separation does not re-merge either side.
+        assert_eq!(
+            kinds("search/*c*/synth"),
+            vec![TokenKind::Keyword, TokenKind::Identifier, TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds("o0/*c*/.x"),
+            vec![
+                TokenKind::Surface,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn block_comment_token_sep_keeps_locations_after_the_comment() {
+        // A single-line comment occupies its own columns, so the token after
+        // `/*c*/` starts where the comment ended, not where the token before
+        // it ended.
+        assert_eq!(
+            positions("search synth, filter/*c*/feedback()"),
+            vec![
+                ("search".to_string(), 1, 1),
+                ("synth".to_string(), 1, 8),
+                (",".to_string(), 1, 13),
+                ("filter".to_string(), 1, 15),
+                ("feedback".to_string(), 1, 26),
+                ("(".to_string(), 1, 34),
+                (")".to_string(), 1, 35),
+                (String::new(), 1, 36),
+            ]
+        );
+        // A comment that contains a line break still advances the line, and a
+        // `//` inside it is comment text, not the start of a line comment.
+        assert_eq!(
+            positions("a/*x//y*/b"),
+            vec![
+                ("a".to_string(), 1, 1),
+                ("b".to_string(), 1, 10),
+                (String::new(), 1, 11),
+            ]
+        );
+        assert_eq!(
+            positions("a/* one\ntwo */b"),
+            vec![
+                ("a".to_string(), 1, 1),
+                ("b".to_string(), 2, 7),
+                (String::new(), 2, 8),
+            ]
+        );
+        // A quoted `*/` inside a string is string content and must not close a
+        // comment, so the tokens after the literal are unchanged.
+        assert_eq!(
+            lexemes("noise(\"/*x*/\").write(o0)"),
+            vec![
+                "noise",
+                "(",
+                "\"/*x*/\"",
+                ")",
+                ".",
+                "write",
+                "(",
+                "o0",
+                ")",
+                ""
+            ]
+        );
+    }
+
+    #[test]
+    fn block_comment_token_sep_program_compiles_to_two_effects() {
+        // End to end: the comment separates `filter` from `feedback` and does
+        // not fuse `.feedback()` into a different call, so the plan carries the
+        // two effects the source names.
+        let plan = super::super::compile_dsl(
+            "search synth, filter\nnoise(seed: 1)/*c*/.feedback/*c*/()/*c*/.write/*c*/(o0)\nrender(o0)\n",
+            "block-comment.dsl",
+        )
+        .expect("commented source compiles cleanly");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        let effects: Vec<&str> = plan.chains[0]
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                super::super::RenderStep::Effect { effect_id, .. } => Some(effect_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(effects, vec!["synth/noise", "filter/feedback"]);
+    }
+}
