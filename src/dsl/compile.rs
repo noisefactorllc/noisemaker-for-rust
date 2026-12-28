@@ -4830,3 +4830,219 @@ mod surface_diagnostics_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod let_id_keys_tests {
+    use super::*;
+
+    // ---- `_id` key isolation across let-bound effect chains ----
+
+    fn let_id_keys_plan(source: &str, label: &str) -> RenderPlan {
+        compile_dsl(source, label)
+            .unwrap_or_else(|error| panic!("{label}: expected a compiled plan, got {error}"))
+    }
+
+    fn let_id_keys_inline_keys(step: &RenderStep) -> Vec<String> {
+        let RenderStep::Effect { inline_chains, .. } = step else {
+            return Vec::new();
+        };
+        let mut keys = Vec::new();
+        for inline in inline_chains {
+            for inner in &inline.chain.steps {
+                if let RenderStep::Effect {
+                    state_key: Some(key),
+                    ..
+                } = inner
+                {
+                    keys.push(key.clone());
+                }
+            }
+        }
+        keys
+    }
+
+    // Every stored key in plan order, including keys held by the inline chains
+    // that chain arguments compile into.
+    fn let_id_keys_all(plan: &RenderPlan, label: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        for chain in &plan.chains {
+            for step in &chain.steps {
+                if let RenderStep::Effect {
+                    effect_id,
+                    element_id,
+                    step_index,
+                    state_key: Some(key),
+                    ..
+                } = step
+                {
+                    let index = step_index.unwrap_or_else(|| {
+                        panic!("{label}: effect {effect_id} has a key but no step index")
+                    });
+                    assert_eq!(
+                        *key,
+                        state_key_for_step(index, element_id.as_deref(), Some(effect_id.as_str())),
+                        "{label}: key of {effect_id} disagrees with its element id"
+                    );
+                    keys.push(key.clone());
+                }
+                keys.extend(let_id_keys_inline_keys(step));
+            }
+        }
+        keys
+    }
+
+    fn let_id_keys_of<'a>(keys: &'a [String], id: &str) -> Vec<&'a str> {
+        let prefix = format!("id_{id}@");
+        keys.iter()
+            .map(String::as_str)
+            .filter(|key| key.starts_with(&prefix))
+            .collect()
+    }
+
+    // Two distinct `_id` strings meet in one let-bound chain: `a` on the
+    // generator held by the let, `i` on the filter applied at the use. Each key
+    // must anchor only its own step, and the unlabelled write stays off the id
+    // namespace.
+    #[test]
+    fn let_id_keys_distinct_ids_stay_isolated_in_one_chain() {
+        let source = "search synth, filter, mixer\n\
+                      let a = noise(_id: \"a\")\n\
+                      a().invert(_id: \"i\").write(o0)\n\
+                      render(o0)\n";
+        let plan = let_id_keys_plan(source, "let_id_keys one chain");
+        assert!(
+            plan.diagnostics.is_empty(),
+            "let_id_keys one chain: {:?}",
+            plan.diagnostics
+        );
+        let keys = let_id_keys_all(&plan, "let_id_keys one chain");
+        assert_eq!(keys, ["id_a@synth.noise", "id_i@filter.invert"], "{keys:?}");
+        assert_ne!(
+            let_id_keys_of(&keys, "a")[0],
+            let_id_keys_of(&keys, "i")[0],
+            "let_id_keys one chain: {keys:?}"
+        );
+    }
+
+    // One unlabelled let used twice, each use writing its own `_id`: the two
+    // use-site labels stay separate, and neither use inherits or overwrites the
+    // sibling's key.
+    #[test]
+    fn let_id_keys_multiple_uses_of_one_let_keep_their_own_keys() {
+        let source = "search synth, filter\n\
+                      let a = noise\n\
+                      a(_id: \"x\").write(o0)\n\
+                      a(_id: \"y\").invert(_id: \"z\").write(o1)\n\
+                      render(o0)\n";
+        let plan = let_id_keys_plan(source, "let_id_keys multiple uses");
+        assert!(
+            plan.diagnostics.is_empty(),
+            "let_id_keys multiple uses: {:?}",
+            plan.diagnostics
+        );
+        let keys = let_id_keys_all(&plan, "let_id_keys multiple uses");
+        assert_eq!(let_id_keys_of(&keys, "x"), ["id_x@synth.noise"], "{keys:?}");
+        assert_eq!(let_id_keys_of(&keys, "y"), ["id_y@synth.noise"], "{keys:?}");
+        assert_eq!(
+            let_id_keys_of(&keys, "z"),
+            ["id_z@filter.invert"],
+            "{keys:?}"
+        );
+        assert_ne!(
+            let_id_keys_of(&keys, "x")[0],
+            let_id_keys_of(&keys, "y")[0],
+            "let_id_keys multiple uses: {keys:?}"
+        );
+        assert_eq!(keys.len(), 3, "let_id_keys multiple uses: {keys:?}");
+    }
+
+    // Sibling lets hold different written `_id` strings, so each keeps its own
+    // origin and its own key: no S011, no S010, and no first-one-wins.
+    #[test]
+    fn let_id_keys_sibling_lets_do_not_share_an_origin_or_a_key() {
+        let source = "search synth, mixer\n\
+                      let left = noise(_id: \"left\")\n\
+                      let right = perlin(_id: \"right\")\n\
+                      left().write(o0)\n\
+                      right().write(o1)\n\
+                      render(o0)\n";
+        let plan = let_id_keys_plan(source, "let_id_keys sibling lets");
+        assert!(
+            plan.diagnostics.is_empty(),
+            "let_id_keys sibling lets: {:?}",
+            plan.diagnostics
+        );
+        let keys = let_id_keys_all(&plan, "let_id_keys sibling lets");
+        assert_eq!(
+            let_id_keys_of(&keys, "left"),
+            ["id_left@synth.noise"],
+            "{keys:?}"
+        );
+        assert_eq!(
+            let_id_keys_of(&keys, "right"),
+            ["id_right@synth.perlin"],
+            "{keys:?}"
+        );
+        assert_ne!(
+            let_id_keys_of(&keys, "left")[0],
+            let_id_keys_of(&keys, "right")[0],
+            "let_id_keys sibling lets: {keys:?}"
+        );
+    }
+
+    // A `_id` on a let-held single-call chain keeps its own key inside the
+    // inline chain that a chain argument compiles into, separate from the
+    // `_id` on the consuming chain and from the let's other uses.
+    #[test]
+    fn let_id_keys_nested_argument_keeps_its_own_key() {
+        let source = "search synth, filter, mixer\n\
+                      let tex = perlin(_id: \"n\")\n\
+                      solid().blendMode(blendTex: tex()).invert(_id: \"i\").write(o0)\n\
+                      render(o0)\n";
+        let plan = let_id_keys_plan(source, "let_id_keys nested argument");
+        assert!(
+            plan.diagnostics.is_empty(),
+            "let_id_keys nested argument: {:?}",
+            plan.diagnostics
+        );
+        let keys = let_id_keys_all(&plan, "let_id_keys nested argument");
+        assert_eq!(
+            let_id_keys_of(&keys, "n"),
+            ["id_n@synth.perlin"],
+            "{keys:?}"
+        );
+        assert_eq!(
+            let_id_keys_of(&keys, "i"),
+            ["id_i@filter.invert"],
+            "{keys:?}"
+        );
+    }
+
+    // The same let-bound `_id` reached by two uses would put one key on two
+    // effects, so the compiler refuses it: distinct keys are the only way to
+    // reuse a let, and a shared key never compiles.
+    #[test]
+    fn let_id_keys_reused_let_label_is_refused_not_collided() {
+        let source = "search synth\n\
+                      let a = noise(_id: \"a\")\n\
+                      a().write(o0)\n\
+                      a().write(o1)\n\
+                      render(o0)\n";
+        let error = compile_dsl(source, "let_id_keys reused label")
+            .err()
+            .unwrap_or_else(|| {
+                panic!("let_id_keys reused label: reusing a let `_id` twice must be refused")
+            });
+        assert_eq!(
+            error.message,
+            "S011: _id: \"a\" is in a 'let' value used more than once, so its uses would share one id",
+            "let_id_keys reused label"
+        );
+        assert_eq!(
+            (error.line, error.column),
+            (2, 20),
+            "let_id_keys reused label: {}",
+            error.message
+        );
+    }
+}
