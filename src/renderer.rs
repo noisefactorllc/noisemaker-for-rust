@@ -2713,8 +2713,8 @@ mod cache_tests {
             let one_start = one.as_ptr() as usize;
             let two_start = two.as_ptr() as usize;
             assert!(
-                one_start + one.len() * std::mem::size_of::<f32>() <= two_start
-                    || two_start + two.len() * std::mem::size_of::<f32>() <= one_start,
+                one_start + std::mem::size_of_val(one) <= two_start
+                    || two_start + std::mem::size_of_val(two) <= one_start,
                 "independent owners must not share one {name} allocation"
             );
         }
