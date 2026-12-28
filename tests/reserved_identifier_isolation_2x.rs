@@ -96,17 +96,28 @@ fn reserved_identifier_isolation_names_match_a_plain_control_name_in_every_shape
 
 #[test]
 fn reserved_identifier_isolation_surface_positions_are_grammar_only() {
+    // A bare identifier in a surface position is rejected by the position
+    // grammar, so the message is the surface-reference contract itself and
+    // never names the identifier as unknown, reserved or prototype-like.
+    const WRITE_SURFACE: &str = "write(surface) requires a surface reference o0 through o7";
     for name in RESERVED {
-        // `write()` needs a current image, so a bare name is rejected there for
-        // every spelling, and never as an unknown name.
+        let control = control_for(name);
+        // `write()` takes `oN` only, so a bare name is rejected there for every
+        // spelling, and never as an unknown name.
         let write = compile_dsl(
             &format!("search synth\nseed 3\nnoise().write({name})\nrender(o0)"),
             "reserved_isolation",
         )
         .expect_err("write(name) is outside the oN grammar");
-        assert!(
-            write.message.contains("requires a current image"),
-            "{name}: {write}"
+        assert_eq!(write.message, WRITE_SURFACE, "{name}: {write}");
+        let write_control = compile_dsl(
+            &format!("search synth\nseed 3\nnoise().write({control})\nrender(o0)"),
+            "reserved_isolation",
+        )
+        .expect_err("write(control) is outside the oN grammar");
+        assert_eq!(
+            write_control.message, write.message,
+            "{name}: reserved name must fail exactly like the control {control}"
         );
         // `render()` takes `oN` only.
         let render = compile_dsl(
@@ -115,6 +126,15 @@ fn reserved_identifier_isolation_surface_positions_are_grammar_only() {
         )
         .expect_err("render(name) is outside the oN grammar");
         assert_eq!(render.message, "Expected surface reference", "{name}");
+        let render_control = compile_dsl(
+            &format!("search synth\nseed 3\nnoise().write(o0)\nrender({control})"),
+            "reserved_isolation",
+        )
+        .expect_err("render(control) is outside the oN grammar");
+        assert_eq!(
+            render_control.message, render.message,
+            "{name}: reserved name must fail exactly like the control {control}"
+        );
     }
 }
 
