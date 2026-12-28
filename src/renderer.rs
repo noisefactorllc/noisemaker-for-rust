@@ -2683,12 +2683,42 @@ mod cache_tests {
         assert_eq!(first.particle_groups.len(), 2);
         assert_eq!(changed.particle_groups.len(), 2);
         assert_eq!(repeated.particle_groups.len(), 2);
-        assert_ne!(
-            first.particle_groups[0].original_allocations["global_xyz"],
-            first.particle_groups[1].original_allocations["global_xyz"],
-            "independent owners must not share one allocation"
-        );
-        for name in ["global_xyz", "global_vel", "global_rgba"] {
+        const OWNER_STATE_NAMES: [&str; 3] = ["global_xyz", "global_vel", "global_rgba"];
+        // Both owners' resident buffers stay alive for the whole check, so
+        // isolation is asserted on storage that exists simultaneously instead
+        // of on `original_allocations` addresses captured at different
+        // moments: once a buffer is dropped the allocator may hand that same
+        // block to the next owner, which says nothing about buffer sharing.
+        for name in OWNER_STATE_NAMES {
+            for owner in [0usize, 1] {
+                let group = &first.particle_groups[owner];
+                assert!(
+                    group.original_allocations.contains_key(name),
+                    "owner {owner} must record a source allocation for {name}"
+                );
+                assert!(
+                    group.resources.contains_key(name),
+                    "owner {owner} must expose a resident buffer for {name}"
+                );
+            }
+            let one = first.particle_groups[0].resources[name].data();
+            let two = first.particle_groups[1].resources[name].data();
+            assert!(!one.is_empty(), "owner one {name} must not be empty");
+            assert!(!two.is_empty(), "owner two {name} must not be empty");
+            assert_eq!(
+                one.len(),
+                two.len(),
+                "both owners' {name} buffers must be equally sized"
+            );
+            let one_start = one.as_ptr() as usize;
+            let two_start = two.as_ptr() as usize;
+            assert!(
+                one_start + one.len() * std::mem::size_of::<f32>() <= two_start
+                    || two_start + two.len() * std::mem::size_of::<f32>() <= one_start,
+                "independent owners must not share one {name} allocation"
+            );
+        }
+        for name in OWNER_STATE_NAMES {
             assert_eq!(
                 first.particle_groups[0].resources[name],
                 changed.particle_groups[0].resources[name],
