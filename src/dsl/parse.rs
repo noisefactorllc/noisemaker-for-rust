@@ -376,6 +376,63 @@ impl Parser {
         Ok(true)
     }
 
+    fn at_search(&self) -> bool {
+        if self.peek(0).kind == TokenKind::Identifier && self.peek(0).lexeme == "search" {
+            return true;
+        }
+        if self.peek(0).lexeme != "search" {
+            return false;
+        }
+        // `search(...)` or `search.x` is a call on a binding named search.
+        let next = self.peek(1);
+        !(next.kind == TokenKind::Punctuation && (next.lexeme == "(" || next.lexeme == "."))
+    }
+
+    fn parse_search(&mut self, program: &mut DslProgram) -> Result<(), DslError> {
+        let start = self.peek(0).clone();
+        self.current += 1;
+        if !program.search.is_empty() {
+            return Err(DslError::new(
+                "P004: Only one search directive is allowed per program",
+                &start.location(),
+            ));
+        }
+        if !program.chains.is_empty()
+            || !program.bindings.is_empty()
+            || !program.parts.is_empty()
+            || program.render.is_some()
+        {
+            return Err(DslError::new(
+                "P004: search directive must appear before other statements",
+                &start.location(),
+            ));
+        }
+        loop {
+            let token = self.peek(0).clone();
+            let namespace = token.kind == TokenKind::Identifier
+                || (token.kind == TokenKind::Keyword && token.lexeme == "render");
+            // A namespace list is one line: reaching the next line, a comma
+            // with nothing after it, or the end of input leaves the slot empty
+            // rather than adopting the next statement's first identifier.
+            if !namespace || token.line != start.line {
+                return Err(DslError::new(
+                    format!(
+                        "P004: Invalid namespace '{}' in search directive",
+                        token.lexeme
+                    ),
+                    &token.location(),
+                ));
+            }
+            self.current += 1;
+            program.search.push(token.lexeme);
+            if !self.take_if(&[","]) {
+                break;
+            }
+        }
+        self.take_if(&[";"]);
+        Ok(())
+    }
+
     fn parse_program(mut self) -> Result<DslProgram, DslError> {
         let loc = self.peek(0).location();
         let mut program = DslProgram {
@@ -394,24 +451,8 @@ impl Parser {
         if self.at_directive("shaders") {
             self.parse_shaders_pragma(&program)?;
         }
-        if self.take_if(&["search"]) {
-            loop {
-                let token = self.peek(0).clone();
-                if token.kind != TokenKind::Identifier
-                    && !(token.kind == TokenKind::Keyword && token.lexeme == "render")
-                {
-                    return Err(DslError::new(
-                        "Expected namespace after search",
-                        &token.location(),
-                    ));
-                }
-                self.current += 1;
-                program.search.push(token.lexeme);
-                if !self.take_if(&[","]) {
-                    break;
-                }
-            }
-            self.take_if(&[";"]);
+        if self.at_search() {
+            self.parse_search(&mut program)?;
         }
         while !self.at_end() {
             if self.take_if(&[";"]) {
@@ -422,6 +463,10 @@ impl Parser {
                 continue;
             }
             if self.parse_directive(&mut program)? {
+                continue;
+            }
+            if self.at_search() {
+                self.parse_search(&mut program)?;
                 continue;
             }
             if self.check("part")

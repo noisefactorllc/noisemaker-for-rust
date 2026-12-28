@@ -2,6 +2,9 @@ mod compile;
 mod draws;
 mod error;
 mod parse;
+#[cfg(test)]
+#[path = "search_render_directives_2x_tests.rs"]
+mod search_render_directives_2x_tests;
 pub(crate) mod state;
 mod tokenize;
 mod unparse;
