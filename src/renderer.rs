@@ -3151,3 +3151,161 @@ mod cache_tests {
         assert_eq!(exec_2x.bundle.image.as_ref().unwrap().width(), 8);
     }
 }
+
+#[cfg(test)]
+mod volume_copy_tests {
+    use std::collections::BTreeMap;
+
+    use super::{ChainBundle, run_surface_io_step};
+    use crate::Surface;
+    use crate::dsl::{Location, RenderStep};
+
+    fn io() -> Location {
+        Location {
+            source_name: "<dsl>".into(),
+            line: 0,
+            column: 0,
+            index: 0,
+        }
+    }
+
+    fn volume(size: u32, marker: f32) -> Surface {
+        let mut surface = Surface::new(size, size * size).unwrap();
+        surface.data_mut().fill(marker);
+        surface
+    }
+
+    fn write3d(volume: &str, geometry: &str) -> RenderStep {
+        RenderStep::Write3d {
+            volume: volume.into(),
+            geometry: geometry.into(),
+            loc: io(),
+        }
+    }
+
+    fn read3d(volume: &str, geometry: &str) -> RenderStep {
+        RenderStep::Read3d {
+            volume: volume.into(),
+            geometry: geometry.into(),
+            loc: io(),
+        }
+    }
+
+    fn bundle(size: u32, marker: f32) -> ChainBundle {
+        ChainBundle {
+            volume: Some(volume(size, marker)),
+            geometry: Some(volume(size, marker * 2.0)),
+            ..ChainBundle::default()
+        }
+    }
+
+    // Break caught: storing the volume/geometry pair by handle into a shared
+    // atlas table that re-derives its size on read would let a later, differently
+    // sized write clobber the copy's stored 4-size dimensions and samples.
+    #[test]
+    fn volume_copy_atlas_preservation_copy_keeps_source_atlas() {
+        let mut surfaces = BTreeMap::new();
+        run_surface_io_step(&write3d("vol0", "geo0"), bundle(4, 0.25), &mut surfaces).unwrap();
+        // The copy is read back while the written source still exists at 4.
+        let copied = run_surface_io_step(
+            &read3d("vol0", "geo0"),
+            ChainBundle::default(),
+            &mut surfaces,
+        )
+        .unwrap();
+        assert_eq!(copied.volume_size, Some(4));
+        assert_eq!(
+            (
+                copied.volume.as_ref().unwrap().width(),
+                copied.volume.as_ref().unwrap().height()
+            ),
+            (4, 16)
+        );
+
+        // A later write at another atlas size must not change what the copy
+        // reports when it is read again.
+        run_surface_io_step(&write3d("vol1", "geo1"), bundle(8, 0.75), &mut surfaces).unwrap();
+        let mut kept = BTreeMap::new();
+        kept.insert("vol0".to_owned(), copied.volume.clone().unwrap());
+        kept.insert("geo0".to_owned(), copied.geometry.clone().unwrap());
+        let reread =
+            run_surface_io_step(&read3d("vol0", "geo0"), ChainBundle::default(), &mut kept)
+                .unwrap();
+        assert_eq!(reread.volume_size, Some(4));
+        assert_eq!(reread.volume.as_ref().unwrap().width(), 4);
+        assert_eq!(reread.volume.as_ref().unwrap().height(), 16);
+        assert_eq!(reread.geometry.as_ref().unwrap().width(), 4);
+        assert_eq!(reread.volume.as_ref().unwrap().data()[0], 0.25);
+        assert_eq!(reread.geometry.as_ref().unwrap().data()[0], 0.5);
+    }
+
+    // Break caught: overwriting a written name with a different atlas size must
+    // replace that name only; it must not resize or alias surfaces already
+    // handed out for it.
+    #[test]
+    fn volume_copy_atlas_preservation_overwrite_does_not_resize_prior_copy() {
+        let mut surfaces = BTreeMap::new();
+        let first = run_surface_io_step(&write3d("vol0", "geo0"), bundle(4, 0.25), &mut surfaces)
+            .unwrap()
+            .volume
+            .unwrap();
+        run_surface_io_step(&write3d("vol0", "geo0"), bundle(8, 0.75), &mut surfaces).unwrap();
+        assert_eq!(
+            (surfaces["vol0"].width(), surfaces["vol0"].height()),
+            (8, 64)
+        );
+        assert_eq!(
+            (surfaces["geo0"].width(), surfaces["geo0"].height()),
+            (8, 64)
+        );
+        assert_eq!(
+            (first.width(), first.height()),
+            (4, 16),
+            "prior copy resized"
+        );
+        assert_eq!(first.data()[0], 0.25, "prior copy aliased");
+        let read = run_surface_io_step(
+            &read3d("vol0", "geo0"),
+            ChainBundle::default(),
+            &mut surfaces,
+        )
+        .unwrap();
+        assert_eq!(read.volume_size, Some(8));
+        assert_eq!(read.volume.as_ref().unwrap().data()[0], 0.75);
+    }
+
+    // Break caught: sharing one atlas-name table between distinct write3d names
+    // would let writing vol1 at 8 overwrite what vol0 stored at 4.
+    #[test]
+    fn volume_copy_atlas_preservation_distinct_names_stay_isolated() {
+        let mut surfaces = BTreeMap::new();
+        run_surface_io_step(&write3d("vol0", "geo0"), bundle(4, 0.25), &mut surfaces).unwrap();
+        run_surface_io_step(&write3d("vol1", "geo1"), bundle(8, 0.75), &mut surfaces).unwrap();
+        assert_eq!(
+            (surfaces["vol0"].width(), surfaces["vol0"].height()),
+            (4, 16)
+        );
+        assert_eq!(
+            (surfaces["vol1"].width(), surfaces["vol1"].height()),
+            (8, 64)
+        );
+        let read0 = run_surface_io_step(
+            &read3d("vol0", "geo0"),
+            ChainBundle::default(),
+            &mut surfaces,
+        )
+        .unwrap();
+        let read1 = run_surface_io_step(
+            &read3d("vol1", "geo1"),
+            ChainBundle::default(),
+            &mut surfaces,
+        )
+        .unwrap();
+        assert_eq!(read0.volume_size, Some(4));
+        assert_eq!(read1.volume_size, Some(8));
+        assert_eq!(read0.volume.as_ref().unwrap().width(), 4);
+        assert_eq!(read1.volume.as_ref().unwrap().width(), 8);
+        assert_eq!(read0.geometry.as_ref().unwrap().data()[0], 0.5);
+        assert_eq!(read1.geometry.as_ref().unwrap().data()[0], 1.5);
+    }
+}
