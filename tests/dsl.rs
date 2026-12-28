@@ -774,7 +774,7 @@ fn parser_preserves_search_order_render_namespace_and_optional_semicolons() {
     assert!(
         late_search
             .message
-            .contains("Expected effect or IO function name")
+            .contains("P004: search directive must appear before other statements")
     );
 }
 
