@@ -4,6 +4,10 @@ mod error;
 mod parse;
 pub(crate) mod state;
 mod tokenize;
+mod unparse;
+#[cfg(test)]
+#[path = "unparse_tests.rs"]
+mod unparse_tests;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Location {
@@ -25,3 +29,4 @@ pub use parse::{
 };
 pub use state::{ScalarExpression, StateParameter};
 pub use tokenize::{Token, TokenKind, tokenize_dsl};
+pub use unparse::unparse_dsl;
