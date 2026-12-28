@@ -4,6 +4,9 @@ mod adapters;
 pub mod automation;
 pub mod catalog;
 pub mod cli;
+#[cfg(test)]
+#[path = "color_vector_precision_tests.rs"]
+mod color_vector_precision_tests;
 pub mod draw_ops;
 pub mod dsl;
 mod error;
