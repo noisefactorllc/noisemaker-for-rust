@@ -4159,6 +4159,116 @@ mod tests {
         assert_eq!(effect_id, "synth/noise", "first declaration effect id");
     }
 
+    // --- GAP-838: a `let` that re-enters its own expansion is refused ---------
+    //
+    // A chain argument that is still open cannot be its own argument: the
+    // compiler returns a diagnostic instead of recursing. Every case below runs
+    // through a plain `compile_dsl`, so a regression aborts the test process with
+    // a stack overflow rather than passing quietly. Removing the `open_chains`
+    // check in `CompileScope::compile_inline_chain` makes the two `Circular
+    // effect binding` cases (and the alias copy below) overflow the stack.
+    fn compile_gap_838(body: &str) -> Result<RenderPlan, DslError> {
+        compile_dsl(
+            &format!("search synth, mixer\nseed 7\n{body}\n"),
+            "gap_838.dsl",
+        )
+    }
+
+    fn gap_838_cycle(body: &str, name: &str) {
+        let error = compile_gap_838(body).expect_err("a let cycle must be refused");
+        assert_eq!(
+            error.message,
+            format!("Circular effect binding '{name}'"),
+            "{body:?}"
+        );
+        assert_eq!((error.line, error.column), (3, 29), "{body:?}");
+    }
+
+    // (1) `c`'s saved argument reads `c`, so the declaration is its own input.
+    #[test]
+    fn gap_838_self_cycle_is_a_diagnostic() {
+        gap_838_cycle(
+            "let c = blendMode(blendTex: noise().c());\nnoise().c().write(o0)",
+            "c",
+        );
+    }
+
+    // (2) Two saved mixers reach each other; the loop closes when `a` reopens.
+    #[test]
+    fn gap_838_mutual_cycle_is_a_diagnostic() {
+        gap_838_cycle(
+            "let a = blendMode(blendTex: noise().b());\n\
+             let b = blendMode(blendTex: noise().a());\n\
+             noise().a().write(o0)",
+            "a",
+        );
+    }
+
+    // A bare alias copied back into its own argument really recurses: `c` names
+    // `a`, whose argument reads `c`. With the guard removed this program
+    // overflows the stack, so the diagnostic below is load-bearing.
+    #[test]
+    fn gap_838_alias_copied_into_its_own_argument_is_a_diagnostic() {
+        gap_838_cycle(
+            "let a = blendMode(blendTex: noise().c());\nlet c = a;\n\
+             noise().a().write(o0)",
+            "c",
+        );
+    }
+
+    // (3) The redeclared bare alias `let a = noise().noise()` never reaches a
+    // cycle: a two-call chain is not callable, so `a()` is refused while the
+    // callee resolves, before any expansion opens. The contract is a plain
+    // compilation error at the same line and column as the cycle cases -- not a
+    // stack overflow. The neighbouring program renames the two-call chain and
+    // has no reuse at all, yet is refused identically, so this assertion tracks
+    // the non-callable rule rather than cycle detection.
+    #[test]
+    fn gap_838_redeclared_bare_alias_cycle_is_refused_before_expanding() {
+        let expected = "Unknown effect \"a\" in search namespaces synth, mixer";
+        let cycle = compile_gap_838(
+            "let a = noise().noise();\nlet c = a();\n\
+             let a = blendMode(blendTex: c);\nnoise().a().write(o0)",
+        )
+        .expect_err("a redeclared bare-alias chain must be refused");
+        assert_eq!(cycle.message, expected);
+        assert_eq!((cycle.line, cycle.column), (5, 29));
+        let no_cycle = compile_gap_838(
+            "let b = noise().noise();\nlet c = b();\n\
+             let a = blendMode(blendTex: c);\nnoise().a().write(o0)",
+        )
+        .expect_err("a two-call chain is not callable");
+        assert_eq!(no_cycle.message, expected.replace("\"a\"", "\"b\""));
+        assert_eq!((no_cycle.line, no_cycle.column), (5, 29));
+    }
+
+    // Non-vacuity: the guard refuses only a reopened argument. An unused
+    // binding, an earlier same-named binding, a single use of a saved mixer, a
+    // bare alias of a one-call binding and one half of a mutual pair all
+    // compile with no diagnostics, so the assertions above are not satisfied by
+    // a compiler that rejects every `let`.
+    #[test]
+    fn gap_838_control_programs_still_compile() {
+        for body in [
+            "let c = blendMode(blendTex: noise());\nnoise().write(o0)",
+            "let c = blendMode(blendTex: noise());\n\
+             let c = blendMode(blendTex: noise().c());\nnoise().c().write(o0)",
+            "let c = blendMode(blendTex: noise());\nnoise().c().write(o0)",
+            "let a = blendMode(blendTex: noise());\nlet c = a;\nnoise().a().write(o0)",
+            "let a = blendMode(blendTex: noise().b());\n\
+             let b = blendMode(blendTex: noise());\nnoise().a().write(o0)",
+        ] {
+            let plan = compile_gap_838(&format!("{body}\nrender(o0)"))
+                .unwrap_or_else(|error| panic!("control must compile: {body:?}: {error}"));
+            assert!(
+                plan.diagnostics.is_empty(),
+                "{body:?}: {:?}",
+                plan.diagnostics
+            );
+            assert!(!plan.chains.is_empty(), "{body:?}");
+        }
+    }
+
     // The eight output surfaces a program can write are independent channels:
     // writing o0..o7 in one program keeps one stored surface per name, and each
     // channel reads back exactly what that channel's own chain wrote.
