@@ -1879,3 +1879,200 @@ mod malformed_args_2x_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod array_literals_2x_tests {
+    use super::super::{DslError, DslValue, Location, unparse_dsl};
+    use super::{DslChainElement, parse_dsl};
+
+    // A fixed three-line header means a reported line is always 2.
+    fn source(body: &str) -> String {
+        format!("search synth, filter\n{body}.write(o0)\nrender(o0)\n")
+    }
+
+    fn program(body: &str) -> super::super::DslProgram {
+        parse_dsl(&source(body), "arrays.dsl").expect(body)
+    }
+
+    fn first_call(body: &str) -> super::super::DslCall {
+        let program = program(body);
+        let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+            panic!("the first chain element is a call");
+        };
+        call.clone()
+    }
+
+    // The value of the first argument of the first call of the first chain.
+    fn first_argument(body: &str) -> DslValue {
+        first_call(body).args[0].value.clone()
+    }
+
+    fn err(body: &str) -> DslError {
+        parse_dsl(&source(body), "arrays.dsl").expect_err(body)
+    }
+
+    // The inner values of an array literal, ignoring its location.
+    fn inner(value: &DslValue) -> Vec<DslValue> {
+        let DslValue::Array { values, .. } = value else {
+            panic!("an array literal, got {value:?}");
+        };
+        values.clone()
+    }
+
+    fn numbers(values: &[f64]) -> Vec<DslValue> {
+        values.iter().copied().map(DslValue::Number).collect()
+    }
+
+    #[test]
+    fn array_literals_2x_empty_array_parses_to_no_values() {
+        let value = first_argument("noise(scale: [])");
+        assert_eq!(
+            inner(&value),
+            Vec::new(),
+            "an empty literal holds no values"
+        );
+        let DslValue::Array { loc, .. } = &value else {
+            panic!("an array, got {value:?}");
+        };
+        let Location {
+            line,
+            column,
+            index,
+            ..
+        } = loc;
+        assert_eq!((*line, *column), (2, 14), "the '[' opens the literal");
+        assert_eq!(*index, 34, "the byte offset of that '['");
+        // The empty literal is data, not an absent argument.
+        let call = first_call("noise(scale: [])");
+        assert_eq!(call.args.len(), 1, "the empty array is one argument");
+        assert_eq!(call.args[0].name.as_deref(), Some("scale"));
+        // And it reprints as an empty literal, not as a dropped argument.
+        assert!(
+            unparse_dsl(&program("noise(scale: [])")).contains("scale: []"),
+            "{}",
+            unparse_dsl(&program("noise(scale: [])"))
+        );
+    }
+
+    #[test]
+    fn array_literals_2x_nested_arrays_keep_their_shape() {
+        let values = inner(&first_argument("noise(scale: [[1, 2], [3, 4]])"));
+        assert_eq!(values.len(), 2, "two inner literals");
+        assert_eq!(
+            inner(&values[0]),
+            numbers(&[1.0, 2.0]),
+            "first inner literal"
+        );
+        assert_eq!(
+            inner(&values[1]),
+            numbers(&[3.0, 4.0]),
+            "second inner literal"
+        );
+        // Each inner literal carries its own location: the two '[[' brackets.
+        let (DslValue::Array { loc: first, .. }, DslValue::Array { loc: second, .. }) =
+            (&values[0], &values[1])
+        else {
+            panic!("both elements are arrays");
+        };
+        assert_eq!((first.column, second.column), (15, 23), "inner literals");
+        // An empty literal nests too.
+        let empties = inner(&first_argument("noise(scale: [[], []])"));
+        assert_eq!(empties.len(), 2, "two inner literals");
+        assert!(inner(&empties[0]).is_empty() && inner(&empties[1]).is_empty());
+        // A mixed literal keeps its order.
+        let mixed = inner(&first_argument("noise(scale: [1, [2, 3], 4])"));
+        assert_eq!(mixed.len(), 3, "three elements");
+        assert_eq!(mixed[0], DslValue::Number(1.0));
+        assert_eq!(inner(&mixed[1]), numbers(&[2.0, 3.0]));
+        assert_eq!(mixed[2], DslValue::Number(4.0));
+    }
+
+    #[test]
+    fn array_literals_2x_nested_arrays_survive_a_reprint() {
+        // The unparser writes the nesting back out, so a round trip keeps it.
+        for (body, printed) in [
+            ("noise(scale: [])", "scale: []"),
+            (
+                "noise(scale: [[1, 2], [3, 4]])",
+                "scale: [[1.0, 2.0], [3.0, 4.0]]",
+            ),
+            ("noise(scale: [[], []])", "scale: [[], []]"),
+            (
+                "noise(scale: [1, [2, 3], 4])",
+                "scale: [1.0, [2.0, 3.0], 4.0]",
+            ),
+        ] {
+            let text = unparse_dsl(&program(body));
+            assert!(text.contains(printed), "{body} reprints as:\n{text}");
+            let reparsed = parse_dsl(&text, "arrays.dsl").expect(body);
+            assert_eq!(unparse_dsl(&reparsed), text, "{body} is stable");
+        }
+    }
+
+    #[test]
+    fn array_literals_2x_trailing_comma_is_rejected_at_the_closing_bracket() {
+        // A trailing comma leaves an empty slot, so it fails as a missing value.
+        // Inside a literal the slot is reported at the ']' it runs into, never
+        // quietly accepted or dropped.
+        for body in [
+            "noise(scale: [1,])",
+            "noise(scale: [1, 2,])",
+            "noise(scale: [1, 2, ])",
+            "noise(scale: [[1, 2],])",
+            "noise(scale: [1, [2, 3],])",
+        ] {
+            let error = err(body);
+            assert_eq!(error.message, "Expected DSL value", "{body}");
+            let bracket = body.rfind(']').expect("body has a ']'") + 1;
+            assert_eq!((error.line, error.column), (2, bracket), "{body}");
+        }
+    }
+
+    #[test]
+    fn array_literals_2x_trailing_comma_in_arguments_is_rejected_at_the_comma() {
+        // The argument-list rule holds when its last argument is an array,
+        // empty or populated, named or positional.
+        for body in [
+            "noise(scale: [1, 2],)",
+            "noise(scale: [],)",
+            "noise([1, 2],)",
+            "noise([],)",
+        ] {
+            let error = err(body);
+            assert_eq!(error.message, "Expected DSL value", "{body}");
+            let comma = body.rfind(',').expect("body has a trailing comma") + 1;
+            assert_eq!((error.line, error.column), (2, comma), "{body}");
+        }
+    }
+
+    #[test]
+    fn array_literals_2x_empty_slot_and_unclosed_literal_report_one_error() {
+        // `[,]` is an empty slot, not an empty literal: the leading comma is
+        // the missing value's place.
+        let leading = err("noise(scale: [,])");
+        assert_eq!(leading.message, "Expected DSL value", "{leading}");
+        assert_eq!((leading.line, leading.column), (2, 15), "{leading}");
+        // An unterminated literal reports the token that should have closed it.
+        let unclosed = err("noise(scale: [1, 2)");
+        assert_eq!(unclosed.message, "Expected \"]\"", "{unclosed}");
+        assert_eq!((unclosed.line, unclosed.column), (2, 19), "{unclosed}");
+    }
+
+    #[test]
+    fn array_literals_2x_well_formed_arrays_and_argument_lists_still_parse() {
+        // No trailing comma: every form parses, and a reprint is stable.
+        for body in [
+            "noise(scale: [])",
+            "noise(scale: [1])",
+            "noise(scale: [1, 2])",
+            "noise(scale: [[1, 2], [3, 4]])",
+            "noise(scale: [], octaves: 3)",
+            "noise(scale: [1, 2], octaves: 3)",
+            "noise([1, 2])",
+        ] {
+            let text = unparse_dsl(&program(body));
+            let reparsed = parse_dsl(&text, "arrays.dsl").expect(body);
+            assert_eq!(unparse_dsl(&reparsed), text, "{body}");
+        }
+    }
+}
