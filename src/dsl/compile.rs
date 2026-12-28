@@ -4235,9 +4235,9 @@ mod tests {
         let base = multi_output_base();
         // Every channel paints a distinct colour, so a swapped or shared
         // surface cannot pass by accident.
-        for left in 0..EXPECTED.len() {
-            for right in (left + 1)..EXPECTED.len() {
-                assert_ne!(EXPECTED[left], EXPECTED[right], "channels are not distinct");
+        for (left, left_pixel) in EXPECTED.iter().enumerate() {
+            for right_pixel in &EXPECTED[left + 1..] {
+                assert_ne!(left_pixel, right_pixel, "channels are not distinct");
             }
         }
         let source = format!("{base}read(o7).write(o0)\nrender(o0)\n");
