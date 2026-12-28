@@ -1,3 +1,6 @@
+#[cfg(test)]
+#[path = "color_expr_scene_tests.rs"]
+mod color_expr_scene_tests;
 mod compile;
 mod draws;
 mod error;
