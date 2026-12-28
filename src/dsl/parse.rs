@@ -2076,3 +2076,156 @@ mod array_literals_2x_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod number_literals_parse_2x_tests {
+    use super::super::{DslChainElement, DslValue, compile_dsl, parse_dsl};
+
+    fn program(body: &str) -> String {
+        format!("search synth\nseed 3\n{body}\nrender(o0)\n")
+    }
+
+    // One call's name and its named/positional arguments.
+    type Call = (String, Vec<(Option<String>, DslValue)>);
+
+    // Every call of the first chain, in source order, with its arguments.
+    fn calls(body: &str) -> Vec<Call> {
+        let parsed = parse_dsl(&program(body), "numbers.dsl").expect("chain parses");
+        parsed
+            .chains
+            .iter()
+            .flat_map(|chain| chain.calls.iter())
+            .filter_map(|element| match element {
+                DslChainElement::Call(call) => Some((
+                    call.name.clone(),
+                    call.args
+                        .iter()
+                        .map(|arg| (arg.name.clone(), arg.value.clone()))
+                        .collect(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn number_literals_2x_scientific_arguments_reach_the_chain_in_order() {
+        // The value arrives as the parsed f64 and the call after the chain dot
+        // keeps its own place, so the literal never swallows a neighbour.
+        let chain = calls("noise(scaleX: 2.5e+2).out(o0)");
+        assert_eq!(chain.len(), 2, "{chain:?}");
+        assert_eq!(chain[0].0, "noise");
+        assert_eq!(
+            chain[0].1,
+            vec![(Some("scaleX".to_string()), DslValue::Number(250.0))]
+        );
+        assert_eq!(chain[1].0, "out");
+        assert!(
+            matches!(chain[1].1.first(), Some((None, DslValue::Surface(_)))),
+            "{chain:?}"
+        );
+        // A small negative exponent is a unary minus over the exponent literal.
+        let chain = calls("noise(scaleX: -2.5e-2).out(o0)");
+        assert_eq!(
+            chain[0].1,
+            vec![(
+                Some("scaleX".to_string()),
+                DslValue::Unary {
+                    operator: "-".to_string(),
+                    argument: Box::new(DslValue::Number(0.025)),
+                    loc: super::super::Location {
+                        source_name: "numbers.dsl".to_string(),
+                        line: 3,
+                        column: 15,
+                        index: 34,
+                    },
+                }
+            )]
+        );
+        assert_eq!(chain[1].0, "out");
+        // An exponent without a dot or sign is the same value.
+        assert_eq!(
+            calls("noise(seed: 1e5).write(o0)")[0].1,
+            vec![(Some("seed".to_string()), DslValue::Number(100_000.0))]
+        );
+    }
+
+    #[test]
+    fn number_literals_2x_glued_and_dotted_numbers_are_parser_diagnostics() {
+        // The stray identifier or second fraction is not accepted as part of
+        // the value: the parser stops at it with a located message.
+        for (body, column) in [
+            ("noise(seed: 12abc).write(o0)", 15),
+            ("noise(seed: 1.2.3).write(o0)", 16),
+        ] {
+            let error = parse_dsl(&program(body), "numbers.dsl").expect_err("must not parse");
+            assert_eq!((error.line, error.column), (3, column), "{body}: {error}");
+            assert_eq!(error.message, "Expected \")\"", "{body}: {error}");
+        }
+        for body in [
+            "noise(seed: 1e).write(o0)",
+            "noise(seed: 1e+).write(o0)",
+            "noise(seed: 1E-).write(o0)",
+        ] {
+            let error = parse_dsl(&program(body), "numbers.dsl").expect_err("must not parse");
+            // The column is the literal's own column in `noise(seed: ...)`.
+            assert_eq!(
+                (error.line, error.column, error.message.as_str()),
+                (3, 13, "Invalid number"),
+                "{body}"
+            );
+            let error = parse_dsl(&program(body), "numbers.dsl").unwrap_err();
+            assert_eq!(error.source_name, "numbers.dsl", "{body}");
+        }
+    }
+
+    #[test]
+    fn number_literals_2x_accepted_spellings_compile_with_their_value() {
+        // The compiler echoes the value it received, so the diagnostic text is
+        // the observation that the literal arrived exactly as written.
+        for (literal, got) in [("2.5e+2", "250"), ("1e5", "100000")] {
+            let body = format!("noise(scaleX: {literal}).write(o0)");
+            let plan = compile_dsl(&program(&body), "numbers.dsl").expect("literal compiles");
+            let messages: Vec<String> = plan
+                .diagnostics
+                .into_iter()
+                .map(|diagnostic| diagnostic.message)
+                .collect();
+            assert!(
+                messages
+                    .iter()
+                    .any(|message| message.contains(&format!("got {got},"))),
+                "{literal}: {messages:?}"
+            );
+        }
+        // A value inside the accepted range compiles without a diagnostic, so
+        // no clamp or parse failure happened on the way.
+        for literal in [".5e2", "5.0", "1e2", "50"] {
+            let body = format!("noise(scaleX: {literal}).write(o0)");
+            let plan = compile_dsl(&program(&body), "numbers.dsl").expect("literal compiles");
+            assert!(
+                plan.diagnostics.is_empty(),
+                "{literal}: {:?}",
+                plan.diagnostics
+            );
+        }
+        // Spellings below the accepted range still carry their exact value, so
+        // the clamp reports the number the literal denoted.
+        for (literal, got) in [("0.5", "0.5"), (".5", "0.5"), ("1e-3", "0.001")] {
+            let body = format!("noise(scaleX: {literal}).write(o0)");
+            let plan = compile_dsl(&program(&body), "numbers.dsl").expect("literal compiles");
+            let messages: Vec<String> = plan
+                .diagnostics
+                .into_iter()
+                .map(|diagnostic| diagnostic.message)
+                .collect();
+            assert_eq!(
+                messages,
+                vec![format!(
+                    "Argument out of range for 'scaleX' in noise() (got {got}, clamped to 1)"
+                )],
+                "{literal}"
+            );
+        }
+    }
+}
