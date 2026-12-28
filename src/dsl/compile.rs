@@ -4939,6 +4939,148 @@ mod surface_diagnostics_tests {
             "unexpected error: {err}"
         );
     }
+
+    // A labelled feedback step's self-texture key is pinned to its `_id`, so
+    // inserting an unrelated statement or chain step ahead of it moves the
+    // physical node index without moving the key. An unlabelled feedback has no
+    // state key at all and is identified only by that node index, which the
+    // insertion shifts, and each further label keeps its own independent key.
+    fn feedback_steps(source: &str) -> Vec<(Option<String>, Option<usize>, Option<String>)> {
+        let plan = compile_plan(source, "feedback_reorder.dsl")
+            .unwrap_or_else(|error| panic!("compile {source:?}: {error}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{source:?}: got {:?}",
+            plan.diagnostics
+        );
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .filter_map(|step| match step {
+                RenderStep::Effect {
+                    effect_id,
+                    element_id,
+                    step_index,
+                    state_key,
+                    ..
+                } if effect_id == "filter/feedback" => {
+                    Some((element_id.clone(), *step_index, state_key.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    const HERO_KEY: &str = "id_hero@filter.feedback";
+    const HERO2_KEY: &str = "id_hero2@filter.feedback";
+
+    #[test]
+    fn labelled_feedback_state_key_survives_reorder() {
+        let base = "search synth, filter\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o0)\nrender(o0)\n";
+        // An unrelated statement inserted before the feedback shifts every
+        // node index after it.
+        let extra_statement = "search synth, filter\nnoise(seed: 1).write(o1)\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o0)\nrender(o0)\n";
+        // An extra chain step ahead of the feedback shifts its node index
+        // without changing the statement order.
+        let extra_step = "search synth, filter\nnoise().blur().feedback(_id: \"hero\", iterationCount: 1).write(o0)\nrender(o0)\n";
+
+        let base = feedback_steps(base);
+        assert_eq!(
+            base,
+            vec![(Some("hero".into()), Some(1), Some(HERO_KEY.into()))]
+        );
+        for shifted_source in [extra_statement, extra_step] {
+            let shifted = feedback_steps(shifted_source);
+            let label = shifted
+                .iter()
+                .find(|(id, _, _)| id.as_deref() == Some("hero"))
+                .unwrap_or_else(|| {
+                    panic!("no labelled feedback in {shifted_source:?}: {shifted:?}")
+                });
+            assert_eq!(
+                label.2.as_deref(),
+                Some(HERO_KEY),
+                "the labelled key must stay pinned to the id across the reorder: {shifted:?}"
+            );
+            assert_ne!(
+                label.1, base[0].1,
+                "the reorder must move the node index for the key-pinning check to mean anything"
+            );
+        }
+
+        let base_plan = compile_plan(
+            "search synth, filter\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o0)\nrender(o0)\n",
+            "feedback_reorder.dsl",
+        )
+        .expect("compile the unshifted program");
+        let shifted_plan = compile_plan(extra_statement, "feedback_reorder.dsl")
+            .expect("compile the shifted program");
+        assert_eq!(
+            base_plan.element_keys.get("hero"),
+            shifted_plan.element_keys.get("hero"),
+            "the labelled element keeps one key across the reorder"
+        );
+        assert_eq!(
+            shifted_plan
+                .element_keys
+                .get("hero")
+                .map(|key| key.key.as_str()),
+            Some(HERO_KEY)
+        );
+    }
+
+    #[test]
+    fn unlabelled_feedback_shifts_by_node_index_and_labels_stay_independent() {
+        let first =
+            "search synth, filter\nnoise().feedback(iterationCount: 1).write(o0)\nrender(o0)\n";
+        let shifted = "search synth, filter\nnoise(seed: 1).write(o1)\nnoise().feedback(iterationCount: 1).write(o0)\nrender(o0)\n";
+        // With no label the feedback carries no state key and is known only by
+        // its node index.
+        let first = feedback_steps(first);
+        let shifted = feedback_steps(shifted);
+        assert_eq!(first, vec![(None, Some(1), None)]);
+        assert_eq!(shifted, vec![(None, Some(3), None)]);
+        assert_ne!(
+            first[0].1, shifted[0].1,
+            "the unlabelled feedback must move with its node index"
+        );
+        // An extra chain step ahead of it is the other reorder shape: the
+        // unlabelled feedback still carries no key and moves by node index.
+        let extra_step = "search synth, filter\nnoise().blur().feedback(iterationCount: 1).write(o0)\nrender(o0)\n";
+        assert_eq!(feedback_steps(extra_step), vec![(None, Some(2), None)]);
+
+        let two_labels = "search synth, filter\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o0)\nnoise().feedback(_id: \"hero2\", iterationCount: 1).write(o1)\nrender(o1)\n";
+        let shifted_two = "search synth, filter\nnoise(seed: 1).write(o1)\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o0)\nnoise().feedback(_id: \"hero2\", iterationCount: 1).write(o1)\nrender(o1)\n";
+        let expected = vec![
+            (Some("hero".into()), Some(1), Some(HERO_KEY.into())),
+            (Some("hero2".into()), Some(4), Some(HERO2_KEY.into())),
+        ];
+        assert_eq!(feedback_steps(two_labels), expected);
+        // Both labels keep their own key after the insertion; neither key
+        // collapses onto the other or onto a node index.
+        let shifted_keys: Vec<(Option<String>, Option<String>)> = feedback_steps(shifted_two)
+            .into_iter()
+            .map(|(id, _, key)| (id, key))
+            .collect();
+        assert_eq!(
+            shifted_keys,
+            vec![
+                (Some("hero".into()), Some(HERO_KEY.into())),
+                (Some("hero2".into()), Some(HERO2_KEY.into())),
+            ]
+        );
+        assert_ne!(HERO_KEY, HERO2_KEY);
+
+        let plan = compile_plan(two_labels, "feedback_reorder.dsl").expect("compile two labels");
+        assert_eq!(
+            plan.element_keys.get("hero").map(|key| key.key.as_str()),
+            Some(HERO_KEY)
+        );
+        assert_eq!(
+            plan.element_keys.get("hero2").map(|key| key.key.as_str()),
+            Some(HERO2_KEY)
+        );
+    }
 }
 
 #[cfg(test)]
