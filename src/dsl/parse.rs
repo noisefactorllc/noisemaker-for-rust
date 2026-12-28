@@ -2682,3 +2682,92 @@ mod multiline_chain_2x_tests {
         );
     }
 }
+
+// Upstream `lexer.js` (221-235) skips `/* ... */` between tokens, and the
+// parser's `afterComments`/`collectComments` treat it as whitespace. A comment
+// is therefore a boundary, never a splice: it separates its neighbours, it
+// does not nest, and a stray `*/` is just the two operators.
+#[cfg(test)]
+mod inline_block_comments_2x_tests {
+    use super::super::{DslValue, TokenKind, compile_dsl, tokenize_dsl, unparse_dsl};
+    use super::{DslChainElement, parse_dsl};
+
+    // Lexemes of the significant tokens, in source order.
+    fn lexemes(source: &str) -> Vec<String> {
+        tokenize_dsl(source, "comments.dsl")
+            .expect("the source lexes")
+            .into_iter()
+            .filter(|token| token.kind != TokenKind::Eof)
+            .map(|token| token.lexeme)
+            .collect()
+    }
+
+    fn unparsed(source: &str) -> String {
+        unparse_dsl(&parse_dsl(source, "comments.dsl").expect("the source parses"))
+    }
+
+    #[test]
+    fn inline_block_comments_2x_separate_adjacent_tokens_without_merging() {
+        assert_eq!(lexemes("search/*c*/synth"), vec!["search", "synth"]);
+        assert_eq!(lexemes("let/*c*/a/*c*/=/*c*/1"), vec!["let", "a", "=", "1"]);
+        assert_eq!(
+            lexemes("noise(/*c*/scale/*c*/:/*c*/2/*c*/)"),
+            vec!["noise", "(", "scale", ":", "2", ")"]
+        );
+        // Two numbers stay two tokens, so the second is a stray argument start
+        // rather than the literal `12`.
+        assert_eq!(lexemes("noise(1/*c*/2)"), vec!["noise", "(", "1", "2", ")"]);
+        let error = parse_dsl("noise(1/*c*/2)", "comments.dsl").unwrap_err();
+        assert_eq!((error.line, error.column), (1, 13), "{error}");
+        // Between identifier characters the split is just as firm.
+        assert_eq!(lexemes("se/**/arch synth"), vec!["se", "arch", "synth"]);
+        assert!(parse_dsl("se/**/arch synth", "comments.dsl").is_err());
+    }
+
+    #[test]
+    fn inline_block_comments_2x_match_whitespace_around_colon_and_dot() {
+        assert_eq!(
+            unparsed("noise(scale/*c*/: 2)"),
+            unparsed("noise(scale: 2)")
+        );
+        assert_eq!(
+            unparsed("noise()/*c*/./*c*/write(o0)"),
+            unparsed("noise().write(o0)")
+        );
+        // A program with comments in every gap compiles like its spaced form.
+        let commented = "search/*c*/synth\nlet/*c*/a/*c*/=/*c*/1\nnoise(/*c*/scaleX/*c*/:/*c*/2/*c*/)./*c*/write/*c*/(/*c*/o0/*c*/)\nrender/*c*/(o0)\n";
+        let spaced = "search synth\nlet a = 1\nnoise(scaleX: 2).write(o0)\nrender(o0)\n";
+        let plan = compile_dsl(commented, "comments.dsl").expect("commented program compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(unparsed(commented), unparsed(spaced));
+        // A multi-line comment shifts the following token by its real lines.
+        let program = parse_dsl("noise(\n/*multi\nline */\nscale: 2)", "comments.dsl")
+            .expect("a multi-line comment parses");
+        let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+            panic!("the chain opens with a call");
+        };
+        assert_eq!(call.args[0].name.as_deref(), Some("scale"));
+        assert_eq!((call.args[0].loc.line, call.args[0].loc.column), (4, 8));
+        assert!(matches!(call.args[0].value, DslValue::Number(number) if number == 2.0));
+    }
+
+    #[test]
+    fn inline_block_comments_2x_do_not_nest_and_a_stray_close_is_an_error() {
+        // `/* a /* b */` closes at the first `*/`, so `noise()` is real code.
+        assert_eq!(lexemes("/* a /* b */noise()"), vec!["noise", "(", ")"]);
+        // The trailing `*/` is `*` then `/`, so the parse stops deterministically.
+        assert_eq!(lexemes("*/"), vec!["*", "/"]);
+        for (source, line, column) in [
+            ("/* a /* b */ */", 1, 14),
+            ("*/", 1, 1),
+            ("noise() */ write(o0)", 1, 9),
+        ] {
+            let error = parse_dsl(source, "comments.dsl").unwrap_err();
+            assert_eq!(
+                (error.message.as_str(), error.line, error.column),
+                ("Expected effect or IO function name", line, column),
+                "{source:?}"
+            );
+        }
+    }
+}
