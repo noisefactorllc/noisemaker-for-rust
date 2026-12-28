@@ -24,6 +24,9 @@ mod renderer;
 mod runtime;
 mod sampler;
 mod surface;
+#[cfg(test)]
+#[path = "surface_target_validation_2x.rs"]
+mod surface_target_validation_2x;
 mod texture_format;
 mod value;
 mod vm;

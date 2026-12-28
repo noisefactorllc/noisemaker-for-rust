@@ -2062,6 +2062,14 @@ fn merge_partial(stored: &DslCall, call: &DslCall) -> Result<DslCall, DslError> 
 // `read3d(vol, geo)` and `write3d(vol, geo)` take two positional references:
 // identifiers such as vol0 and geo0, or surface references (upstream
 // parseWriteCall and the validator's Read3D handling).
+// A volume or geometry name is either a surface reference (already checked to
+// be o0 through o7) or a plain identifier. Prototype-like keys are not storage
+// names: rejecting them here keeps `write3d(__proto__, geo0)` from installing a
+// surface under an inherited key instead of failing at the call.
+fn is_volume_name(name: &str) -> bool {
+    !name.contains('.') && !matches!(name, "__proto__" | "constructor" | "prototype")
+}
+
 fn volume_references(call: &DslCall) -> Option<(String, String)> {
     if call.args.len() != 2 || call.args.iter().any(|arg| arg.name.is_some()) {
         return None;
@@ -2069,8 +2077,10 @@ fn volume_references(call: &DslCall) -> Option<(String, String)> {
     let mut names = Vec::new();
     for argument in &call.args {
         match &argument.value {
-            DslValue::Surface(surface) => names.push(surface.name.clone()),
-            DslValue::Identifier { name, .. } if !name.contains('.') => names.push(name.clone()),
+            DslValue::Surface(surface) if is_volume_name(&surface.name) => {
+                names.push(surface.name.clone());
+            }
+            DslValue::Identifier { name, .. } if is_volume_name(name) => names.push(name.clone()),
             _ => return None,
         }
     }
