@@ -2229,3 +2229,173 @@ mod number_literals_parse_2x_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod multiline_chain_2x_tests {
+    use super::super::{RenderPlan, RenderStep, compile_dsl, parse_dsl, unparse_dsl};
+
+    // A chain's compiled steps as names only, so two spellings of one chain
+    // compare equal while their source locations (which do differ) are not
+    // part of the observation.
+    fn steps(plan: &RenderPlan) -> Vec<String> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .map(|step| match step {
+                RenderStep::Read { surface, .. } => format!("read {surface}"),
+                RenderStep::Effect {
+                    effect_id,
+                    explicit_params,
+                    element_id,
+                    ..
+                } => format!("effect {effect_id} {explicit_params:?} {element_id:?}"),
+                RenderStep::Write { surface, .. } => format!("write {surface}"),
+                RenderStep::Read3d {
+                    volume, geometry, ..
+                } => {
+                    format!("read3d {volume} {geometry}")
+                }
+                RenderStep::Write3d {
+                    volume, geometry, ..
+                } => {
+                    format!("write3d {volume} {geometry}")
+                }
+            })
+            .collect()
+    }
+
+    fn program(body: &str) -> String {
+        format!("search synth, filter\nseed 3\n{body}\nrender(o0)\n")
+    }
+
+    fn compile(body: &str) -> RenderPlan {
+        let source = program(body);
+        let plan = compile_dsl(&source, "multiline.dsl").expect(&source);
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{body}: {:?}",
+            plan.diagnostics
+        );
+        plan
+    }
+
+    #[test]
+    fn multiline_chain_2x_break_before_dot_compiles_like_one_line() {
+        let one_line = compile("noise().blur().write(o0)");
+        assert_eq!(
+            steps(&one_line),
+            vec![
+                "effect synth/noise [] None",
+                "effect filter/blur [] None",
+                "write o0"
+            ]
+        );
+        for body in [
+            "noise()\n  .blur()\n  .write(o0)",
+            "noise()\n\n// a blank line and a comment\n  .blur()\n  .write(o0)",
+            "let p = 1\nnoise()\n  .blur()\n  .write(o0)",
+        ] {
+            let plan = compile(body);
+            assert_eq!(steps(&plan), steps(&one_line), "{body}");
+            // One statement, not one per line: the whole program is the
+            // single chain plus the `render` that closes it.
+            assert_eq!(plan.chains.len(), 1, "{body}");
+            assert_eq!(plan.ast.chains.len(), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn multiline_chain_2x_break_after_dot_compiles_like_one_line() {
+        let one_line = compile("noise().blur().write(o0)");
+        for body in [
+            "noise().\n  blur().\n  write(o0)",
+            "noise().blur().\nwrite(o0)",
+            "noise().\n// comment after the dot\n  blur().\n  write(o0)",
+        ] {
+            let plan = compile(body);
+            assert_eq!(steps(&plan), steps(&one_line), "{body}");
+            assert_eq!(plan.chains.len(), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn multiline_chain_2x_multiline_arguments_compile_like_one_line() {
+        let one_line_source = "noise(seed: 3, octaves: 2).blur().write(o0)";
+        let one_line = compile(one_line_source);
+        let one_line_reprint =
+            unparse_dsl(&parse_dsl(&program(one_line_source), "multiline.dsl").unwrap());
+        // A trailing comma leaves an empty argument slot on one line, so it
+        // stays an error inside a multiline list; only well-formed spellings
+        // are compared for parity.
+        for rejected in [
+            "noise(\n  seed: 3,\n  octaves: 2,\n)\n  .blur()\n  .write(o0)",
+            "noise(\n  seed: 3,\n)\n  .blur()\n  .write(o0)",
+            "noise(seed: 3, octaves: 2,).blur()\n  .write(o0)",
+        ] {
+            assert!(
+                compile_dsl(&program(rejected), "multiline.dsl").is_err(),
+                "{rejected}: a trailing comma is still rejected"
+            );
+        }
+        for body in [
+            "noise(\n  seed: 3,\n  octaves: 2\n).blur().write(o0)",
+            // Newlines around the separating comma and around the parens of
+            // an argument list do not change the arguments.
+            "noise(seed: 3\n, octaves: 2).blur().write(o0)",
+            "noise(seed: 3,\noctaves: 2).blur().write(o0)",
+            "noise(seed: 3, octaves: 2)\n  .blur()\n  .write(\n    o0\n  )",
+            "noise(\n  seed: 3,\n  octaves: 2\n)\n  .blur(\n  )\n  .write(o0)",
+        ] {
+            let plan = compile(body);
+            assert_eq!(steps(&plan), steps(&one_line), "{body}");
+            assert_eq!(plan.chains.len(), 1, "{body}");
+            // Reprinting folds every spelling onto the same one-line text.
+            let reprinted = unparse_dsl(&parse_dsl(&program(body), "multiline.dsl").unwrap());
+            assert_eq!(reprinted, one_line_reprint, "{body}");
+        }
+    }
+
+    #[test]
+    fn statements_2x_consecutive_top_level_lines_stay_distinct() {
+        let plan = compile("noise().write(o0)\nnoise(seed: 4).write(o1)");
+        assert_eq!(
+            steps(&plan),
+            vec![
+                "effect synth/noise [] None",
+                "write o0",
+                "effect synth/noise [\"seed\"] None",
+                "write o1"
+            ]
+        );
+        assert_eq!(plan.chains.len(), 2);
+        assert_eq!(plan.ast.chains.len(), 2);
+        // Each statement keeps its own source line.
+        let lines: Vec<usize> = plan.ast.chains.iter().map(|chain| chain.loc.line).collect();
+        assert_eq!(lines, vec![3, 4]);
+
+        // A leading dot on the next line continues the statement above it
+        // instead of starting a new one.
+        let continued = compile("noise()\n.write(o0)");
+        assert_eq!(
+            steps(&continued),
+            vec!["effect synth/noise [] None", "write o0"]
+        );
+        assert_eq!(continued.chains.len(), 1);
+
+        // `render` after a chain is its own final statement, not a chain call.
+        let with_render = compile("noise().write(o0)");
+        assert_eq!(
+            steps(&with_render),
+            vec!["effect synth/noise [] None", "write o0"]
+        );
+        assert_eq!(with_render.render_surface, "o0");
+        assert_eq!(
+            with_render
+                .ast
+                .render
+                .as_ref()
+                .map(|surface| surface.loc.line),
+            Some(4)
+        );
+    }
+}
