@@ -3150,6 +3150,223 @@ mod cache_tests {
         assert!(!exec_2x.shared.contains_key("global_points_trail"));
         assert_eq!(exec_2x.bundle.image.as_ref().unwrap().width(), 8);
     }
+
+    /// Distinct `write3d` targets must land in distinct volume slots: each
+    /// `read3d` sees only the volume it names, with that volume's own size and
+    /// data, and no two slots share one allocation.
+    #[test]
+    fn write3d_volume_emitter_isolation_distinct_volumes_stay_isolated_per_volume_name() {
+        let source = "\
+search synth3d, render
+noise3d(seed: 1, volumeSize: 8).write3d(vol_a, geo_a)
+noise3d(seed: 2, volumeSize: 4).write3d(vol_b, geo_b)
+read3d(vol_a, geo_a).render3d(volumeSize: 8).write(o0)
+read3d(vol_b, geo_b).render3d(volumeSize: 4).write(o1)
+render(o0)
+";
+        let plan = compile_dsl(source, "<volume-key-test>").unwrap();
+        let edition = plan
+            .edition
+            .clone()
+            .or_else(|| plan.shaders.as_ref().map(|p| p.version.clone()));
+        let options = RenderOptions {
+            width: 4,
+            height: 4,
+            ..RenderOptions::default()
+        };
+        let mut renderer = CpuRenderer::new().unwrap();
+        let mut surfaces = BTreeMap::new();
+        let mut chain_bundles = Vec::new();
+        for chain in &plan.chains {
+            chain_bundles.push(
+                renderer
+                    .execute_steps(
+                        &chain.steps,
+                        &mut surfaces,
+                        &options,
+                        edition.as_deref(),
+                        &mut |_| {},
+                    )
+                    .unwrap(),
+            );
+        }
+
+        for (volume, geometry) in [("vol_a", "geo_a"), ("vol_b", "geo_b")] {
+            assert!(surfaces.contains_key(volume), "{volume} must be written");
+            assert!(
+                surfaces.contains_key(geometry),
+                "{geometry} must be written"
+            );
+        }
+        let volume_keys: Vec<&String> = surfaces
+            .keys()
+            .filter(|name| name.starts_with("vol_"))
+            .collect();
+        assert_eq!(volume_keys, ["vol_a", "vol_b"], "one slot per volume name");
+
+        let (a, b) = (&surfaces["vol_a"], &surfaces["vol_b"]);
+        // Volumes are stored row-packed: width is the volume size.
+        assert_eq!(a.width(), 8);
+        assert_eq!(b.width(), 4);
+        assert!(a.height() > 0 && b.height() > 0);
+        assert_ne!(
+            a.data().as_ptr(),
+            b.data().as_ptr(),
+            "distinct volume names must not alias one allocation"
+        );
+        assert_ne!(a.data(), b.data(), "distinct volumes must hold own data");
+
+        // read3d(vol_a) and read3d(vol_b) must each rebind only their own slot.
+        let read_a = &chain_bundles[2];
+        let read_b = &chain_bundles[3];
+        assert_eq!(read_a.volume_size, Some(a.width()));
+        assert_eq!(read_b.volume_size, Some(b.width()));
+        let read_a_volume = read_a.volume.as_ref().unwrap();
+        let read_b_volume = read_b.volume.as_ref().unwrap();
+        assert_eq!(read_a_volume.data(), a.data());
+        assert_eq!(read_b_volume.data(), b.data());
+        assert_ne!(read_a_volume.data().as_ptr(), read_b_volume.data().as_ptr());
+
+        // End to end: rendering the two named volumes yields different images.
+        let render = |target| {
+            let text = format!(
+                "search synth3d, render\nnoise3d(seed: 1, volumeSize: 8).write3d(vol_a, geo_a)\nnoise3d(seed: 2, volumeSize: 4).write3d(vol_b, geo_b)\nread3d({target}).render3d(volumeSize: 8).write(o0)\nrender(o0)\n"
+            );
+            let mut renderer = CpuRenderer::new().unwrap();
+            renderer
+                .render_plan(compile_dsl(&text, "<volume-key-test>").unwrap(), &options)
+                .unwrap()
+                .surface
+        };
+        let from_a = render("vol_a, geo_a");
+        let from_b = render("vol_b, geo_b");
+        assert_ne!(
+            from_a.data(),
+            from_b.data(),
+            "rendering vol_b must not show vol_a's content"
+        );
+    }
+
+    /// Two labelled `pointsEmit` owners keep distinct element identities and
+    /// state keys, and each keeps its own xyz/vel/rgba state allocation.
+    #[test]
+    fn write3d_volume_emitter_isolation_labelled_emitters_keep_distinct_state_keys() {
+        let source = |second_seed: i32| {
+            format!(
+                "search synth, points, render\n\
+                 solid(color:#000).pointsEmit(_id:\"emit_a\", seed:1, stateSize:64, iterationCount:1).write(o0)\n\
+                 solid(color:#000).pointsEmit(_id:\"emit_b\", seed:{second_seed}, stateSize:64, iterationCount:1).write(o1)\n\
+                 render(o1)\n"
+            )
+        };
+        let plan = compile_dsl(&source(2), "<labelled-emitter-test>").unwrap();
+
+        // Each `solid(...).pointsEmit(...).write(...)` statement is its own
+        // chain, so collect owners across every compiled chain.
+        let mut owners = Vec::new();
+        for step in plan.chains.iter().flat_map(|chain| chain.steps.iter()) {
+            if let super::RenderStep::Effect {
+                effect_id,
+                element_id,
+                state_key,
+                ..
+            } = step
+            {
+                if effect_id == "render/pointsEmit" {
+                    owners.push((element_id.clone(), state_key.clone(), step_index_of(step)));
+                }
+            }
+        }
+        assert_eq!(owners.len(), 2, "one owner record per emitter");
+        assert_eq!(owners[0].0.as_deref(), Some("emit_a"));
+        assert_eq!(owners[1].0.as_deref(), Some("emit_b"));
+        assert_eq!(owners[0].1.as_deref(), Some("id_emit_a@render.pointsEmit"));
+        assert_eq!(owners[1].1.as_deref(), Some("id_emit_b@render.pointsEmit"));
+        assert_ne!(owners[0].1, owners[1].1, "state keys must not collide");
+        assert_ne!(owners[0].2, owners[1].2, "owners must own distinct steps");
+        assert_eq!(
+            plan.element_keys.keys().collect::<Vec<_>>(),
+            ["emit_a", "emit_b"].iter().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            plan.element_keys["emit_a"].key,
+            "id_emit_a@render.pointsEmit"
+        );
+        assert_eq!(
+            plan.element_keys["emit_b"].key,
+            "id_emit_b@render.pointsEmit"
+        );
+
+        let options = RenderOptions {
+            width: 4,
+            height: 4,
+            time: 0.25,
+            seed: 1,
+            ..RenderOptions::default()
+        };
+        let run = |second_seed| {
+            let mut renderer = CpuRenderer::new().unwrap();
+            renderer
+                .render_plan_with_trace(
+                    compile_dsl(&source(second_seed), "<labelled-emitter-test>").unwrap(),
+                    &options,
+                )
+                .unwrap()
+        };
+        let first = run(2);
+        let changed = run(9);
+        let repeated = run(2);
+        assert_eq!(first.particle_groups.len(), 2);
+        assert_eq!(changed.particle_groups.len(), 2);
+
+        for name in ["global_xyz", "global_vel", "global_rgba"] {
+            let a = &first.particle_groups[0].resources[name];
+            let b = &first.particle_groups[1].resources[name];
+            assert_ne!(
+                first.particle_groups[0].original_allocations[name],
+                first.particle_groups[1].original_allocations[name],
+                "{name}: labelled owners must not share one state buffer"
+            );
+            assert_ne!(
+                first.particle_groups[0].original_allocations[name],
+                changed.particle_groups[0].original_allocations[name],
+                "{name}: each render gets its own emitter_a buffer"
+            );
+            // Owner a is untouched by owner b's seed, and both repeat exactly.
+            assert_eq!(
+                a.data(),
+                changed.particle_groups[0].resources[name].data(),
+                "{name}: retuning emit_b must not alter emit_a"
+            );
+            assert_eq!(
+                a.data(),
+                repeated.particle_groups[0].resources[name].data(),
+                "{name}: emit_a must repeat exactly"
+            );
+            assert_eq!(
+                b.data(),
+                repeated.particle_groups[1].resources[name].data(),
+                "{name}: emit_b must repeat exactly"
+            );
+        }
+        assert_ne!(
+            first.particle_groups[0].resources["global_xyz"].data(),
+            first.particle_groups[1].resources["global_xyz"].data(),
+            "distinct emitters must not hold identical position state"
+        );
+        assert_ne!(
+            first.particle_groups[1].resources["global_xyz"].data(),
+            changed.particle_groups[1].resources["global_xyz"].data(),
+            "emit_b position state must stay seed-sensitive"
+        );
+    }
+
+    fn step_index_of(step: &super::RenderStep) -> Option<usize> {
+        match step {
+            super::RenderStep::Effect { step_index, .. } => *step_index,
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
