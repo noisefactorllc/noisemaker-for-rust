@@ -4347,4 +4347,128 @@ mod tests {
             "the unused value is indistinguishable, so the check proves nothing"
         );
     }
+
+    // --- a non-effect let that reuses a catalog effect name ---------------
+    //
+    // The pinned let-resolution contract keeps a catalog effect callable when a
+    // plain value takes its name: the value substitutes only where the name is
+    // read as a value, never where it is called as an effect. An effect-bound
+    // let does the opposite: calling its name expands the bound effect.
+
+    fn shadow_plan(search: &str, body: &str) -> RenderPlan {
+        compile_dsl(
+            &format!("search {search}\n{body}\nrender(o0)\n"),
+            "let_non_effect_shadowing.dsl",
+        )
+        .unwrap_or_else(|err| panic!("{search} / {body:?} must compile: {err}"))
+    }
+
+    fn shadow_params(plan: &RenderPlan, effect_id: &str) -> BTreeMap<String, ParamValue> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .find_map(|step| match step {
+                RenderStep::Effect {
+                    effect_id: id,
+                    params,
+                    ..
+                } if id == effect_id => Some(params.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a {effect_id} step"))
+    }
+
+    #[test]
+    fn let_non_effect_shadowing_number_keeps_the_effect_callable() {
+        // Head call: `let noise = 0.5` still calls synth/noise, and the bound
+        // value reads back as a plain number in its own argument.
+        let plan = shadow_plan("synth", "let noise = 0.5\nnoise(scaleX: noise).write(o0)");
+        // The bound value reaches the parameter (clamped to its min of 1), not
+        // the effect's default of 75.
+        assert_eq!(
+            shadow_params(&plan, "synth/noise")["scaleX"],
+            ParamValue::Float(1.0)
+        );
+        let plan = shadow_plan("synth", "let noise = 12.5\nnoise(scaleX: noise).write(o0)");
+        assert_eq!(
+            shadow_params(&plan, "synth/noise")["scaleX"],
+            ParamValue::Float(12.5)
+        );
+
+        // After a dot: `let blur = 0.25` still calls filter/blur, and the value
+        // rounds into its integer parameter like any other number.
+        let plan = shadow_plan(
+            "synth, filter",
+            "let blur = 0.25\nnoise().blur(radiusX: blur).write(o0)",
+        );
+        assert_eq!(
+            shadow_params(&plan, "filter/blur")["radiusX"],
+            ParamValue::Int(0)
+        );
+    }
+
+    #[test]
+    fn let_non_effect_shadowing_color_keeps_the_effect_callable() {
+        let plan = shadow_plan(
+            "synth, filter",
+            "let tint = #3366aa\nnoise().tint(color: tint).write(o0)",
+        );
+        let color = shadow_params(&plan, "filter/tint")["color"].clone();
+        // Non-vacuity: the bound color reaches the effect, rather than the
+        // effect's white default.
+        assert_ne!(color, ParamValue::Vector(vec![1.0, 1.0, 1.0]));
+        assert_eq!(color, ParamValue::Vector(vec![0.2, 0.4, 2.0 / 3.0]));
+    }
+
+    #[test]
+    fn let_non_effect_shadowing_osc_and_array_keep_the_effect_callable() {
+        // An oscillator value under an effect name is still an argument value,
+        // and the effect still resolves.
+        let plan = shadow_plan(
+            "synth",
+            "let noise = osc(type: sine, speed: 2)\nnoise(scaleX: noise).write(o0)",
+        );
+        assert!(matches!(
+            shadow_params(&plan, "synth/noise")["scaleX"],
+            ParamValue::Automation(_)
+        ));
+
+        // An array value under an effect name likewise.
+        let plan = shadow_plan(
+            "synth, filter",
+            "let tint = [0.25, 0.5, 0.75]\nnoise().tint(color: tint).write(o0)",
+        );
+        assert_eq!(
+            shadow_params(&plan, "filter/tint")["color"],
+            ParamValue::Vector(vec![0.25, 0.5, 0.75])
+        );
+    }
+
+    #[test]
+    fn let_non_effect_shadowing_effect_bound_let_expands_at_head_and_chained() {
+        // A generator bound by `let` expands at a chain head under its name.
+        let plan = shadow_plan("synth", "let t = noise(scaleX: 20)\nt().write(o0)");
+        assert_eq!(
+            shadow_params(&plan, "synth/noise")["scaleX"],
+            ParamValue::Float(20.0)
+        );
+
+        // A bound filter expands when chained after a dot.
+        let plan = shadow_plan(
+            "synth, filter",
+            "let t = blur(radiusX: 2)\nnoise().t().write(o0)",
+        );
+        assert_eq!(
+            shadow_params(&plan, "filter/blur")["radiusX"],
+            ParamValue::Int(2)
+        );
+
+        // Non-vacuity: the expansion really carries the bound parameter, not
+        // the catalog default (5).
+        let plan = shadow_plan("synth, filter", "let t = blur()\nnoise().t().write(o0)");
+        assert_eq!(
+            shadow_params(&plan, "filter/blur")["radiusX"],
+            ParamValue::Int(5)
+        );
+    }
 }
