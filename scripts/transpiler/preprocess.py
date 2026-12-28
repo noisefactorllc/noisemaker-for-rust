@@ -123,6 +123,11 @@ float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {
     source = re.sub(r"\bmod\(\s*([A-Za-z_]\w*(?:\.[xyzw]{1,4})?)\s*\+\s*1\.0\s*,\s*2\.0\s*\)\s*-\s*1\.0\b", r"(\1 - 2.0 * floor((\1 + 1.0) * 0.5))", source)
     source = source.replace("return fract((p3.x + p3.y) * p3.z);", "return fract(float(float(p3.x + p3.y) * p3.z));")
     source = source.replace("return fract((p3.xx + p3.yz) * p3.zy);", "return fract(vec2(float(float(p3.x + p3.y) * p3.z), float(float(p3.x + p3.z) * p3.y)));")
+    if effect_id == "filter/chrome" and "smoothness / 100.0" in source:
+        # Both chrome blur orientations (chBlurH / chBlurV) share this statement.
+        # Relaxed-math backends lower the division to an approximate reciprocal
+        # multiply, so emit the f32 reciprocal explicitly.
+        replace_once("smoothness / 100.0", "float(smoothness) * float(1.0 / 100.0)")
     if effect_id == "filter/extrude":
         replace_once("float s = 1.0 + h * (depth / 100.0) * 0.4;", "float s = float(1.0 + h * (depth / 100.0) * 0.4);")
         replace_once("bool topHit = all(lessThanEqual(abs(P - faceCenter), faceHalf));", "bool topHit = all(lessThanEqual(abs((P - imgCenter) - (cellC - imgCenter) * s), faceHalf));")
