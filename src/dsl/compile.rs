@@ -4524,6 +4524,165 @@ mod tests {
         }
     }
 
+    // A feedback chain that reads o0 must see o0's own stored surface only: the
+    // write that precedes it, never a neighbouring channel's output or a hidden
+    // intermediate surface. The plan keeps one pass per effect and one write per
+    // surface name, and rendering the feedback chain with an unrelated channel
+    // written beside it must not change a single pixel.
+    #[test]
+    fn feedback_surface_isolation_keeps_self_reads_and_neighbour_channels_apart() {
+        const RED: &str = "solid(color: #ff0000)";
+        let self_read = format!(
+            "search synth, filter\n{RED}.write(o0)\n\
+             read(o0).feedback(_id: \"fb\", iterationCount: 2).write(o0)\nrender(o0)\n"
+        );
+        let neighbour = format!(
+            "search synth, filter\n{RED}.write(o0)\nsolid(color: #00ff00).write(o1)\n\
+             read(o0).feedback(_id: \"fb\", iterationCount: 2).write(o0)\nrender(o0)\n"
+        );
+        let neighbour_o1 = neighbour.replace("render(o0)\n", "render(o1)\n");
+        let plan = compile_dsl(&self_read, "self-read").expect("self read compiles");
+        let plan_with_neighbour = compile_dsl(&neighbour, "neighbour").expect("neighbour compiles");
+        for (label, compiled) in [("self-read", &plan), ("neighbour", &plan_with_neighbour)] {
+            assert!(
+                compiled.diagnostics.is_empty(),
+                "{label}: {:?}",
+                compiled.diagnostics
+            );
+            assert_eq!(
+                read_surfaces(compiled),
+                ["o0".to_string()],
+                "{label}: the feedback chain must read its own channel"
+            );
+            assert_eq!(
+                feedback_keys(compiled),
+                [(
+                    "filter/feedback".to_string(),
+                    Some("fb".to_string()),
+                    Some("id_fb@filter.feedback".to_string()),
+                    None
+                )],
+                "{label}: the feedback pass must keep its element state key"
+            );
+        }
+        assert_eq!(
+            write_surfaces(&plan),
+            ["o0".to_string(), "o0".to_string()],
+            "the self read must rewrite o0 only"
+        );
+        assert_eq!(
+            write_surfaces(&plan_with_neighbour),
+            ["o0".to_string(), "o1".to_string(), "o0".to_string()],
+            "the neighbouring channel must keep its own surface"
+        );
+        // The unrelated o1 write lands between the two o0 writes in its own
+        // chain; the feedback chain still reads o0.
+        assert_eq!(
+            step_shape(&plan_with_neighbour),
+            vec![
+                vec!["effect:synth/solid".to_string(), "write:o0".to_string()],
+                vec!["effect:synth/solid".to_string(), "write:o1".to_string()],
+                vec![
+                    "read:o0".to_string(),
+                    "effect:filter/feedback".to_string(),
+                    "write:o0".to_string()
+                ],
+            ]
+        );
+
+        let self_pixels = channel_pixels(&self_read);
+        assert_eq!(
+            channel_pixels(&neighbour),
+            self_pixels,
+            "writing o1 clobbered the o0 feedback chain"
+        );
+        let o1_pixels = channel_pixels(&neighbour_o1);
+        assert_ne!(
+            o1_pixels, self_pixels,
+            "the neighbouring channel is not distinct, so isolation is untested"
+        );
+
+        // Reading o1 into o0 reads the neighbour, proving the two stored
+        // surfaces differ and the feedback read above was o0's own value.
+        let from_o1 = format!(
+            "search synth, filter\n{RED}.write(o0)\nsolid(color: #00ff00).write(o1)\n\
+             read(o1).write(o0)\nrender(o0)\n"
+        );
+        assert_eq!(
+            channel_pixels(&from_o1),
+            o1_pixels,
+            "read(o1) did not return o1's stored surface"
+        );
+        assert_ne!(
+            channel_pixels(&from_o1),
+            self_pixels,
+            "read(o1) returned o0's surface"
+        );
+
+        // Intermediate surfaces have no user-visible names in 2.x: a named
+        // write/read is refused, so it cannot shadow o0..o7. A chain argument's
+        // hidden surface is still separate from every output channel.
+        for named in ["write(a)", "read(a)"] {
+            let source = format!("search synth, filter\n{RED}.{named}\nrender(o0)\n");
+            assert!(
+                compile_dsl(&source, "named-surface").is_err(),
+                "{named} must not name an intermediate surface"
+            );
+        }
+        let inline = format!(
+            "search synth, mixer\n{RED}.write(o0)\n\
+             solid(color: #00ff00).blendMode(blendTex: read(o0)).write(o1)\n\
+             render(o0)\n"
+        );
+        let inline_plan = compile_dsl(&inline, "inline").expect("inline argument compiles");
+        assert!(
+            inline_plan.diagnostics.is_empty(),
+            "{:?}",
+            inline_plan.diagnostics
+        );
+        assert_eq!(
+            write_surfaces(&inline_plan),
+            ["o0".to_string(), "o1".to_string()],
+            "the inline argument must not add an output write"
+        );
+        assert_eq!(
+            read_surfaces(&inline_plan),
+            Vec::<String>::new(),
+            "the inline argument must not read an output channel"
+        );
+        assert_eq!(
+            channel_pixels(&inline),
+            self_pixels,
+            "the hidden inline surface clobbered o0"
+        );
+    }
+
+    // (effect_id, element_id, state_key, media_texture_id) per effect step.
+    type FeedbackKey = (String, Option<String>, Option<String>, Option<String>);
+
+    fn feedback_keys(plan: &RenderPlan) -> Vec<FeedbackKey> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .filter_map(|step| match step {
+                RenderStep::Effect {
+                    effect_id,
+                    element_id,
+                    state_key,
+                    media_texture_id,
+                    ..
+                } => Some((
+                    effect_id.clone(),
+                    element_id.clone(),
+                    state_key.clone(),
+                    media_texture_id.clone(),
+                )),
+                _ => None,
+            })
+            .filter(|(effect_id, ..)| effect_id == "filter/feedback")
+            .collect()
+    }
+
     // A `let` that is never used still holds an earlier value; compiling it must
     // not rebind or shift the live chain's own output surfaces.
     #[test]
