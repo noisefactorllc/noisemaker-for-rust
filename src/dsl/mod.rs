@@ -7,6 +7,9 @@ mod error;
 #[cfg(test)]
 #[path = "fog_camera_scene_tests.rs"]
 mod fog_camera_scene_tests;
+#[cfg(test)]
+#[path = "object_literal_2x_tests.rs"]
+mod object_literal_2x_tests;
 mod parse;
 #[cfg(test)]
 #[path = "search_render_directives_2x_tests.rs"]
