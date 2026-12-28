@@ -44,7 +44,7 @@ fn unclosed_block_comment_after_a_statement_is_located() {
         tokenize_dsl(source, "unclosed.dsl")
             .unwrap_err()
             .to_string(),
-        "unclosed.dsl:2:9: Unterminated block comment"
+        "unclosed.dsl:2:9: L003: Unterminated block comment"
     );
 }
 

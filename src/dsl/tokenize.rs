@@ -89,7 +89,7 @@ impl Scanner<'_> {
                     self.advance();
                 }
                 if self.peek(0).is_none() {
-                    return Err(DslError::new("Unterminated block comment", &location));
+                    return Err(DslError::new("L003: Unterminated block comment", &location));
                 }
                 self.advance();
                 self.advance();
@@ -141,7 +141,7 @@ impl Scanner<'_> {
             if character == '"' && self.peek(1) == Some('"') && self.peek(2) == Some('"') {
                 let rest = &self.source[self.index + 3..];
                 let Some(offset) = rest.find("\"\"\"") else {
-                    return Err(DslError::new("Unterminated string", &location));
+                    return Err(DslError::new("L002: Unterminated string", &location));
                 };
                 let value = rest[..offset].to_string();
                 for _ in 0..3 {
@@ -162,23 +162,26 @@ impl Scanner<'_> {
                 );
                 continue;
             }
-            if character == '"' {
+            // Canonical noisemaker 2.x closes a literal with the same quote that
+            // opened it, single or double, and reports an open one as `L002`.
+            if character == '"' || character == '\'' {
+                let quote = character;
                 let start = self.index;
                 self.advance();
                 while let Some(next) = self.peek(0) {
-                    if next == '"' {
+                    if next == quote {
                         break;
                     }
                     if next == '\n' {
-                        return Err(DslError::new("Unterminated string", &location));
+                        return Err(DslError::new("L002: Unterminated string", &location));
                     }
                     self.advance();
                     if next == '\\' && self.advance().is_none() {
-                        return Err(DslError::new("Unterminated string", &location));
+                        return Err(DslError::new("L002: Unterminated string", &location));
                     }
                 }
                 if self.peek(0).is_none() {
-                    return Err(DslError::new("Unterminated string", &location));
+                    return Err(DslError::new("L002: Unterminated string", &location));
                 }
                 let raw = self.source[start + 1..self.index].to_string();
                 self.advance();
@@ -1132,18 +1135,18 @@ mod string_escapes_2x_tests {
     #[test]
     fn string_escapes_2x_unterminated_at_eof_names_line_and_column() {
         let error = tokenize_dsl("search synth\nseed 3\nnoise(tag: \"ab", "<test>").unwrap_err();
-        assert_eq!(error.message, "Unterminated string");
+        assert_eq!(error.message, "L002: Unterminated string");
         assert_eq!((error.line, error.column), (3, 12), "{error}");
         // A trailing backslash swallows the closing quote, so the string is open.
         let escaped = tokenize_dsl("noise(tag: \"a\\\"", "<test>").unwrap_err();
-        assert_eq!(escaped.message, "Unterminated string");
+        assert_eq!(escaped.message, "L002: Unterminated string");
         assert_eq!((escaped.line, escaped.column), (1, 12), "{escaped}");
     }
 
     #[test]
     fn string_escapes_2x_unescaped_newline_names_line_and_column() {
         let error = tokenize_dsl("search synth\nnoise(tag: \"ab\ncd\")", "<test>").unwrap_err();
-        assert_eq!(error.message, "Unterminated string");
+        assert_eq!(error.message, "L002: Unterminated string");
         assert_eq!((error.line, error.column), (2, 12), "{error}");
         // The diagnostic is one error and the lexer does not panic: the same
         // source through the parser returns the same location.
@@ -1602,7 +1605,10 @@ mod comment_boundaries_2x_tests {
             ("noise(/*", 1, 7, 6),
         ] {
             let (message, got_line, got_column, got_index) = error(source);
-            assert_eq!(message, "Unterminated block comment", "{source:?} message");
+            assert_eq!(
+                message, "L003: Unterminated block comment",
+                "{source:?} message"
+            );
             assert_eq!(
                 (got_line, got_column, got_index),
                 (line, column, index),
@@ -1791,6 +1797,62 @@ mod hex_color_literals_2x {
                 format!("L001: Unexpected character '#' at line {line} col {column}"),
                 "{source:?}"
             );
+        }
+    }
+}
+
+/// Canonical noisemaker 2.x (`shaders/src/lang/lexer.js`) reports an unterminated
+/// block comment as `L003` and an unterminated literal as `L002`, both anchored
+/// at the opening character. These tests pin the code on every quote style.
+#[cfg(test)]
+mod unterminated_l002_l003_tests {
+    use super::tokenize_dsl;
+
+    fn diagnostic(source: &str) -> (String, usize, usize) {
+        let error = tokenize_dsl(source, "<test>").expect_err(source);
+        (error.message, error.line, error.column)
+    }
+
+    #[test]
+    fn unterminated_l002_l003_block_comment_is_l003_at_the_opener() {
+        for (source, line, column) in [
+            ("/* open", 1, 1),
+            ("x/*", 1, 2),
+            ("search synth\nnoise()\n/* open", 3, 1),
+            ("noise(1, /* open", 1, 10),
+        ] {
+            let (message, got_line, got_column) = diagnostic(source);
+            assert_eq!(message, "L003: Unterminated block comment", "{source:?}");
+            assert_eq!((got_line, got_column), (line, column), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn unterminated_l002_l003_strings_are_l002_at_the_opening_quote() {
+        for (source, line, column) in [
+            ("search synth\nnoise(tag: \"ab", 2, 12),
+            ("search synth\nnoise(tag: \"ab\ncd\")", 2, 12),
+            ("search synth\nnoise(tag: 'ab", 2, 12),
+            ("search synth\nnoise(tag: 'ab\ncd')", 2, 12),
+            ("search synth\nsolid(text: \"\"\"open\n", 2, 13),
+        ] {
+            let (message, got_line, got_column) = diagnostic(source);
+            assert_eq!(message, "L002: Unterminated string", "{source:?}");
+            assert_eq!((got_line, got_column), (line, column), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn unterminated_l002_l003_closed_literals_keep_tokenizing() {
+        // The codes are only for open literals: a closed one of either quote
+        // still scans to a `String` token with the same value.
+        for source in ["noise(tag: \"ab\")", "noise(tag: 'ab')"] {
+            let tokens = tokenize_dsl(source, "<test>").expect(source);
+            let string = tokens
+                .iter()
+                .find(|token| token.kind == super::TokenKind::String)
+                .expect(source);
+            assert_eq!(string.string_value.as_deref(), Some("ab"), "{source:?}");
         }
     }
 }

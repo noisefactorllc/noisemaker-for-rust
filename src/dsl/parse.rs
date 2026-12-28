@@ -1813,7 +1813,7 @@ mod string_escapes_2x_tests {
     #[test]
     fn string_escapes_2x_unterminated_at_eof_is_one_parse_diagnostic() {
         let error = parse_dsl("search synth\nseed 3\nnoise(tag: \"ab", "escapes.dsl").unwrap_err();
-        assert_eq!(error.message, "Unterminated string");
+        assert_eq!(error.message, "L002: Unterminated string");
         assert_eq!(error.source_name, "escapes.dsl");
         // The diagnostic points at the opening quote on line 3.
         assert_eq!((error.line, error.column), (3, 12), "{error}");
@@ -1826,7 +1826,7 @@ mod string_escapes_2x_tests {
             "escapes.dsl",
         )
         .unwrap_err();
-        assert_eq!(error.message, "Unterminated string");
+        assert_eq!(error.message, "L002: Unterminated string");
         // The literal opens at the quote on line 2, not at the newline on 3.
         assert_eq!((error.line, error.column), (2, 12), "{error}");
     }
@@ -2126,7 +2126,10 @@ mod comment_in_arg_list_2x_tests {
             ("search synth\nnoise(/*", 2, 7),
         ] {
             let error = parse_dsl(source, "eof.dsl").expect_err(source);
-            assert_eq!(error.message, "Unterminated block comment", "{source:?}");
+            assert_eq!(
+                error.message, "L003: Unterminated block comment",
+                "{source:?}"
+            );
             assert_eq!((error.line, error.column), (line, column), "{source:?}");
             let compiled = compile_dsl(source, "eof.dsl").expect_err(source);
             assert_eq!(
