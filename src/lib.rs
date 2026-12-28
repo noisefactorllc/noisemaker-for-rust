@@ -7,6 +7,9 @@ pub mod cli;
 #[cfg(test)]
 #[path = "color_vector_precision_tests.rs"]
 mod color_vector_precision_tests;
+#[cfg(test)]
+#[path = "cr_comment_layout_tests.rs"]
+mod cr_comment_layout_tests;
 pub mod draw_ops;
 pub mod dsl;
 mod error;

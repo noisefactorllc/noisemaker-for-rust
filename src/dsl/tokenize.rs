@@ -530,6 +530,64 @@ mod tests {
     }
 
     #[test]
+    fn cr_comment_cr_only_line_endings_keep_following_code() {
+        // The comment runs through the bare CR to the LF, so the next line's
+        // code still tokenizes and its line number is the second source line.
+        assert_eq!(
+            positions("// c\rnoise()\nseed 3\n"),
+            vec![
+                ("seed".to_string(), 2, 1),
+                ("3".to_string(), 2, 6),
+                (String::new(), 3, 1),
+            ]
+        );
+        // A CR-terminated comment at EOF ends the file cleanly: no invented
+        // line break and no trailing-code token.
+        let tokens = tokenize_dsl("noise()\r// tail\r", "<test>")
+            .expect("a CR-only source with a trailing comment tokenizes");
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| (token.lexeme.as_str(), token.line))
+                .collect::<Vec<_>>(),
+            vec![("noise", 1), ("(", 1), (")", 1), ("", 1)]
+        );
+    }
+
+    #[test]
+    fn cr_comment_cr_only_line_endings_inside_block_comments_keep_following_code() {
+        // The block comment spans the bare CR, so the code after `*/` survives
+        // and stays on the same logical line; only LF advances the line.
+        assert_eq!(
+            positions("/* x\ry\n */seed 3\nnoise()"),
+            vec![
+                ("seed".to_string(), 2, 4),
+                ("3".to_string(), 2, 9),
+                ("noise".to_string(), 3, 1),
+                ("(".to_string(), 3, 6),
+                (")".to_string(), 3, 7),
+                (String::new(), 3, 8),
+            ]
+        );
+        let tokens = tokenize_dsl("/* a\rb */noise()\nseed 3", "<test>")
+            .expect("a CR inside a block comment tokenizes");
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| (token.lexeme.as_str(), token.line))
+                .collect::<Vec<_>>(),
+            vec![
+                ("noise", 1),
+                ("(", 1),
+                (")", 1),
+                ("seed", 2),
+                ("3", 2),
+                ("", 2),
+            ]
+        );
+    }
+
+    #[test]
     fn dsl_line_endings_crlf_diagnostic_positions() {
         // The CR stays in column 1 of its own line, so a token after a CRLF
         // reports the second source line, not a third.
