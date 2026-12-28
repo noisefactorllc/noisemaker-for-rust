@@ -1230,11 +1230,16 @@ fn compile_chain(
         let call_loc = call.loc.clone();
 
         if call.name == "read" {
-            let surface =
-                one_surface_argument(&args, &call_loc, "read(surface) must begin a chain")?;
+            // Position is checked before the argument: a mid-chain read is a
+            // placement error even when its target is not a surface.
             if index != 0 {
                 return Err(DslError::new("read(surface) must begin a chain", &call_loc));
             }
+            let surface = one_surface_argument(
+                &args,
+                &call_loc,
+                "read(surface) requires a surface reference o0 through o7",
+            )?;
             record_element_id(extracted_id, &mut scope.seen_ids, &mut scope.diagnostics);
             steps.push(RenderStep::Read {
                 surface,
@@ -1250,8 +1255,11 @@ fn compile_chain(
                     &call_loc,
                 ));
             }
-            let surface =
-                one_surface_argument(&args, &call_loc, "write(surface) requires a current image")?;
+            let surface = one_surface_argument(
+                &args,
+                &call_loc,
+                "write(surface) requires a surface reference o0 through o7",
+            )?;
             if !has_image {
                 return Err(DslError::new(
                     "write(surface) requires a current image",
@@ -4469,6 +4477,172 @@ mod tests {
         assert_eq!(
             shadow_params(&plan, "filter/blur")["radiusX"],
             ParamValue::Int(5)
+        );
+    }
+}
+
+// Surface read/write diagnostics and pass isolation for the 2.x contract:
+// which target errors are compile errors, which only fail at render time, and
+// that repeated writes of one output stay deterministic.
+#[cfg(test)]
+mod surface_diagnostics_tests {
+    use super::{RenderStep, compile_plan};
+    use crate::renderer::{CpuRenderer, RenderError, RenderOptions};
+
+    fn options() -> RenderOptions {
+        RenderOptions {
+            width: 2,
+            height: 1,
+            seed: 3,
+            ..RenderOptions::default()
+        }
+    }
+
+    fn pixel(source: &str) -> [u8; 4] {
+        let mut renderer = CpuRenderer::new().expect("renderer");
+        let result = renderer.render(source, &options()).expect("render");
+        let rgba = result.surface.to_rgba8();
+        [rgba[0], rgba[1], rgba[2], rgba[3]]
+    }
+
+    fn write_targets(source: &str) -> Vec<String> {
+        let plan = compile_plan(source, "<test>").expect("compiled");
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .filter_map(|step| match step {
+                RenderStep::Write { surface, .. } => Some(surface.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // read(o0) after a write to o0 is valid feedback and passes its pixels on;
+    // reading a surface nobody wrote compiles and fails only at render time,
+    // naming the surface that was never written.
+    #[test]
+    fn surface_diagnostics_read_feedback_passes_and_unwritten_read_fails_at_render() {
+        let feedback =
+            "search synth\nsolid(color: #ff0000).write(o0)\nread(o0).write(o1)\nrender(o1)\n";
+        let plan = compile_plan(feedback, "<test>").expect("feedback compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(pixel(feedback), [255, 0, 0, 255]);
+
+        let unwritten =
+            "search synth\nsolid(color: #ff0000).write(o0)\nread(o1).write(o2)\nrender(o2)\n";
+        let plan = compile_plan(unwritten, "<test>").expect("unwritten read compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        let mut renderer = CpuRenderer::new().expect("renderer");
+        let err = renderer
+            .render(unwritten, &options())
+            .expect_err("unwritten read must fail at render time");
+        assert!(
+            matches!(err, RenderError::UnwrittenSurface { ref surface } if surface == "o1"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // Only o0 through o7 are surfaces: any other read/write target is a compile
+    // error at the call, and the placement errors keep their own message.
+    #[test]
+    fn surface_diagnostics_rejects_non_surface_targets_and_misplaced_io() {
+        for (source, message, line, column) in [
+            (
+                "search synth\nsolid().write(buf)\nrender(o0)\n",
+                "write(surface) requires a surface reference o0 through o7",
+                2,
+                9,
+            ),
+            (
+                "search synth\nsolid().write(5)\nrender(o0)\n",
+                "write(surface) requires a surface reference o0 through o7",
+                2,
+                9,
+            ),
+            (
+                "search synth\nread(missing).write(o0)\nrender(o0)\n",
+                "read(surface) requires a surface reference o0 through o7",
+                2,
+                1,
+            ),
+            (
+                "search synth\nread(5).write(o0)\nrender(o0)\n",
+                "read(surface) requires a surface reference o0 through o7",
+                2,
+                1,
+            ),
+            (
+                "search synth\nsolid().write(o0)\nread(missing).write(o1)\nrender(o1)\n",
+                "read(surface) requires a surface reference o0 through o7",
+                3,
+                1,
+            ),
+        ] {
+            let err = compile_plan(source, "<test>").expect_err(source);
+            assert_eq!(err.message, message, "{source:?}");
+            assert_eq!((err.line, err.column), (line, column), "{source:?}");
+        }
+
+        // Placement errors do not depend on the target being a surface.
+        for (source, message) in [
+            (
+                "search synth\nsolid().write(o0)\nread(o0).read(o0).write(o1)\nrender(o1)\n",
+                "read(surface) must begin a chain",
+            ),
+            (
+                "search synth\nwrite(o0)\nrender(o0)\n",
+                "write(surface) requires a current image",
+            ),
+        ] {
+            let err = compile_plan(source, "<test>").expect_err(source);
+            assert_eq!(err.message, message, "{source:?}");
+        }
+    }
+
+    // Writing one output from several chains is legal without diagnostics and
+    // the last chain to write it wins, deterministically, over fresh renders.
+    #[test]
+    fn surface_diagnostics_duplicate_output_writes_are_clean_and_last_wins() {
+        let twice = "search synth\nsolid(color: #ff0000).write(o0)\nsolid(color: #00ff00).write(o0)\nrender(o0)\n";
+        let plan = compile_plan(twice, "<test>").expect("duplicate writes compile");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(plan.render_surface, "o0");
+        assert_eq!(write_targets(twice), ["o0", "o0"]);
+        assert_eq!(pixel(twice), [0, 255, 0, 255]);
+
+        let thrice = "search synth\nsolid(color: #ff0000).write(o0)\nsolid(color: #00ff00).write(o0)\nsolid(color: #0000ff).write(o0)\nrender(o0)\n";
+        let plan = compile_plan(thrice, "<test>").expect("duplicate writes compile");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(pixel(thrice), [0, 0, 255, 255]);
+        assert_eq!(pixel(thrice), [0, 0, 255, 255]);
+    }
+
+    // A let-bound chain used as a write target writes only the hidden inline
+    // surface it expands to, so it cannot overwrite o0 or o1.
+    #[test]
+    fn surface_diagnostics_named_surface_write_stays_off_the_output_surfaces() {
+        let named = "search synth\nlet buf = solid(color: #ff0000)\nsolid(color: #00ff00).write(buf)\nrender(o1)\n";
+        let plan = compile_plan(named, "<test>").expect("named surface write compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        let targets = write_targets(named);
+        assert!(
+            targets.iter().any(|target| target.starts_with("inline:")),
+            "{targets:?}"
+        );
+        assert!(
+            !targets
+                .iter()
+                .any(|target| target == "o0" || target == "o1"),
+            "{targets:?}"
+        );
+
+        let mut renderer = CpuRenderer::new().expect("renderer");
+        let err = renderer
+            .render(named, &options())
+            .expect_err("o1 stays unwritten");
+        assert!(
+            matches!(err, RenderError::UnwrittenSurface { ref surface } if surface == "o1"),
+            "unexpected error: {err}"
         );
     }
 }
