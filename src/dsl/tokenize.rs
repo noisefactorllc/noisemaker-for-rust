@@ -1007,3 +1007,133 @@ mod utf8_bom_parity_2x_tests {
         }
     }
 }
+
+/// Reserved words are matched by whole lexeme and exact case. Only `search`,
+/// `let`, `render`, `true`, `false` and `subchain` carry `TokenKind::Keyword`;
+/// `write`, `write3d`, `if`, `elif`, `else`, `break`, `continue` and `return`
+/// are recognized by their lexeme elsewhere and stay `Identifier` tokens here.
+/// These tests pin that boundary: whole word, exact case, no prefix-splitting.
+#[cfg(test)]
+mod reserved_word_boundaries_2x_tests {
+    use super::{Token, TokenKind, tokenize_dsl};
+
+    fn tokens(source: &str) -> Vec<Token> {
+        tokenize_dsl(source, "<test>").expect("source tokenizes")
+    }
+
+    /// Every token except the EOF sentinel, as (kind, lexeme).
+    fn parts(source: &str) -> Vec<(TokenKind, String)> {
+        tokens(source)
+            .into_iter()
+            .filter(|token| token.kind != TokenKind::Eof)
+            .map(|token| (token.kind, token.lexeme))
+            .collect()
+    }
+
+    #[test]
+    fn reserved_word_boundaries_2x_structural_words_are_keywords() {
+        // The six words the lexer classifies itself, each on its own.
+        for word in ["search", "let", "render", "true", "false", "subchain"] {
+            assert_eq!(
+                parts(word),
+                vec![(TokenKind::Keyword, word.to_string())],
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn reserved_word_boundaries_2x_contextual_words_are_single_identifiers() {
+        // These words are reserved in the grammar, not in the token kind: the
+        // parser dispatches on the lexeme, so the token stays an identifier and
+        // every word is one token with no suffix split.
+        for word in [
+            "write", "write3d", "if", "elif", "else", "break", "continue", "return",
+        ] {
+            assert_eq!(
+                parts(word),
+                vec![(TokenKind::Identifier, word.to_string())],
+                "{word}"
+            );
+        }
+        // In place they keep that kind: `write` after `.` is one identifier,
+        // which is what lets the parser accept it as a call name.
+        assert_eq!(
+            parts("noise().write(o0)"),
+            vec![
+                (TokenKind::Identifier, "noise".to_string()),
+                (TokenKind::Punctuation, "(".to_string()),
+                (TokenKind::Punctuation, ")".to_string()),
+                (TokenKind::Punctuation, ".".to_string()),
+                (TokenKind::Identifier, "write".to_string()),
+                (TokenKind::Punctuation, "(".to_string()),
+                (TokenKind::Surface, "o0".to_string()),
+                (TokenKind::Punctuation, ")".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn reserved_word_boundaries_2x_keyword_prefix_identifiers_stay_whole() {
+        // A reserved word used as a prefix is one identifier: no keyword token
+        // plus suffix, and no truncation of the lexeme.
+        for identifier in [
+            "trueValue",
+            "falsehood",
+            "searchPath",
+            "let_1",
+            "renderTarget",
+            "writeMode",
+            "write3dMode",
+            "subchainName",
+            "if_cond",
+            "elif_cond",
+            "elsewhere",
+            "breaking",
+            "continued",
+            "returnVal",
+        ] {
+            assert_eq!(
+                parts(identifier),
+                vec![(TokenKind::Identifier, identifier.to_string())],
+                "{identifier}"
+            );
+        }
+        // Side by side the boundary is visible in one token list.
+        assert_eq!(
+            parts("let let_1"),
+            vec![
+                (TokenKind::Keyword, "let".to_string()),
+                (TokenKind::Identifier, "let_1".to_string()),
+            ]
+        );
+        assert_eq!(
+            parts("true trueValue"),
+            vec![
+                (TokenKind::Keyword, "true".to_string()),
+                (TokenKind::Identifier, "trueValue".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn reserved_word_boundaries_2x_matching_is_case_sensitive() {
+        for identifier in ["TRUE", "FALSE", "True", "False", "Search", "Let", "Render"] {
+            assert_eq!(
+                parts(identifier),
+                vec![(TokenKind::Identifier, identifier.to_string())],
+                "{identifier}"
+            );
+        }
+        // Mixed case does not become a keyword beside a real keyword either.
+        assert_eq!(
+            parts("let Value = TRUE"),
+            vec![
+                (TokenKind::Keyword, "let".to_string()),
+                (TokenKind::Identifier, "Value".to_string()),
+                (TokenKind::Punctuation, "=".to_string()),
+                (TokenKind::Identifier, "TRUE".to_string()),
+            ]
+        );
+    }
+}
