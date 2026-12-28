@@ -5308,3 +5308,223 @@ mod let_id_keys_tests {
         );
     }
 }
+
+// Multi-output `clear(oN)` contract: the 2.x catalog has no bare `clear()`
+// builtin, so clearing an output is a write of a fully transparent `solid`
+// (`alpha: 0`) to that surface. Writing one cleared surface must not disturb
+// the execution paths of the other outputs, and a chain that only feeds a
+// cleared output must not drop, retarget or resurrect the live chains.
+#[cfg(test)]
+mod multi_output_clear_tests {
+    use super::*;
+
+    fn options() -> crate::renderer::RenderOptions {
+        crate::renderer::RenderOptions {
+            width: 2,
+            height: 1,
+            seed: 3,
+            ..crate::renderer::RenderOptions::default()
+        }
+    }
+
+    fn clear_pixels(source: &str) -> Vec<u8> {
+        let mut renderer = crate::renderer::CpuRenderer::new().expect("renderer");
+        renderer
+            .render(source, &options())
+            .unwrap_or_else(|error| panic!("render failed: {error:?}"))
+            .surface
+            .to_rgba8()
+    }
+
+    fn clear_pixel(source: &str) -> [u8; 4] {
+        let rgba = clear_pixels(source);
+        [rgba[0], rgba[1], rgba[2], rgba[3]]
+    }
+
+    fn clear_writes(plan: &RenderPlan) -> Vec<String> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .filter_map(|step| match step {
+                RenderStep::Write { surface, .. } => Some(surface.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn clear_reads(plan: &RenderPlan) -> Vec<String> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .filter_map(|step| match step {
+                RenderStep::Read { surface, .. } => Some(surface.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // o0 is painted red and then cleared; other outputs are only reachable
+    // through their own chains.
+    const CLEARED_O0: &str = "search synth\n\
+         solid(color: #ff0000).write(o0)\n\
+         solid(color: #000000, alpha: 0).write(o0)\n";
+
+    const PAINTED_O0: &str = "search synth\nsolid(color: #ff0000).write(o0)\n";
+
+    const LIVE_O1: &str = "solid(color: #00ff00).write(o1)\n";
+
+    fn multi_output_clear_program() -> String {
+        format!("{CLEARED_O0}{LIVE_O1}render(o1)\n")
+    }
+
+    #[test]
+    fn multi_output_clear_of_o0_keeps_the_o1_chain_intact() {
+        let cleared = multi_output_clear_program();
+        let control = format!("{PAINTED_O0}{LIVE_O1}render(o1)\n");
+        let plan = compile_dsl(&cleared, "multi-output-clear").expect("clear program compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(plan.render_surface, "o1");
+        assert_eq!(
+            clear_writes(&plan),
+            ["o0".to_string(), "o0".to_string(), "o1".to_string()],
+            "the clear must rewrite o0 and leave the o1 chain alone"
+        );
+        assert_eq!(
+            clear_reads(&plan),
+            Vec::<String>::new(),
+            "clearing an output must not introduce a read"
+        );
+        assert_eq!(
+            clear_pixel(&cleared),
+            [0, 255, 0, 255],
+            "the o1 chain no longer paints its own surface"
+        );
+        assert_eq!(
+            clear_pixels(&cleared),
+            clear_pixels(&control),
+            "clearing o0 changed the unrelated o1 output"
+        );
+    }
+
+    #[test]
+    fn multi_output_clear_reaches_only_the_target_it_names() {
+        let cleared_o0 = format!("{CLEARED_O0}{LIVE_O1}render(o0)\n");
+        let solid_o0 = format!("{PAINTED_O0}{LIVE_O1}render(o0)\n");
+        let cleared_o1 = format!("{CLEARED_O0}{LIVE_O1}render(o1)\n");
+
+        // The clear lands on o0: the rendered o0 becomes transparent instead of
+        // the red the same program paints when the clear is absent.
+        assert_eq!(
+            clear_pixel(&solid_o0),
+            [255, 0, 0, 255],
+            "control o0 must be opaque red"
+        );
+        let cleared_o0_pixel = clear_pixel(&cleared_o0);
+        assert_ne!(
+            cleared_o0_pixel,
+            clear_pixel(&solid_o0),
+            "clear(o0) did not reach the o0 render target"
+        );
+        assert_eq!(
+            cleared_o0_pixel[3], 0,
+            "a cleared o0 must be fully transparent, got {cleared_o0_pixel:?}"
+        );
+
+        // The same program rendered through o1 is untouched by the o0 clear.
+        assert_eq!(
+            clear_pixel(&cleared_o1),
+            [0, 255, 0, 255],
+            "clear(o0) leaked into the o1 render target"
+        );
+    }
+
+    #[test]
+    fn multi_output_clear_dead_chain_reading_the_cleared_surface_is_clean() {
+        // A chain that consumes the cleared o0 is dead weight for the live o1
+        // output: it must see the post-clear pixels rather than resurrecting
+        // the red the paint step wrote before the clear, and it must not abort
+        // the other chains.
+        let source = format!("{CLEARED_O0}read(o0).write(o1)\n{LIVE_O1}render(o1)\n");
+        let plan = compile_dsl(&source, "multi-output-clear").expect("dead chain compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(
+            clear_reads(&plan),
+            ["o0".to_string()],
+            "the only read in the program is the dead chain's"
+        );
+        assert_eq!(
+            clear_writes(&plan),
+            [
+                "o0".to_string(),
+                "o0".to_string(),
+                "o1".to_string(),
+                "o1".to_string()
+            ],
+            "the dead chain's write must stay on its own output"
+        );
+        assert_eq!(plan.render_surface, "o1");
+
+        // o1 was painted twice; the last write wins and still paints green.
+        assert_eq!(
+            clear_pixel(&source),
+            [0, 255, 0, 255],
+            "the dead chain clobbered the live o1 output"
+        );
+
+        // Rendering the dead chain's own target shows the cleared pixels, not
+        // the pre-clear red.
+        let dead_only = format!("{CLEARED_O0}read(o0).write(o1)\nrender(o1)\n");
+        let dead_pixel = clear_pixel(&dead_only);
+        assert_eq!(
+            dead_pixel[3], 0,
+            "the dead chain resurrected the pre-clear o0 pixels: {dead_pixel:?}"
+        );
+        let painted_only = format!("{PAINTED_O0}read(o0).write(o1)\nrender(o1)\n");
+        assert_eq!(
+            clear_pixel(&painted_only),
+            [255, 0, 0, 255],
+            "control read-back must pass the painted red through"
+        );
+        assert_ne!(
+            dead_pixel,
+            clear_pixel(&painted_only),
+            "the dead chain ignored the clear applied to its source"
+        );
+    }
+
+    #[test]
+    fn multi_output_clear_leaves_every_other_output_path_alive() {
+        // o0 cleared, o1..o7 each painted on their own chain: every one of
+        // them still renders its own colour.
+        for (name, colour, expected) in [
+            ("o1", "#00ff00", [0, 255, 0, 255]),
+            ("o2", "#ff0000", [255, 0, 0, 255]),
+            ("o3", "#00ff00", [0, 255, 0, 255]),
+            ("o4", "#ff0000", [255, 0, 0, 255]),
+            ("o5", "#00ff00", [0, 255, 0, 255]),
+            ("o6", "#ff0000", [255, 0, 0, 255]),
+            ("o7", "#00ff00", [0, 255, 0, 255]),
+        ] {
+            let source =
+                format!("{CLEARED_O0}solid(color: {colour}).write({name})\nrender({name})\n");
+            let plan =
+                compile_dsl(&source, "multi-output-clear").expect("per-output clear compiles");
+            assert_eq!(plan.render_surface, name);
+            assert_eq!(
+                clear_writes(&plan).last().map(String::as_str),
+                Some(name),
+                "the clear retargeted the {name} chain"
+            );
+            assert_eq!(
+                clear_pixel(&source),
+                expected,
+                "{name} lost its execution path after clear(o0)"
+            );
+        }
+
+        // Rendering the cleared o0 itself is transparent, so o0's own path is
+        // the one the clear owns.
+        let cleared_o0 = format!("{CLEARED_O0}render(o0)\n");
+        assert_eq!(clear_pixel(&cleared_o0)[3], 0, "o0 must stay cleared");
+    }
+}
