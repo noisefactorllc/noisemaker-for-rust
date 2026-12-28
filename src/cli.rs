@@ -261,7 +261,7 @@ fn animate(
         return Err(format!("{id} is not an image generator"));
     }
     let source = image_program(&id, definition, &cli.param, false)?;
-    compile_dsl(&source, "<cli-animate>").map_err(|error| error.to_string())?;
+    compile_dsl(&source, "<cli-animate>").map_err(|error| error.source_snippet(&source))?;
     require_external_texture(cli, definition)?;
     let external_textures = load_external_textures(cli)?;
     let temporary_frames;
@@ -410,7 +410,7 @@ fn require_external_texture(cli: &Cli, definition: &EffectDefinition) -> Result<
 
 fn render_source_to_png(cli: &Cli, source: &str, output: &Path) -> Result<(), String> {
     // Compile before loading unrelated texture paths so schema/DSL failures are cheap and deterministic.
-    compile_dsl(source, "<cli>").map_err(|error| error.to_string())?;
+    compile_dsl(source, "<cli>").map_err(|error| error.source_snippet(source))?;
     let mut options = options(cli, cli.width, cli.height, cli.time)?;
     options.external_textures = load_external_textures(cli)?;
     let surface = CpuRenderer::new()
@@ -627,7 +627,8 @@ fn compiled_params(
     seed_input: bool,
 ) -> Result<BTreeMap<String, ParamValue>, String> {
     let source = image_program(id, definition, assignments, seed_input)?;
-    let plan = compile_dsl(&source, "<cli-params>").map_err(|error| error.to_string())?;
+    let plan =
+        compile_dsl(&source, "<cli-params>").map_err(|error| error.source_snippet(&source))?;
     plan.chains
         .iter()
         .flat_map(|chain| &chain.steps)
