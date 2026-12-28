@@ -441,4 +441,124 @@ mod tests {
     fn raw_line_break_ends_a_string_with_an_error() {
         assert!(tokenize_dsl("\"a\nb\"", "<test>").is_err());
     }
+
+    fn positions(source: &str) -> Vec<(String, usize, usize)> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| (token.lexeme, token.line, token.column))
+            .collect()
+    }
+
+    #[test]
+    fn dsl_line_endings_lf_and_crlf_advance_accurate_lines() {
+        // Only LF advances the line, so a CRLF pair is one line break and the
+        // column keeps counting past the CR until the LF resets it.
+        assert_eq!(
+            positions("search synth\r\nseed 3\nnoise()"),
+            vec![
+                ("search".to_string(), 1, 1),
+                ("synth".to_string(), 1, 8),
+                ("seed".to_string(), 2, 1),
+                ("3".to_string(), 2, 6),
+                ("noise".to_string(), 3, 1),
+                ("(".to_string(), 3, 6),
+                (")".to_string(), 3, 7),
+                (String::new(), 3, 8),
+            ]
+        );
+        assert_eq!(
+            positions("noise(\r\n)\r\n"),
+            vec![
+                ("noise".to_string(), 1, 1),
+                ("(".to_string(), 1, 6),
+                (")".to_string(), 2, 1),
+                (String::new(), 3, 1),
+            ]
+        );
+        let plan = super::super::compile_dsl(
+            "search synth\r\nseed 3\r\nnoise()\r\n.write(o0)\r\nrender(o0)\r\n",
+            "crlf.dsl",
+        )
+        .expect("CRLF source compiles cleanly");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    }
+
+    #[test]
+    fn dsl_line_endings_cr_is_a_column_not_a_line() {
+        // A bare CR is one character of the current line, not a line break.
+        assert_eq!(
+            positions("a\rb"),
+            vec![
+                ("a".to_string(), 1, 1),
+                ("b".to_string(), 1, 3),
+                (String::new(), 1, 4),
+            ]
+        );
+        assert_eq!(
+            positions("a\r\r\nb"),
+            vec![
+                ("a".to_string(), 1, 1),
+                ("b".to_string(), 2, 1),
+                (String::new(), 2, 2),
+            ]
+        );
+        // A line comment runs to the next LF, so a CR inside it is comment text.
+        assert_eq!(
+            positions("// c\rb\nnoise()"),
+            vec![
+                ("noise".to_string(), 2, 1),
+                ("(".to_string(), 2, 6),
+                (")".to_string(), 2, 7),
+                (String::new(), 2, 8),
+            ]
+        );
+        assert_eq!(
+            positions("// c\rd"),
+            vec![(String::new(), 1, 7)],
+            "a CR never terminates a line comment"
+        );
+    }
+
+    #[test]
+    fn dsl_line_endings_crlf_diagnostic_positions() {
+        // The CR stays in column 1 of its own line, so a token after a CRLF
+        // reports the second source line, not a third.
+        let error = super::super::compile_dsl(
+            "search synth\r\nseed 3\r\nnotReal().write(o0)\r\n",
+            "crlf.dsl",
+        )
+        .unwrap_err();
+        assert_eq!((error.line, error.column), (3, 1), "{error}");
+        let carriaged =
+            super::super::compile_dsl("search synth\r\nseed 3\rnotReal().write(o0)\n", "cr.dsl")
+                .unwrap_err();
+        assert_eq!(
+            (carriaged.line, carriaged.column),
+            (2, 8),
+            "a bare CR advances the column, not the line: {carriaged}"
+        );
+    }
+
+    #[test]
+    fn dsl_line_endings_escaped_break_keeps_later_locations() {
+        // An escaped LF inside a string still consumes a real source line, so
+        // the token after the literal reports the following line.
+        assert_eq!(
+            positions("\"a\\\nb\"\r\nnoise()"),
+            vec![
+                ("\"a\\\nb\"".to_string(), 1, 1),
+                ("noise".to_string(), 3, 1),
+                ("(".to_string(), 3, 6),
+                (")".to_string(), 3, 7),
+                (String::new(), 3, 8),
+            ]
+        );
+        // The escape swallows one character, so an escaped CR leaves the LF
+        // raw; that matches the authority, which rejects a raw line break in a
+        // string and anchors the diagnostic at the literal's opening quote.
+        let error = tokenize_dsl("\"a\\\r\nb\"", "<test>").unwrap_err();
+        assert_eq!((error.line, error.column), (1, 1), "{error}");
+        assert!(error.message.contains("Unterminated string"), "{error}");
+    }
 }
