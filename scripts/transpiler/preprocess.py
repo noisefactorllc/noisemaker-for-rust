@@ -34,8 +34,16 @@ def _strip_comments(source: str) -> str:
     otherwise be captured into the macro and comment out every later expansion.
     GLSL has no string literals, so this is unambiguous."""
     source = re.sub(r"/\*.*?\*/", " ", source, flags=re.DOTALL)
-    source = re.sub(r"//[^\n]*", "", source)
+    # Shader sources read a bare CR as a line break, so a `//` run ends at CR or LF.
+    source = re.sub(r"//[^\r\n]*", "", source)
     return source
+
+
+def _normalize_lone_cr(source: str) -> str:
+    """Read a lone CR as a line break so CR-only shader sources split into the
+    same lines as LF. CRLF is untouched (byte-for-byte line-ending
+    preservation holds); only lone CRs are rewritten, and they become LF."""
+    return re.sub(r"\r(?!\n)", "\n", source)
 
 
 def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
@@ -177,7 +185,7 @@ def _strip_comments_preserving_lines(source: str) -> str:
         nxt = source[i + 1] if i + 1 < n else ""
         if ch == "/" and nxt == "/":
             i += 2
-            while i < n and source[i] != "\n":
+            while i < n and source[i] not in "\r\n":
                 out.append(" ")
                 i += 1
             continue
@@ -210,6 +218,9 @@ def _expand_includes_with_resolved(
         seen = set()
     if resolved_map is None:
         resolved_map = {}
+    # A lone CR is a line break in GLSL/WGSL source; read it as one so CR-only
+    # stages split and mask into the same lines as LF. CRLF is unchanged.
+    source = _normalize_lone_cr(source)
     masked_lines = _strip_comments_preserving_lines(source).split("\n")
     raw_lines = source.split("\n")
     out: list[str] = []
@@ -234,7 +245,9 @@ def _expand_includes_with_resolved(
         resolved = _resolve_include_text(inc_name, includes)
         if resolved is None:
             raise FileNotFoundError(f"Missing #include target: {inc_name}")
-        if _VERSION_DIRECTIVE.search(_strip_comments_preserving_lines(resolved)):
+        if _VERSION_DIRECTIVE.search(
+            _strip_comments_preserving_lines(_normalize_lone_cr(resolved))
+        ):
             raise ValueError(f"Included shader {inc_name} must not contain a #version directive")
         seen.add(inc_name)
         resolved_map[inc_name] = resolved
@@ -291,6 +304,9 @@ def normalize(
     adapt_canonical: bool = True,
 ) -> dict:
     runtime_defines = runtime_defines or {}
+    # Lone CR is a line break in shader source; normalize so every stage splits
+    # into the same lines as LF. CRLF is untouched.
+    source = _normalize_lone_cr(source)
     if adapt_canonical:
         source = _adapt_canonical_source(source, effect_id)
     expanded = _expand_includes(source, includes)

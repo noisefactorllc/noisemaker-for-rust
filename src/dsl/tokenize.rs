@@ -1022,11 +1022,7 @@ mod number_literals_2x_tests {
             assert_eq!(&found[..lexemes.len()], &lexemes[..], "{source}");
             assert_eq!(found.len(), lexemes.len() + 1, "{source}: one EOF token");
             assert_eq!(scanned_tokens[0].number_value, Some(1.0), "{source}");
-            assert_eq!(
-                scanned_tokens[1].kind,
-                TokenKind::Identifier,
-                "{source}"
-            );
+            assert_eq!(scanned_tokens[1].kind, TokenKind::Identifier, "{source}");
             assert_eq!(scanned_tokens[1].number_value, None, "{source}");
             // The same source on a later line keeps the mantissa's column.
             let placed = format!("search synth\nnoise(scaleX: {source}).out(o0)");
@@ -1216,10 +1212,7 @@ mod number_literals_dot_2x_tests {
     #[test]
     fn number_literals_dot_2x_exponent_letter_is_an_identifier() {
         // `e` is an identifier start, so it never joins the literal.
-        assert_eq!(
-            stream("1e5"),
-            vec![number("1", 1.0), ident("e5"), eof()]
-        );
+        assert_eq!(stream("1e5"), vec![number("1", 1.0), ident("e5"), eof()]);
         assert_eq!(
             stream("1.e5"),
             vec![number("1", 1.0), dot(), ident("e5"), eof()]

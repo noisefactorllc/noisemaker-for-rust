@@ -26,6 +26,10 @@ pub mod portable;
 mod renderer;
 mod runtime;
 mod sampler;
+pub mod shader_preflight;
+#[cfg(test)]
+#[path = "shader_preflight_tests.rs"]
+mod shader_preflight_tests;
 mod surface;
 #[cfg(test)]
 #[path = "surface_target_validation_2x.rs"]
