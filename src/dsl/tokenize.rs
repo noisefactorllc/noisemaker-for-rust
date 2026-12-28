@@ -1144,6 +1144,162 @@ mod string_escapes_2x_tests {
     }
 
     #[test]
+    fn string_escapes_2x_standard_escapes_decode_to_exact_characters() {
+        // Each canonical escape decodes to the one character it names, and the
+        // surrounding text is untouched.
+        for (source, expected) in [
+            ("\"a\\nb\"", "a\nb"),
+            ("\"a\\tb\"", "a\tb"),
+            ("\"a\\rb\"", "a\rb"),
+            ("\"a\\\\b\"", "a\\b"),
+            ("\"a\\\"b\"", "a\"b"),
+            ("\"a\\'b\"", "a'b"),
+            ("\"\\n\\t\\r\\\\\\\"\\'\"", "\n\t\r\\\"'"),
+        ] {
+            assert_eq!(value_of(source), expected, "source {source:?}");
+        }
+        // The lexeme keeps the source spelling including both quotes, so a
+        // decoded value can never be confused with the raw text.
+        let tokens = tokenize_dsl("\"a\\nb\"", "<test>").expect("source tokenizes");
+        assert_eq!(tokens[0].lexeme, "\"a\\nb\"");
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        assert_eq!(tokens[1].kind, TokenKind::Eof);
+    }
+
+    #[test]
+    fn string_escapes_2x_escaped_backslash_before_closing_quote_terminates() {
+        // `\\` is one backslash, so the very next quote closes the literal and
+        // is not swallowed into the string.
+        let tokens = tokenize_dsl("\"foo\\\\\"", "<test>").expect("source tokenizes");
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        assert_eq!(tokens[0].lexeme, "\"foo\\\\\"");
+        assert_eq!(tokens[0].string_value.as_deref(), Some("foo\\"));
+        assert_eq!(tokens[1].kind, TokenKind::Eof);
+        // Beside following tokens in real source, the string still ends there.
+        let kinds: Vec<TokenKind> =
+            tokenize_dsl("search synth\nnoise(tag: \"a\\\\\").write(o0)\n", "<test>")
+                .expect("source tokenizes")
+                .into_iter()
+                .map(|token| token.kind)
+                .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Keyword,
+                TokenKind::Identifier,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::String,
+                TokenKind::Punctuation,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Surface,
+                TokenKind::Punctuation,
+                TokenKind::Eof,
+            ]
+        );
+        // And the parser reads the same value back.
+        let program = super::super::parse_dsl(
+            "search synth\nnoise(tag: \"a\\\\\").write(o0)\nrender(o0)\n",
+            "<test>",
+        )
+        .expect("the source parses");
+        let super::super::DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+            panic!("the first chain element is a call");
+        };
+        assert_eq!(
+            call.args[0].value,
+            super::super::DslValue::String("a\\".into())
+        );
+    }
+
+    #[test]
+    fn string_escapes_2x_utf8_survives_tokenizing_with_accurate_spans() {
+        // A multi-byte literal keeps its characters, and the span that follows
+        // counts characters for the column and bytes for the index.
+        let source = "noise(tag: \"αβ🚀\").write(o0)";
+        let tokens = tokenize_dsl(source, "<test>").expect("source tokenizes");
+        let string = &tokens[4];
+        assert_eq!(string.kind, TokenKind::String);
+        assert_eq!(string.string_value.as_deref(), Some("αβ🚀"));
+        assert_eq!((string.line, string.column, string.index), (1, 12, 11));
+        let close = &tokens[5];
+        assert_eq!(close.lexeme, ")");
+        // The opening quote sits at column 12; three characters later the
+        // closing quote is column 16 and `)` is column 17.
+        assert_eq!((close.line, close.column), (1, 17));
+        // Eleven bytes before the quote, `αβ` (4 bytes) and `🚀` (4 bytes) and
+        // both quotes (2 bytes) put `)` at byte 21.
+        assert_eq!(close.index, 21);
+        assert_eq!(source.as_bytes()[close.index], b')');
+    }
+
+    #[test]
+    fn string_escapes_2x_unicode_escapes_decode_to_exact_characters() {
+        // `\uXXXX` decodes to the code point it names, including a `\uD83D\uDE80`
+        // surrogate pair, which JSON joins into one character.
+        assert_eq!(value_of("\"\\u0041\""), "A");
+        assert_eq!(value_of("\"a\\u0041b\""), "aAb");
+        assert_eq!(value_of("\"\\u00e9\""), "é");
+        assert_eq!(value_of("\"\\uD83D\\uDE80\""), "\u{1F680}");
+        assert_eq!(value_of("\"\\u0041\\u00e9\\u20AC\""), "Aé€");
+        // A short or non-hex run is not a unicode escape and stays literal.
+        assert_eq!(value_of("\"a\\u00b\""), "a\\u00b");
+        assert_eq!(value_of("\"a\\uZZZZb\""), "a\\uZZZZb");
+        // Raw multi-byte text beside a unicode escape is untouched.
+        assert_eq!(value_of("\"α\\u0042🚀\""), "αB🚀");
+    }
+
+    #[test]
+    fn string_escapes_2x_unicode_literal_keeps_spans_after_it_accurate() {
+        // Multi-byte content changes the byte index but not the character
+        // column, so tokens after the literal still point where they are.
+        let source = "noise(tag: \"αβ🚀\")\nseed 3";
+        let tokens = tokenize_dsl(source, "<test>").expect("source tokenizes");
+        let string = &tokens[4];
+        assert_eq!(string.string_value.as_deref(), Some("αβ🚀"));
+        assert_eq!((string.line, string.column, string.index), (1, 12, 11));
+        let seed = &tokens[6];
+        assert_eq!(seed.lexeme, "seed");
+        // `noise(tag: "` is 12 bytes, the literal 10 bytes (8 of them content),
+        // so `)` is at 21, the newline at 22 and `seed` at 23.
+        assert_eq!(source.as_bytes()[seed.index], b's');
+        assert_eq!((seed.line, seed.column, seed.index), (2, 1, 23));
+        let three = &tokens[7];
+        assert_eq!(three.lexeme, "3");
+        assert_eq!((three.line, three.column, three.index), (2, 6, 28));
+        assert_eq!(source.as_bytes()[three.index], b'3');
+    }
+
+    #[test]
+    fn string_escapes_2x_trailing_backslash_at_eof_is_a_clean_error() {
+        // The literal runs out mid-escape: one error, no panic and no hang.
+        for (source, column) in [("\"abc\\", 1), ("noise(tag: \"abc\\", 12)] {
+            let error = tokenize_dsl(source, "<test>").expect_err("the string is open");
+            assert_eq!(
+                error.message, "L002: Unterminated string",
+                "source {source:?}"
+            );
+            // The diagnostic points at the opening quote of the literal.
+            assert_eq!(
+                (error.line, error.column),
+                (1, column),
+                "source {source:?}: {error}"
+            );
+            assert_eq!(error.source_name, "<test>", "{error}");
+        }
+        // The parser and compiler report the same single error, not a panic.
+        let parsed = super::super::parse_dsl("search synth\nnoise(tag: \"abc\\", "<test>")
+            .expect_err("the string is open");
+        assert_eq!(parsed.message, "L002: Unterminated string");
+        assert_eq!((parsed.line, parsed.column), (2, 12), "{parsed}");
+        assert!(super::super::compile_dsl("search synth\nnoise(tag: \"abc\\", "<test>").is_err());
+    }
+
+    #[test]
     fn string_escapes_2x_unescaped_newline_names_line_and_column() {
         let error = tokenize_dsl("search synth\nnoise(tag: \"ab\ncd\")", "<test>").unwrap_err();
         assert_eq!(error.message, "L002: Unterminated string");

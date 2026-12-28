@@ -1820,6 +1820,36 @@ mod string_escapes_2x_tests {
     }
 
     #[test]
+    fn string_escapes_2x_unicode_literal_parses_with_accurate_loc() {
+        // The parsed value keeps every multi-byte character, and the argument's
+        // location points at the opening quote by line, character column and
+        // UTF-8 byte index.
+        let program = parse_dsl(
+            "search synth\nnoise(tag: \"αβ🚀\", ids: [\"é\"]).write(o0)\nrender(o0)\n",
+            "escapes.dsl",
+        )
+        .expect("the source parses");
+        let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+            panic!("the first chain element is a call");
+        };
+        assert_eq!(call.args[0].value, DslValue::String("αβ🚀".into()));
+        assert_eq!((call.args[0].loc.line, call.args[0].loc.column), (2, 12));
+        assert_eq!(call.args[0].loc.index, 24);
+        let DslValue::Array { values, .. } = &call.args[1].value else {
+            panic!("the second argument is an array");
+        };
+        assert_eq!(values, &vec![DslValue::String("é".into())]);
+        // The unparser writes the multi-byte text and it parses back unchanged.
+        let text = unparse_dsl(&program);
+        assert!(text.contains("αβ🚀"), "unparsed text:\n{text}");
+        let reparsed = parse_dsl(&text, "escapes.dsl").expect("the reprint parses");
+        let DslChainElement::Call(reprinted) = &reparsed.chains[0].calls[0] else {
+            panic!("the first chain element is a call");
+        };
+        assert_eq!(reprinted.args[0].value, DslValue::String("αβ🚀".into()));
+    }
+
+    #[test]
     fn string_escapes_2x_unescaped_newline_is_one_parse_diagnostic() {
         let error = parse_dsl(
             "search synth\nnoise(tag: \"ab\ncd\").write(o0)\nrender(o0)\n",
