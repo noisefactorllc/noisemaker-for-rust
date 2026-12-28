@@ -1,6 +1,9 @@
 mod compile;
 mod draws;
 mod error;
+#[cfg(test)]
+#[path = "fog_camera_scene_tests.rs"]
+mod fog_camera_scene_tests;
 mod parse;
 #[cfg(test)]
 #[path = "search_render_directives_2x_tests.rs"]
