@@ -1147,9 +1147,17 @@ fn compile_chain(
         let extracted_id = extract_call_id(&call, scope)?;
         call.args.retain(|a| a.name.as_deref() != Some("_id"));
         let definition = call_definition(&call, scope);
-        if call.name == "read" {
-            call.args.retain(|a| a.name.as_deref() != Some("_skip"));
-        }
+        // `_skip` is a chain-element directive (upstream `skipIf`), never a
+        // parameter: a true value keeps the prior live input/domain and adds no
+        // transition, so no call form may forward it to normalize_arguments.
+        // That holds for inline starters as much as for read().
+        let skip_element = call
+            .args
+            .iter()
+            .rev()
+            .find(|a| a.name.as_deref() == Some("_skip"))
+            .is_some_and(|a| matches!(a.value, DslValue::Bool(true)));
+        call.args.retain(|a| a.name.as_deref() != Some("_skip"));
         if definition.is_some() {
             call.args = draws::last_args(&call).cloned().collect();
         }
@@ -1511,6 +1519,14 @@ fn compile_chain(
                 ),
                 &call_loc,
             ));
+        }
+        // A skipped inline starter is validated above but contributes no step:
+        // the chain keeps the live input/domain it already had, so no
+        // transition runs. `_skip: false` is an ordinary replacement.
+        if skip_element && inline_starter {
+            has_image = received_image;
+            has_volume = received_volume;
+            continue;
         }
         let element_id =
             record_element_id(extracted_id, &mut scope.seen_ids, &mut scope.diagnostics).map(
@@ -5943,5 +5959,141 @@ mod multi_output_clear_tests {
         // the one the clear owns.
         let cleared_o0 = format!("{CLEARED_O0}render(o0)\n");
         assert_eq!(clear_pixel(&cleared_o0)[3], 0, "o0 must stay cleared");
+    }
+}
+
+#[cfg(test)]
+mod skipped_inline_starter_tests {
+    use super::*;
+
+    fn skipped_inline_starter_plan(source: &str, label: &str) -> RenderPlan {
+        compile_dsl(source, label)
+            .unwrap_or_else(|error| panic!("{label}: expected a compiled plan, got {error}"))
+    }
+
+    // The step spine of the plan, with locations dropped: two programs that
+    // describe the same work must compare equal here.
+    fn skipped_inline_starter_steps(plan: &RenderPlan) -> Vec<String> {
+        let mut spine = Vec::new();
+        for chain in &plan.chains {
+            for step in &chain.steps {
+                spine.push(match step {
+                    RenderStep::Read { surface, .. } => format!("read {surface}"),
+                    RenderStep::Write { surface, .. } => format!("write {surface}"),
+                    RenderStep::Effect {
+                        effect_id,
+                        params,
+                        surface_params,
+                        explicit_params,
+                        inline_starter,
+                        inline_chains,
+                        ..
+                    } => format!(
+                        "{effect_id} inline={inline_starter} params={params:?} \
+                         surfaces={surface_params:?} explicit={explicit_params:?} \
+                         inline_chains={}",
+                        inline_chains.len()
+                    ),
+                    RenderStep::Read3d {
+                        volume, geometry, ..
+                    } => {
+                        format!("read3d {volume} {geometry}")
+                    }
+                    RenderStep::Write3d {
+                        volume, geometry, ..
+                    } => {
+                        format!("write3d {volume} {geometry}")
+                    }
+                });
+            }
+        }
+        spine
+    }
+
+    const SEARCH: &str = "search synth, synth3d, mixer, render\n";
+
+    // `noise().noise3d(volumeSize: x16, _skip: true)` asks for the volume starter
+    // to be skipped, so the chain keeps the 2-D image it already had.
+    #[test]
+    fn skipped_inline_3d_starter_keeps_the_prior_image() {
+        let skipped = skipped_inline_starter_plan(
+            &format!(
+                "{SEARCH}noise().noise3d(volumeSize: x16, _skip: true).write(o0)\nrender(o0)\n"
+            ),
+            "skipped inline 3d starter",
+        );
+        let omitted = skipped_inline_starter_plan(
+            &format!("{SEARCH}noise().write(o0)\nrender(o0)\n"),
+            "omitted inline 3d starter",
+        );
+        let replaced = skipped_inline_starter_plan(
+            &format!(
+                "{SEARCH}noise().noise3d(volumeSize: x16, _skip: false).write(o0)\nrender(o0)\n"
+            ),
+            "live inline 3d starter",
+        );
+        let ordinary = skipped_inline_starter_plan(
+            &format!("{SEARCH}noise().noise3d(volumeSize: x16).write(o0)\nrender(o0)\n"),
+            "ordinary inline 3d starter",
+        );
+        assert!(skipped.diagnostics.is_empty(), "{:?}", skipped.diagnostics);
+        assert_eq!(
+            skipped_inline_starter_steps(&skipped),
+            skipped_inline_starter_steps(&omitted),
+            "_skip: true must leave the chain exactly as if the starter were omitted"
+        );
+        assert_eq!(
+            skipped_inline_starter_steps(&replaced),
+            skipped_inline_starter_steps(&ordinary),
+            "_skip: false must compile as an ordinary replacement"
+        );
+        assert_ne!(
+            skipped_inline_starter_steps(&skipped),
+            skipped_inline_starter_steps(&replaced),
+            "_skip: false must add the starter that _skip: true suppresses"
+        );
+    }
+
+    // A skipped 2-D starter mid-chain (an image generated after a volume) must
+    // not replace the live volume, and must carry no transition into render3d.
+    #[test]
+    fn skipped_inline_2d_starter_keeps_the_live_volume() {
+        let skipped = skipped_inline_starter_plan(
+            &format!(
+                "{SEARCH}noise3d(volumeSize: x16).solid(_skip: true).render3d().write(o0)\nrender(o0)\n"
+            ),
+            "skipped inline 2d starter",
+        );
+        let omitted = skipped_inline_starter_plan(
+            &format!("{SEARCH}noise3d(volumeSize: x16).render3d().write(o0)\nrender(o0)\n"),
+            "omitted inline 2d starter",
+        );
+        let replaced = skipped_inline_starter_plan(
+            &format!(
+                "{SEARCH}noise3d(volumeSize: x16).solid(_skip: false).render3d().write(o0)\nrender(o0)\n"
+            ),
+            "live inline 2d starter",
+        );
+        assert!(skipped.diagnostics.is_empty(), "{:?}", skipped.diagnostics);
+        assert_eq!(
+            skipped_inline_starter_steps(&skipped),
+            skipped_inline_starter_steps(&omitted),
+            "_skip: true must leave the volume chain untouched"
+        );
+        assert_eq!(
+            replaced
+                .chains
+                .iter()
+                .flat_map(|chain| chain.steps.iter())
+                .filter(|step| matches!(step, RenderStep::Effect { effect_id, .. } if effect_id == "synth/solid"))
+                .count(),
+            1,
+            "_skip: false must keep the solid step"
+        );
+        assert_ne!(
+            skipped_inline_starter_steps(&skipped),
+            skipped_inline_starter_steps(&replaced),
+            "_skip: false must add the starter that _skip: true suppresses"
+        );
     }
 }
