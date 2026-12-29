@@ -16,6 +16,9 @@ mod compile;
 #[path = "control_flow_2x_tests.rs"]
 mod control_flow_2x_tests;
 mod draws;
+#[cfg(test)]
+#[path = "empty_and_separators_2x_tests.rs"]
+mod empty_and_separators_2x_tests;
 mod error;
 #[cfg(test)]
 #[path = "fog_camera_scene_tests.rs"]
