@@ -15,6 +15,9 @@ mod compile;
 #[cfg(test)]
 #[path = "control_flow_2x_tests.rs"]
 mod control_flow_2x_tests;
+#[cfg(test)]
+#[path = "delimiter_tests.rs"]
+mod delimiter_tests;
 mod draws;
 #[cfg(test)]
 #[path = "duplicate_directives_2x.rs"]
