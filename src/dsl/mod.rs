@@ -49,6 +49,9 @@ pub(crate) mod state;
 #[cfg(test)]
 #[path = "subchain_args_body_2x_tests.rs"]
 mod subchain_args_body_2x_tests;
+#[cfg(test)]
+#[path = "surface_ref_lexing_2x_tests.rs"]
+mod surface_ref_lexing_2x_tests;
 mod tokenize;
 #[cfg(test)]
 #[path = "unary_nested_2x_tests.rs"]

@@ -266,8 +266,8 @@ impl Scanner<'_> {
             }
             return Err(DslError::new(
                 format!(
-                    "Unexpected character {}",
-                    serde_json::to_string(&character.to_string()).unwrap()
+                    "L001: Unexpected character '{}' at line {} col {}",
+                    character, location.line, location.column
                 ),
                 &location,
             ));
@@ -1521,7 +1521,8 @@ mod utf8_bom_parity_2x_tests {
                 "source {source:?}: {error}"
             );
             assert_eq!(
-                error.message, "Unexpected character \"\u{feff}\"",
+                error.message,
+                format!("L001: Unexpected character '\u{feff}' at line {line} col {column}"),
                 "{error}"
             );
             assert_eq!(error.source_name, "<test>", "{error}");

@@ -699,11 +699,9 @@ fn tokenizer_failures_are_located_and_fail_closed() {
         .map(|token| token.lexeme.as_str())
         .collect();
     assert_eq!(exponent_letters, vec!["1", "e", "+", ""]);
-    assert!(
-        tokenize_dsl("@", "bad.dsl")
-            .unwrap_err()
-            .message
-            .contains("\"@\"")
+    assert_eq!(
+        tokenize_dsl("@", "bad.dsl").unwrap_err().message,
+        "L001: Unexpected character '@' at line 1 col 1"
     );
 }
 

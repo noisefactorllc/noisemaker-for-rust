@@ -1775,7 +1775,7 @@ mod utf8_bom_contract_2x_tests {
         let parsed = parse_dsl(source, "bom.dsl").expect_err("a stray BOM is an error");
         assert_eq!((parsed.line, parsed.column), (2, 8), "{parsed}");
         assert_eq!(
-            parsed.message, "Unexpected character \"\u{feff}\"",
+            parsed.message, "L001: Unexpected character '\u{feff}' at line 2 col 8",
             "{parsed}"
         );
         let compiled = compile_dsl(source, "bom.dsl").expect_err("a stray BOM is an error");
