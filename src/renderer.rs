@@ -72,6 +72,13 @@ struct RenderTrace {
 
 #[cfg(test)]
 struct ParticleGroupTrace {
+    /// The plan label of the emitter that owns this group. Only a step written
+    /// with `_id` carries one, so an unlabelled emitter reports `None` while
+    /// still rendering its own group.
+    element_id: Option<String>,
+    /// The state key the compiler derived for that owner's element identity;
+    /// `None` whenever `element_id` is `None`.
+    state_key: Option<String>,
     resources: BTreeMap<String, Surface>,
     original_allocations: BTreeMap<String, usize>,
     /// How many shared states the plan already retained when this group
@@ -83,12 +90,29 @@ struct ParticleGroupTrace {
 fn trace_particle_group(
     shared: &BTreeMap<String, Surface>,
     prior_retained: usize,
+    owner: Option<&RenderStep>,
 ) -> ParticleGroupTrace {
     let original_allocations = shared
         .iter()
         .map(|(name, surface)| (name.clone(), surface.data().as_ptr() as usize))
         .collect();
+    let (element_id, state_key) = match owner {
+        Some(RenderStep::Effect {
+            element_id,
+            state_key,
+            ..
+        }) => {
+            let label = element_id.clone().filter(|id| !id.is_empty());
+            match label {
+                Some(id) => (Some(id), state_key.clone().filter(|key| !key.is_empty())),
+                None => (None, None),
+            }
+        }
+        _ => (None, None),
+    };
     ParticleGroupTrace {
+        element_id,
+        state_key,
         resources: shared.clone(),
         original_allocations,
         prior_retained,
@@ -297,7 +321,7 @@ impl CpuRenderer {
         options: &RenderOptions,
         started: Instant,
     ) -> Result<RenderResult, RenderError> {
-        self.execute_plan_with_observer(plan, options, started, |_, _| {})
+        self.execute_plan_with_observer(plan, options, started, |_, _, _| {})
     }
 
     #[cfg(test)]
@@ -307,10 +331,12 @@ impl CpuRenderer {
         options: &RenderOptions,
     ) -> Result<RenderTrace, RenderError> {
         let mut particle_groups = Vec::new();
-        let result =
-            self.execute_plan_with_observer(plan, options, Instant::now(), |shared, live| {
-                particle_groups.push(trace_particle_group(shared, live))
-            })?;
+        let result = self.execute_plan_with_observer(
+            plan,
+            options,
+            Instant::now(),
+            |shared, live, owner| particle_groups.push(trace_particle_group(shared, live, owner)),
+        )?;
         Ok(RenderTrace {
             result,
             particle_groups,
@@ -322,7 +348,7 @@ impl CpuRenderer {
         plan: RenderPlan,
         options: &RenderOptions,
         started: Instant,
-        mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>, usize),
+        mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>, usize, Option<&RenderStep>),
     ) -> Result<RenderResult, RenderError> {
         validate_frame_dimensions(options.width, options.height)?;
         if let Some(control) = plan.control_flow.first() {
@@ -374,7 +400,11 @@ impl CpuRenderer {
         options: &RenderOptions,
         edition: Option<&str>,
         retained_shared: &mut Vec<BTreeMap<String, Surface>>,
-        observe_particle_group: &mut dyn FnMut(&BTreeMap<String, Surface>, usize),
+        observe_particle_group: &mut dyn FnMut(
+            &BTreeMap<String, Surface>,
+            usize,
+            Option<&RenderStep>,
+        ),
     ) -> Result<ChainBundle, RenderError> {
         let (catalog, shaders, legacy_1x) = resolve_runtime_bundle(edition)?;
         // Current image/volume/geometry state is deliberately local to a
@@ -487,7 +517,11 @@ impl CpuRenderer {
                 {
                     // `retained_shared` already holds every earlier owner, so
                     // its length is the true number of live retained owners.
-                    observe_particle_group(&execution.shared, retained_shared.len());
+                    observe_particle_group(
+                        &execution.shared,
+                        retained_shared.len(),
+                        particle_group_owner(group_steps, catalog),
+                    );
                 }
                 bundle = execution.bundle;
                 chain_accum = execution.chain_accum;
@@ -1432,6 +1466,26 @@ fn apply_particle_surface_forwarding(
     }
 }
 
+/// The plan owner of a particle group: the emitter step itself, never an
+/// earlier labelled step of the joined group. A group may open with a labelled
+/// generator (`solid(_id:"bg").pointsEmit(_id:"emit_a", ...)`), and its state is
+/// owned by the emitter, so only the step that declares `global_xyz` qualifies.
+fn particle_group_owner<'a>(
+    steps: &'a [RenderStep],
+    catalog: &EffectCatalog,
+) -> Option<&'a RenderStep> {
+    steps.iter().find(|step| {
+        matches!(
+            step,
+            RenderStep::Effect { effect_id, .. }
+                if catalog
+                    .effects
+                    .get(effect_id)
+                    .is_some_and(|definition| definition.textures.contains_key("global_xyz"))
+        )
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_iteration_group(
     steps: &[RenderStep],
@@ -2208,8 +2262,8 @@ mod cache_tests {
     use super::{
         ChainBundle, CpuRenderer, CpuTextureCache, RenderError, copy_reserved_feedback,
         ensure_group_particle_resources, ensure_reserved_feedback, execute_iteration_group,
-        inherit_group_state_size, particle_texture_format, remap_uniform_data, run_group_frames,
-        trace_particle_group,
+        inherit_group_state_size, particle_group_owner, particle_texture_format,
+        remap_uniform_data, run_group_frames, trace_particle_group,
     };
     use crate::catalog::{EffectDefinition, effect_catalog, shader_bundle};
     use crate::draw_ops::execute_draw_pass;
@@ -2763,7 +2817,7 @@ mod cache_tests {
         let original = Surface::new(2, 2).unwrap();
         let original_allocation = original.data().as_ptr() as usize;
         let shared = BTreeMap::from([("global_xyz".to_owned(), original)]);
-        let trace = trace_particle_group(&shared, 1);
+        let trace = trace_particle_group(&shared, 1, None);
 
         assert_eq!(trace.prior_retained, 1);
         assert_eq!(
@@ -3245,7 +3299,7 @@ render(o0)
                         &options,
                         edition.as_deref(),
                         &mut retained_shared,
-                        &mut |_, _| {},
+                        &mut |_, _, _| {},
                     )
                     .unwrap(),
             );
@@ -3374,7 +3428,7 @@ render(o0)
                 .unwrap()
         };
         let first = run(2);
-        let changed = run(9);
+        let changed = run(3);
         let repeated = run(2);
         assert_eq!(first.particle_groups.len(), 2);
         assert_eq!(changed.particle_groups.len(), 2);
@@ -3445,6 +3499,106 @@ render(o0)
             changed.particle_groups[1].resources["global_xyz"].data(),
             "emit_b position state must stay seed-sensitive"
         );
+    }
+
+    /// A joined particle group opens with an animated generator that may itself
+    /// be labelled (`noise(speed:1,_id:"bg").pointsEmit(_id:"emit_a", ...)`).
+    /// The group state belongs to the emitter, so only the step that declares
+    /// `global_xyz` may own it: a labelled preceding non-emitter must never win.
+    /// An unlabelled emitter still renders its group and reports no identity.
+    #[test]
+    fn particle_group_owner_binds_labelled_emitter_not_preceding_labelled_generator() {
+        let catalog = effect_catalog().unwrap();
+        // `speed:1` makes the noise generator animated, so the compiler merges
+        // it into the emitter's group: one joined group whose first step is the
+        // labelled generator and whose owner is the second, labelled emitter.
+        let labelled = "search synth, points, render\n\
+             noise(seed:1, speed:1, _id:\"bg\").pointsEmit(_id:\"emit_a\", seed:1, stateSize:64, iterationCount:2).write(o0)\n\
+             render(o0)\n";
+        let unlabelled = "search synth, points, render\n\
+             noise(seed:1, speed:1, _id:\"bg2\").pointsEmit(seed:1, stateSize:64, iterationCount:2).write(o0)\n\
+             render(o0)\n";
+
+        // Identity, not value, assertions: the owner is the emitter step object
+        // itself, and its element identity is the emitter's, never step 0's.
+        let labelled_plan = compile_dsl(labelled, "<owner>").unwrap();
+        let labelled_steps = &labelled_plan.chains[0].steps;
+        let emitter_index = labelled_steps
+            .iter()
+            .position(|step| {
+                matches!(
+                    step,
+                    super::RenderStep::Effect { effect_id, .. }
+                        if effect_id == "render/pointsEmit"
+                )
+            })
+            .expect("the labelled plan must contain the emitter");
+        assert_eq!(
+            emitter_index, 1,
+            "the animated generator must sit directly before the emitter"
+        );
+        let labelled_owner = particle_group_owner(labelled_steps, catalog).unwrap();
+        assert!(
+            std::ptr::eq(labelled_owner, &labelled_steps[emitter_index]),
+            "owner must be the emitter step"
+        );
+        assert!(
+            !std::ptr::eq(labelled_owner, &labelled_steps[emitter_index - 1]),
+            "owner must not be the preceding generator step"
+        );
+        let super::RenderStep::Effect {
+            element_id: generator_id,
+            ..
+        } = &labelled_steps[emitter_index - 1]
+        else {
+            panic!("the step before the emitter must be an effect");
+        };
+        assert_eq!(
+            generator_id.as_deref(),
+            Some("bg"),
+            "a first-labelled-step rule would bind this generator"
+        );
+        let super::RenderStep::Effect {
+            effect_id,
+            element_id,
+            ..
+        } = labelled_owner
+        else {
+            panic!("particle_group_owner returned a non-effect step");
+        };
+        assert_eq!(effect_id, "render/pointsEmit");
+        assert_eq!(element_id.as_deref(), Some("emit_a"));
+
+        // End to end: the single traced group must report the emitter's
+        // identity, so the label the renderer actually binds is `emit_a`, not
+        // the preceding `bg`.
+        let options = RenderOptions {
+            width: 4,
+            height: 4,
+            time: 0.25,
+            seed: 1,
+            ..RenderOptions::default()
+        };
+        let trace = |source: &str| {
+            let mut renderer = CpuRenderer::new().unwrap();
+            renderer
+                .render_plan_with_trace(compile_dsl(source, "<owner>").unwrap(), &options)
+                .unwrap()
+        };
+        let labelled_trace = trace(labelled);
+        assert_eq!(labelled_trace.particle_groups.len(), 1);
+        let group = &labelled_trace.particle_groups[0];
+        assert_eq!(group.element_id.as_deref(), Some("emit_a"));
+        assert_eq!(
+            group.state_key.as_deref(),
+            Some("id_emit_a@render.pointsEmit")
+        );
+
+        // Unlabelled emitter: its group still renders, with no element identity.
+        let unlabelled_trace = trace(unlabelled);
+        assert_eq!(unlabelled_trace.particle_groups.len(), 1);
+        assert_eq!(unlabelled_trace.particle_groups[0].element_id, None);
+        assert_eq!(unlabelled_trace.particle_groups[0].state_key, None);
     }
 
     fn step_index_of(step: &super::RenderStep) -> Option<usize> {
