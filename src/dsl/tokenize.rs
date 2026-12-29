@@ -2281,3 +2281,181 @@ mod string_literal_lexing_2x_tests {
         }
     }
 }
+
+/// Boolean literals, the `null`/`none` identifiers and the strict lowercase
+/// rule of the 2.x reserved words.
+///
+/// Upstream's lexer compares an identifier run against its keyword table with
+/// exact case (`lang/lexer.js`), so `true`/`false` are the only spellings that
+/// become `Boolean` literals: `True`, `FALSE`, `true1` and `false_` are plain
+/// identifiers. `null` and `none` are not in the table at all, so they stay
+/// identifiers in every spelling, and no case folding happens anywhere.
+#[cfg(test)]
+mod keyword_bool_null_2x_tests {
+    use super::{Token, TokenKind, tokenize_dsl};
+    use crate::dsl::{DslValue, parse_dsl};
+
+    fn tokens(source: &str) -> Vec<Token> {
+        tokenize_dsl(source, "<test>").expect("source tokenizes")
+    }
+
+    /// Every token except the EOF sentinel, as (kind, lexeme).
+    fn parts(source: &str) -> Vec<(TokenKind, String)> {
+        tokens(source)
+            .into_iter()
+            .filter(|token| token.kind != TokenKind::Eof)
+            .map(|token| (token.kind, token.lexeme))
+            .collect()
+    }
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        parts(source).into_iter().map(|(kind, _)| kind).collect()
+    }
+
+    /// The values of the named arguments of the first call of `body`, in order.
+    fn argument_values(body: &str) -> Vec<DslValue> {
+        let source = format!("search synth\n{body}\nrender(o0)\n");
+        let parsed =
+            parse_dsl(&source, "keywords.dsl").unwrap_or_else(|error| panic!("{body}: {error}"));
+        let chain = parsed.chains.into_iter().next().expect("one chain");
+        let call = match chain.calls.into_iter().next().expect("one call") {
+            crate::dsl::DslChainElement::Call(call) => call,
+            other => panic!("expected a call, got {other:?}"),
+        };
+        call.args
+            .into_iter()
+            .filter(|argument| argument.name.is_some())
+            .map(|argument| argument.value)
+            .collect()
+    }
+
+    #[test]
+    fn keyword_bool_null_2x_lowercase_booleans_are_keyword_tokens() {
+        assert_eq!(
+            parts("true"),
+            vec![(TokenKind::Keyword, "true".to_string())]
+        );
+        assert_eq!(
+            parts("false"),
+            vec![(TokenKind::Keyword, "false".to_string())]
+        );
+        // Positional and named use keeps the kind, so the parser can find them.
+        assert_eq!(
+            kinds("noise(a: true, false)"),
+            vec![
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Identifier,
+                TokenKind::Punctuation,
+                TokenKind::Keyword,
+                TokenKind::Punctuation,
+                TokenKind::Keyword,
+                TokenKind::Punctuation,
+            ]
+        );
+    }
+
+    #[test]
+    fn keyword_bool_null_2x_cased_and_glued_booleans_are_identifiers() {
+        // No case folding and no prefix matching: one whole identifier each.
+        for word in ["True", "FALSE", "TRUE", "False", "true1", "false_", "truE"] {
+            assert_eq!(
+                parts(word),
+                vec![(TokenKind::Identifier, word.to_string())],
+                "{word}"
+            );
+        }
+        // Side by side the boundary is visible in one token list.
+        assert_eq!(
+            parts("true True true1"),
+            vec![
+                (TokenKind::Keyword, "true".to_string()),
+                (TokenKind::Identifier, "True".to_string()),
+                (TokenKind::Identifier, "true1".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn keyword_bool_null_2x_booleans_parse_into_boolean_literals() {
+        assert_eq!(
+            argument_values("noise(a: true, b: false)"),
+            vec![DslValue::Bool(true), DslValue::Bool(false)]
+        );
+        // A cased spelling is an identifier with that exact name, never a bool.
+        for (word, name) in [("True", "True"), ("FALSE", "FALSE"), ("true1", "true1")] {
+            let values = argument_values(&format!("noise(a: {word})"));
+            assert_eq!(values.len(), 1, "{word}");
+            match &values[0] {
+                DslValue::Identifier { name: parsed, .. } => assert_eq!(parsed, name, "{word}"),
+                other => panic!("{word} parsed as {other:?}, not an identifier"),
+            }
+        }
+    }
+
+    #[test]
+    fn keyword_bool_null_2x_null_and_none_are_identifiers() {
+        // `null` and `none` are outside the keyword table in every spelling.
+        for word in ["null", "none", "NULL", "None", "nullx", "none0", "nulL"] {
+            assert_eq!(
+                parts(word),
+                vec![(TokenKind::Identifier, word.to_string())],
+                "{word}"
+            );
+        }
+        assert_eq!(
+            kinds("null none NULL None nullx none0"),
+            vec![TokenKind::Identifier; 6]
+        );
+        // In call arguments they parse as identifiers, not as literals.
+        for word in ["null", "none", "NULL", "None"] {
+            let values = argument_values(&format!("noise(a: {word})"));
+            assert_eq!(values.len(), 1, "{word}");
+            match &values[0] {
+                DslValue::Identifier { name, .. } => assert_eq!(name, word, "{word}"),
+                other => panic!("{word} parsed as {other:?}, not an identifier"),
+            }
+        }
+    }
+
+    #[test]
+    fn keyword_bool_null_2x_reserved_words_are_strictly_lowercase() {
+        // The four structural words stay keywords only in their own spelling.
+        for word in ["search", "let", "render", "subchain"] {
+            assert_eq!(
+                parts(word),
+                vec![(TokenKind::Keyword, word.to_string())],
+                "{word}"
+            );
+        }
+        // Uppercase and prefixed/suffixed forms are whole identifiers.
+        for word in [
+            "SEARCH",
+            "RENDER",
+            "LET",
+            "SUBCHAIN",
+            "Search",
+            "let_x",
+            "search2",
+            "render_out",
+            "subchain_a",
+            "lets",
+        ] {
+            assert_eq!(
+                parts(word),
+                vec![(TokenKind::Identifier, word.to_string())],
+                "{word}"
+            );
+        }
+        assert_eq!(
+            parts("let let_x LET search2 SEARCH"),
+            vec![
+                (TokenKind::Keyword, "let".to_string()),
+                (TokenKind::Identifier, "let_x".to_string()),
+                (TokenKind::Identifier, "LET".to_string()),
+                (TokenKind::Identifier, "search2".to_string()),
+                (TokenKind::Identifier, "SEARCH".to_string()),
+            ]
+        );
+    }
+}
