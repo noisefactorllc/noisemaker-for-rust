@@ -19,8 +19,8 @@
 //! to pass. Nothing below catches, skips or softens a refusal: a regression
 //! fails with the head's own line, column and message.
 
-use noisemaker_cpu::dsl::{compile_dsl, RenderPlan, RenderStep};
 use noisemaker_cpu::ParamValue;
+use noisemaker_cpu::dsl::{RenderPlan, RenderStep, compile_dsl};
 
 const HEAD: &str = "search synth, mixer\nseed 7\n";
 const REBIND: &str = "let a = noise().noise()\nlet c = a()\nlet a = noise\n";

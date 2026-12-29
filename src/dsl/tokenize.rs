@@ -2718,7 +2718,10 @@ mod string_literals_2x_tests {
         // it starts on the same line past the closing quote.
         let quoted = tokens_of(r#"'a\'b' z"#);
         assert_eq!(quoted[0].string_value.as_deref(), Some("a'b"));
-        assert_eq!((quoted[1].lexeme.as_str(), quoted[1].line, quoted[1].column), ("z", 1, 8));
+        assert_eq!(
+            (quoted[1].lexeme.as_str(), quoted[1].line, quoted[1].column),
+            ("z", 1, 8)
+        );
         let doubled = tokens_of(r#""a\"b" z"#);
         assert_eq!(doubled[0].string_value.as_deref(), Some("a\"b"));
         assert_eq!((doubled[1].lexeme.as_str(), doubled[1].column), ("z", 8));
@@ -2743,26 +2746,54 @@ mod string_literals_2x_tests {
         // byte index counted from the real source length.
         let tokens = tokens_of("\"\"\"l1\nl2\nl3\"\"\" z");
         assert_eq!(tokens[0].kind, TokenKind::String);
-        assert_eq!((tokens[0].line, tokens[0].column, tokens[0].index), (1, 1, 0));
+        assert_eq!(
+            (tokens[0].line, tokens[0].column, tokens[0].index),
+            (1, 1, 0)
+        );
         assert_eq!(tokens[0].lexeme, "\"\"\"l1\nl2\nl3\"\"\"");
-        assert_eq!((tokens[1].lexeme.as_str(), tokens[1].line, tokens[1].column), ("z", 3, 7));
+        assert_eq!(
+            (tokens[1].lexeme.as_str(), tokens[1].line, tokens[1].column),
+            ("z", 3, 7)
+        );
         assert_eq!((tokens[1].index, tokens[2].index), (15, 16));
         assert_eq!(tokens[1].index, "\"\"\"l1\nl2\nl3\"\"\" ".len());
 
         // A CRLF pair advances one line, so `z` lands on line 2 column 6.
         let crlf = tokens_of("\"\"\"a\r\nb\"\"\" z");
         assert_eq!(crlf[0].string_value.as_deref(), Some("a\r\nb"));
-        assert_eq!((crlf[1].lexeme.as_str(), crlf[1].line, crlf[1].column), ("z", 2, 6));
+        assert_eq!(
+            (crlf[1].lexeme.as_str(), crlf[1].line, crlf[1].column),
+            ("z", 2, 6)
+        );
         assert_eq!((crlf[1].index, crlf[2].index), (11, 12));
 
         // Midnight through a call: the token after a multi-line literal keeps
         // its own line, column and byte index.
         let call = tokens_of("noise(tag: \"\"\"a\nb\"\"\").write(o0)");
         let literal = &call[4];
-        assert_eq!((literal.kind, literal.line, literal.column, literal.index), (TokenKind::String, 1, 12, 11));
+        assert_eq!(
+            (literal.kind, literal.line, literal.column, literal.index),
+            (TokenKind::String, 1, 12, 11)
+        );
         assert_eq!(literal.string_value.as_deref(), Some("a\nb"));
-        assert_eq!((call[5].lexeme.as_str(), call[5].line, call[5].column, call[5].index), (")", 2, 5, 20));
-        assert_eq!((call[9].lexeme.as_str(), call[9].kind, call[9].line, call[9].column), ("o0", TokenKind::Surface, 2, 13));
+        assert_eq!(
+            (
+                call[5].lexeme.as_str(),
+                call[5].line,
+                call[5].column,
+                call[5].index
+            ),
+            (")", 2, 5, 20)
+        );
+        assert_eq!(
+            (
+                call[9].lexeme.as_str(),
+                call[9].kind,
+                call[9].line,
+                call[9].column
+            ),
+            ("o0", TokenKind::Surface, 2, 13)
+        );
     }
 
     #[test]
@@ -2778,8 +2809,15 @@ mod string_literals_2x_tests {
             ("\"\"\"one\ntwo\nthree", 1, 1),
         ] {
             let error = tokenize_dsl(source, "<test>").expect_err("the literal is open");
-            assert_eq!(error.message, "L002: Unterminated string", "source {source:?}");
-            assert_eq!((error.line, error.column), (line, column), "source {source:?}: {error}");
+            assert_eq!(
+                error.message, "L002: Unterminated string",
+                "source {source:?}"
+            );
+            assert_eq!(
+                (error.line, error.column),
+                (line, column),
+                "source {source:?}: {error}"
+            );
             assert_eq!(error.source_name, "<test>", "source {source:?}");
         }
         // The index points at the opening quote byte, not the end of input.
@@ -2788,8 +2826,12 @@ mod string_literals_2x_tests {
         assert_eq!("s\nt\n  'open".as_bytes()[error.index], b'\'');
         // The same source through the parser fails with the same location and
         // no panic.
-        let parsed = super::super::parse_dsl("s\nt\n  \"\"\"open\nmore", "<test>").expect_err("open");
-        assert_eq!((parsed.message.as_str(), parsed.line, parsed.column), ("L002: Unterminated string", 3, 3));
+        let parsed =
+            super::super::parse_dsl("s\nt\n  \"\"\"open\nmore", "<test>").expect_err("open");
+        assert_eq!(
+            (parsed.message.as_str(), parsed.line, parsed.column),
+            ("L002: Unterminated string", 3, 3)
+        );
     }
 }
 
