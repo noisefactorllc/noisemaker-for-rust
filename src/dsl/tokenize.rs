@@ -2792,3 +2792,90 @@ mod string_literals_2x_tests {
         assert_eq!((parsed.message.as_str(), parsed.line, parsed.column), ("L002: Unterminated string", 3, 3));
     }
 }
+
+/// Canonical noisemaker 2.x lexer parity for an inline `/*...*/` block comment
+/// used as a token separator (`shaders/src/lang/lexer.js`): the comment is
+/// trivia, so it ends the token before it and starts the token after it.
+#[cfg(test)]
+mod block_comment_separation_2x_tests {
+    use super::{TokenKind, tokenize_dsl};
+
+    fn tokens(source: &str) -> Vec<(TokenKind, String, usize, usize)> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| (token.kind, token.lexeme, token.line, token.column))
+            .collect()
+    }
+
+    #[test]
+    fn block_comment_separation_2x_splits_identifiers_numbers_and_output_refs() {
+        // `a/*c*/b` keeps two identifiers; the second starts after the comment.
+        assert_eq!(
+            tokens("a/*c*/b"),
+            vec![
+                (TokenKind::Identifier, "a".to_string(), 1, 1),
+                (TokenKind::Identifier, "b".to_string(), 1, 7),
+                (TokenKind::Eof, String::new(), 1, 8),
+            ]
+        );
+        // `1/*c*/2` must not fuse into one number.
+        assert_eq!(
+            tokens("1/*c*/2"),
+            vec![
+                (TokenKind::Number, "1".to_string(), 1, 1),
+                (TokenKind::Number, "2".to_string(), 1, 7),
+                (TokenKind::Eof, String::new(), 1, 8),
+            ]
+        );
+        // `o0/*c*/.write` is surface reference, dot and member, with the dot
+        // not glued onto `o0`.
+        assert_eq!(
+            tokens("o0/*c*/.write"),
+            vec![
+                (TokenKind::Surface, "o0".to_string(), 1, 1),
+                (TokenKind::Punctuation, ".".to_string(), 1, 8),
+                (TokenKind::Identifier, "write".to_string(), 1, 9),
+                (TokenKind::Eof, String::new(), 1, 14),
+            ]
+        );
+    }
+
+    #[test]
+    fn block_comment_separation_2x_does_not_nest() {
+        // The comment closes at the first `*/`, so ` c` is code and `c` lands
+        // at column 14; no second `*/` is left over.
+        assert_eq!(
+            tokens("/* a /* b */ c"),
+            vec![
+                (TokenKind::Identifier, "c".to_string(), 1, 14),
+                (TokenKind::Eof, String::new(), 1, 15),
+            ]
+        );
+    }
+
+    #[test]
+    fn block_comment_separation_2x_multiline_advances_line_and_column() {
+        // The body spans one line break, so `b` is on line 2 and restarts its
+        // column count from the last newline.
+        assert_eq!(
+            tokens("a /* line1\nline2 */ b"),
+            vec![
+                (TokenKind::Identifier, "a".to_string(), 1, 1),
+                (TokenKind::Identifier, "b".to_string(), 2, 10),
+                (TokenKind::Eof, String::new(), 2, 11),
+            ]
+        );
+    }
+
+    #[test]
+    fn block_comment_separation_2x_unterminated_is_l003_at_the_opener() {
+        let error = tokenize_dsl("/* unterminated", "<test>").expect_err("comment is open");
+        assert_eq!(error.message, "L003: Unterminated block comment");
+        assert_eq!((error.line, error.column, error.index), (1, 1, 0));
+        // An opener after code anchors at the `/*`, not at the end of input.
+        let error = tokenize_dsl("a/* unterminated", "<test>").expect_err("comment is open");
+        assert_eq!(error.message, "L003: Unterminated block comment");
+        assert_eq!((error.line, error.column, error.index), (1, 2, 1));
+    }
+}
