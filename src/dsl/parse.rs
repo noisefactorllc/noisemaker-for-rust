@@ -412,9 +412,10 @@ impl Parser {
             let namespace = token.kind == TokenKind::Identifier
                 || (token.kind == TokenKind::Keyword && token.lexeme == "render");
             // A namespace list is one line: reaching the next line, a comma
-            // with nothing after it, or the end of input leaves the slot empty
-            // rather than adopting the next statement's first identifier.
-            if !namespace || token.line != start.line {
+            // with nothing after it, a name outside the published catalog, or
+            // the end of input leaves the slot empty rather than adopting the
+            // next statement's first identifier.
+            if !namespace || token.line != start.line || !is_search_namespace(&token.lexeme) {
                 return Err(DslError::new(
                     format!(
                         "P004: Invalid namespace '{}' in search directive",
@@ -1344,6 +1345,23 @@ impl Parser {
             loc,
         })
     }
+}
+
+// The namespaces published in the 2.x catalog. A `search` list is a closed
+// set, so a misspelled name is a directive error rather than a program that
+// resolves no effects.
+fn is_search_namespace(name: &str) -> bool {
+    matches!(
+        name,
+        "synth"
+            | "synth3d"
+            | "filter"
+            | "filter3d"
+            | "mixer"
+            | "render"
+            | "points"
+            | "classicNoisedeck"
+    )
 }
 
 fn parse_color(lexeme: &str) -> Vec<f64> {
