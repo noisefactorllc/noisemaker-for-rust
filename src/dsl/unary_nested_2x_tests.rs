@@ -228,3 +228,189 @@ fn unary_nested_exponent_spellings_error_at_the_stray_identifier() {
     assert_eq!(operator, "-");
     assert_eq!(number(operand), 0.001);
 }
+
+// A run of signs is bounded at 512 by the 2.x reference: 512 signs parse at the
+// top level of a statement and 513 are rejected, while inside a call (one
+// enclosing argument context) 511 signs parse and 512 are rejected. The check
+// counts the enclosing call arguments, so the reported location is the sign that
+// exceeds the budget, and each independent expression starts fresh.
+const UNARY_LIMIT: usize = 512;
+
+fn signs(count: usize, sign: &str) -> String {
+    format!("{}1", sign.repeat(count))
+}
+
+fn unary_error(body: &str) -> (String, usize, usize) {
+    match parse_dsl(&program(body), "unary.dsl") {
+        Ok(_) => panic!("{body} unexpectedly parses"),
+        Err(error) => (error.message, error.line, error.column),
+    }
+}
+
+#[test]
+fn unary_run_limit_at_top_level() {
+    assert!(
+        parse_dsl(
+            &program(&format!("let a = {}", signs(UNARY_LIMIT, "-"))),
+            "u.dsl"
+        )
+        .is_ok()
+    );
+    assert!(
+        parse_dsl(
+            &program(&format!("let a = {}", signs(UNARY_LIMIT, "+"))),
+            "u.dsl"
+        )
+        .is_ok()
+    );
+    let (message, line, column) = unary_error(&format!("let a = {}", signs(UNARY_LIMIT + 1, "-")));
+    assert_eq!(message, "Maximum nesting of 512 exceeded");
+    // Two header lines put the body on line 3, so the rejected sign is the
+    // 513th '-' of the body.
+    assert_eq!((line, column), (3, 8 + UNARY_LIMIT + 1));
+    // A 1000-sign run fails at the sign that exceeds the budget, not later.
+    let (message, line, column) = unary_error(&format!("let a = {}", signs(1000, "-")));
+    assert_eq!(message, "Maximum nesting of 512 exceeded");
+    assert_eq!((line, column), (3, 8 + UNARY_LIMIT + 1));
+}
+
+#[test]
+fn unary_run_limit_inside_a_call() {
+    assert!(
+        parse_dsl(
+            &program(&format!("noise({})", signs(UNARY_LIMIT - 1, "-"))),
+            "u.dsl"
+        )
+        .is_ok()
+    );
+    let (message, line, column) = unary_error(&format!("noise({})", signs(UNARY_LIMIT, "-")));
+    assert_eq!(message, "Maximum nesting of 512 exceeded");
+    assert_eq!((line, column), (3, 6 + UNARY_LIMIT));
+    let plus = unary_error(&format!("noise({})", signs(UNARY_LIMIT, "+")));
+    assert_eq!(plus.0, "Maximum nesting of 512 exceeded");
+}
+
+#[test]
+fn unary_run_limit_inside_a_vector_literal() {
+    // `vec2(...)` is an enclosing call context like any other, so its argument
+    // slots leave one sign fewer than a statement-level expression.
+    for width in 2..=4 {
+        let name = format!("vec{width}");
+        let filler = vec!["0"; width - 1].join(", ");
+        assert!(
+            parse_dsl(
+                &program(&format!(
+                    "let a = {name}({}, {filler})",
+                    signs(UNARY_LIMIT - 1, "-")
+                )),
+                "u.dsl"
+            )
+            .is_ok()
+        );
+        let (message, line, column) = unary_error(&format!(
+            "let a = {name}({}, {filler})",
+            signs(UNARY_LIMIT, "-")
+        ));
+        assert_eq!(message, "Maximum nesting of 512 exceeded", "{name}");
+        assert_eq!((line, column), (3, 13 + UNARY_LIMIT), "{name}");
+    }
+    // A vector literal inside a vector literal adds a second context.
+    assert!(
+        parse_dsl(
+            &program(&format!(
+                "let a = vec2(vec2({}, 0), 0)",
+                signs(UNARY_LIMIT - 2, "-")
+            )),
+            "u.dsl"
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        unary_error(&format!(
+            "let a = vec2(vec2({}, 0), 0)",
+            signs(UNARY_LIMIT - 1, "-")
+        ))
+        .0,
+        "Maximum nesting of 512 exceeded"
+    );
+    // Each slot starts over, and an empty literal leaves the count where it was.
+    assert!(
+        parse_dsl(
+            &program(&format!(
+                "let a = vec2({}, {})",
+                signs(UNARY_LIMIT - 1, "-"),
+                signs(UNARY_LIMIT - 1, "-")
+            )),
+            "u.dsl"
+        )
+        .is_ok()
+    );
+    assert!(parse_dsl(&program("let a = vec2()"), "u.dsl").is_ok());
+    assert_eq!(
+        unary_error(&format!(
+            "let a = vec2({}, {})",
+            signs(UNARY_LIMIT, "-"),
+            signs(1, "-")
+        ))
+        .0,
+        "Maximum nesting of 512 exceeded"
+    );
+}
+
+#[test]
+fn unary_limit_counts_nested_contexts_and_resets() {
+    // Each enclosing call is one context, so a call inside a call argument
+    // leaves 510 signs rather than 511.
+    assert!(
+        parse_dsl(
+            &program(&format!("noise(outer({}, 1))", signs(UNARY_LIMIT - 2, "-"))),
+            "u.dsl"
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        unary_error(&format!("noise(outer({}, 1))", signs(UNARY_LIMIT - 1, "-"))).0,
+        "Maximum nesting of 512 exceeded"
+    );
+    // The same budget applies to a call reached through a chain step.
+    assert_eq!(
+        unary_error(&format!(
+            "noise(2).blur(amount: {})",
+            signs(UNARY_LIMIT, "-")
+        ))
+        .0,
+        "Maximum nesting of 512 exceeded"
+    );
+    // Independent expressions each get the whole budget.
+    let both = format!(
+        "let a = {}\nlet b = {}",
+        signs(UNARY_LIMIT, "-"),
+        signs(UNARY_LIMIT, "-")
+    );
+    assert!(parse_dsl(&program(&both), "u.dsl").is_ok());
+    assert!(
+        parse_dsl(
+            &program(&format!(
+                "noise({}, {})",
+                signs(UNARY_LIMIT - 1, "-"),
+                signs(UNARY_LIMIT - 1, "-")
+            )),
+            "u.dsl"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn short_runs_keep_the_unary_tree() {
+    // Normal signs and flat chains are untouched: a sign still folds to a
+    // `Unary` node over the next sign's value.
+    let value = first_call("noise(---1)")
+        .args
+        .into_iter()
+        .next()
+        .expect("one argument")
+        .value;
+    assert!(matches!(value, DslValue::Unary { .. }));
+    assert!(parse_dsl(&program("noise(a: 1 - 1, b: 2 + 3)"), "u.dsl").is_ok());
+}

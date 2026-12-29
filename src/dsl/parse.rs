@@ -150,14 +150,28 @@ pub fn parse_dsl(source: &str, source_name: &str) -> Result<DslProgram, DslError
     Parser::new(tokenize_dsl(source, source_name)?).parse_program()
 }
 
+// The 2.x reference bounds a run of unary signs at 512 when the expression
+// sits inside a call argument and at 513 in a statement-level expression. The
+// parser counts the enclosing call arguments it is in, so one more than the
+// limit anywhere in a run is rejected at that sign.
+const UNARY_LIMIT: usize = 512;
+
 struct Parser {
     tokens: Vec<Token>,
     current: usize,
+    // Enclosing call arguments: an argument list adds one level for each value
+    // it parses. A statement starts at zero, so independent expressions in one
+    // program keep their own budget.
+    call_depth: usize,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, current: 0 }
+        Self {
+            tokens,
+            current: 0,
+            call_depth: 0,
+        }
     }
     fn peek(&self, offset: usize) -> &Token {
         &self.tokens[(self.current + offset).min(self.tokens.len() - 1)]
@@ -873,6 +887,8 @@ impl Parser {
         // A use takes its target by position and its overrides by name.
         let allow_mixed = matches!(name.lexeme.as_str(), "midi" | "audio" | "use");
         if !self.check(")") {
+            // Each argument list is one enclosing context for the unary budget.
+            self.call_depth += 1;
             loop {
                 // An empty argument has no value: a leading comma (`f(,)`) or two
                 // commas in a row (`f(a,,b)`).
@@ -956,6 +972,7 @@ impl Parser {
                     return Err(DslError::new("Expected \")\"", &self.peek(0).location()));
                 }
             }
+            self.call_depth -= 1;
         }
         self.consume(")", "Expected \")\"")?;
         let loc = name.location();
@@ -1006,7 +1023,7 @@ impl Parser {
         call
     }
     fn parse_value_expression(&mut self, minimum: u8) -> Result<DslValue, DslError> {
-        let mut left = self.parse_value_unary()?;
+        let mut left = self.parse_value_unary(self.call_depth)?;
         loop {
             if self.peek(0).kind != TokenKind::Operator {
                 break;
@@ -1032,13 +1049,23 @@ impl Parser {
         }
         Ok(left)
     }
-    fn parse_value_unary(&mut self) -> Result<DslValue, DslError> {
+    // `context` is the count of enclosing argument-like contexts the expression
+    // starts in. One more than the limit at any point is a run too deep.
+    fn parse_value_unary(&mut self, context: usize) -> Result<DslValue, DslError> {
         if self.take_if(&["-", "+"]) {
             let operator = self.tokens[self.current - 1].clone();
             let loc = operator.location();
+            let argument = if context + 1 > UNARY_LIMIT {
+                return Err(DslError::new(
+                    format!("Maximum nesting of {UNARY_LIMIT} exceeded"),
+                    &loc,
+                ));
+            } else {
+                Box::new(self.parse_value_unary(context + 1)?)
+            };
             return Ok(DslValue::Unary {
                 operator: operator.lexeme,
-                argument: Box::new(self.parse_value_unary()?),
+                argument,
                 loc,
             });
         }
@@ -1279,6 +1306,9 @@ impl Parser {
             if matches!(name.as_str(), "vec2" | "vec3" | "vec4") && self.take_if(&["("]) {
                 let mut values = Vec::new();
                 if !self.check(")") {
+                    // A vector literal's components are an enclosing call
+                    // context, like any other argument list.
+                    self.call_depth += 1;
                     loop {
                         values.push(self.parse_value_expression(0)?);
                         if !self.take_if(&[","]) {
@@ -1291,6 +1321,7 @@ impl Parser {
                             break;
                         }
                     }
+                    self.call_depth -= 1;
                 }
                 self.consume(")", "Expected \")\"")?;
                 return Ok(DslValue::Vector {
