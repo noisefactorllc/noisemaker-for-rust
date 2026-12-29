@@ -1,4 +1,8 @@
 #[cfg(test)]
+#[path = "arrow_body_tests.rs"]
+mod arrow_body_tests;
+
+#[cfg(test)]
 #[path = "color_expr_scene_tests.rs"]
 mod color_expr_scene_tests;
 #[cfg(test)]
