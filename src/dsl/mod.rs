@@ -17,6 +17,9 @@ mod compile;
 mod control_flow_2x_tests;
 mod draws;
 #[cfg(test)]
+#[path = "duplicate_directives_2x.rs"]
+mod duplicate_directives_2x;
+#[cfg(test)]
 #[path = "empty_and_separators_2x_tests.rs"]
 mod empty_and_separators_2x_tests;
 mod error;
