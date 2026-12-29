@@ -1,4 +1,4 @@
-use noisemaker_cpu::{Surface, SurfaceError};
+use noisemaker_cpu::{MAX_SURFACE_PIXELS, Surface, SurfaceError};
 
 #[test]
 fn surface_rejects_the_first_dimension_over_the_shared_pixel_cap() {
@@ -73,6 +73,61 @@ fn rgba8_conversion_round_trips_and_surface_accessors_are_consistent() {
 
     surface.data_mut()[0] = 0.5;
     assert_eq!(surface.to_rgba8()[0], 128);
+}
+
+#[test]
+fn rgba8_conversion_round_trips_every_byte_through_f32_storage() {
+    // The 1/255 multiply scale and the *255 quantizer are exact inverses for
+    // all 256 codes; its stored bit pattern also matches the divide form for
+    // 130 codes and differs for 126, so the multiply is the byte-exact target.
+    let bytes: Vec<u8> = (0..=255).collect();
+    let surface = Surface::from_rgba8(64, 1, &bytes).unwrap();
+    assert_eq!(surface.to_rgba8(), bytes);
+
+    // Non-finite and out-of-range lanes saturate at the ends, never wrap.
+    let extreme =
+        Surface::from_f32(1, 1, vec![f32::NEG_INFINITY, -1.0e30, 1.0e30, f32::NAN]).unwrap();
+    assert_eq!(extreme.to_rgba8(), vec![0, 0, 255, 0]);
+
+    // 0.0 and -0.0 both floor to 0; a stored hint of a code is not rounded up,
+    // while the next value below 1.0 still rounds up to full white.
+    let zeros = Surface::from_f32(1, 1, vec![0.0, -0.0, 1.0 / 255.0, 0.0]).unwrap();
+    assert_eq!(zeros.to_rgba8(), vec![0, 0, 1, 0]);
+    let near_one = Surface::from_f32(1, 1, vec![1.0 - f32::EPSILON / 2.0, 1.0, 0.0, 0.0]).unwrap();
+    assert_eq!(near_one.to_rgba8(), vec![255, 255, 0, 0]);
+}
+
+#[test]
+fn surface_dimension_cap_is_shared_and_exact_at_the_boundary() {
+    // The cap itself is accepted, and one pixel over it is rejected with the
+    // exact count, so callers cannot slip a degenerate allocation through.
+    assert_eq!(MAX_SURFACE_PIXELS, 16_777_216);
+    let at_cap = Surface::new(4096, 4096).unwrap();
+    assert_eq!(at_cap.width(), 4096);
+    assert_eq!(at_cap.height(), 4096);
+    assert_eq!(at_cap.data().len(), 16_777_216 * 4);
+    assert_eq!(
+        at_cap.to_rgba8().len(),
+        16_777_216 * 4,
+        "every lane encodes to one byte"
+    );
+
+    // A tall, thin surface over the cap is still the pixel product, not the
+    // larger dimension alone.
+    let error = Surface::new(1, 16_777_217).unwrap_err();
+    assert_eq!(
+        error,
+        SurfaceError::PixelLimitExceeded {
+            pixels: 16_777_217,
+            maximum: MAX_SURFACE_PIXELS,
+        }
+    );
+
+    // Zero wins over the cap check and names the offending axis.
+    assert_eq!(
+        Surface::new(0, u32::MAX).unwrap_err(),
+        SurfaceError::ZeroDimension { dimension: "width" }
+    );
 }
 
 #[test]
