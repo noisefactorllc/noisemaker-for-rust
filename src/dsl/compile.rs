@@ -5166,6 +5166,478 @@ mod tests {
         assert_eq!(error.line, 4);
     }
 
+    // One effect step as the seed tests see it: the catalog id, the element's
+    // own `_id:` (None when it has none), the seed it will draw with, and the
+    // `_seed`-free parameter map.
+    struct SeedStep {
+        effect_id: String,
+        element_id: Option<String>,
+        seed: Option<i64>,
+        params: BTreeMap<String, ParamValue>,
+        explicit_params: Vec<String>,
+        inherited_seeds: Vec<String>,
+    }
+
+    fn seed_steps(source: &str, label: &str) -> Vec<SeedStep> {
+        let plan = compile_dsl(source, label).unwrap_or_else(|error| panic!("{label}: {error}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{label}: unexpected diagnostics {:?}",
+            plan.diagnostics
+        );
+        fn walk(steps: &[RenderStep], out: &mut Vec<SeedStep>) {
+            for step in steps {
+                if let RenderStep::Effect {
+                    effect_id,
+                    params,
+                    element_id,
+                    explicit_params,
+                    inherited_seeds,
+                    inline_chains,
+                    ..
+                } = step
+                {
+                    for name in params.keys() {
+                        assert!(
+                            !name.starts_with('_'),
+                            "{effect_id}: private argument {name} leaked into params"
+                        );
+                    }
+                    let seed = match params.get("seed") {
+                        Some(ParamValue::Int(value)) => Some(i64::from(*value)),
+                        Some(other) => panic!("{effect_id}: non-int seed {other:?}"),
+                        None => None,
+                    };
+                    out.push(SeedStep {
+                        effect_id: effect_id.clone(),
+                        element_id: element_id.clone(),
+                        seed,
+                        params: params.clone(),
+                        explicit_params: explicit_params.clone(),
+                        inherited_seeds: inherited_seeds.clone(),
+                    });
+                    for inline in inline_chains {
+                        walk(&inline.chain.steps, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for chain in &plan.chains {
+            walk(&chain.steps, &mut out);
+        }
+        out
+    }
+
+    fn seeds(steps: &[SeedStep]) -> Vec<Option<i64>> {
+        steps.iter().map(|step| step.seed).collect()
+    }
+
+    // Program-level `seed N` reaches every seed-carrying effect in the chain:
+    // each occurrence draws its own value from N, so no effect keeps the
+    // catalog default (1) and none is left unseeded.
+    #[test]
+    fn seed_inheritance_isolation_reaches_every_effect() {
+        let seen = seed_steps(
+            "search synth\nseed 210\nnoise().write(o0)\nnoise(scaleX: 2).write(o1)\n\
+             cell().write(o2)\nnoise(scaleY: 3).write(o3)\nrender(o3)\n",
+            "inherit_every_effect",
+        );
+        assert_eq!(
+            seen.iter()
+                .map(|step| step.effect_id.as_str())
+                .collect::<Vec<_>>(),
+            ["synth/noise", "synth/noise", "synth/cell", "synth/noise"]
+        );
+        assert_eq!(
+            seeds(&seen),
+            [Some(93), Some(82), Some(83), Some(83)],
+            "every effect must inherit a value drawn from the program seed"
+        );
+        assert!(
+            seeds(&seen).iter().all(|seed| seed.is_some()),
+            "a seed-carrying effect must never fall back to unset"
+        );
+        // The same program seed repeated draws the same values, and a
+        // different program seed draws different ones.
+        assert_eq!(
+            seeds(&seed_steps(
+                "search synth\nseed 210\nnoise().write(o0)\nnoise(scaleX: 2).write(o1)\n\
+                 cell().write(o2)\nnoise(scaleY: 3).write(o3)\nrender(o3)\n",
+                "inherit_every_effect",
+            )),
+            seeds(&seen),
+            "the same source must compile to the same inherited seeds"
+        );
+        assert_ne!(
+            seeds(&seed_steps(
+                "search synth\nseed 211\nnoise().write(o0)\nnoise(scaleX: 2).write(o1)\n\
+                 cell().write(o2)\nnoise(scaleY: 3).write(o3)\nrender(o3)\n",
+                "inherit_other_seed",
+            )),
+            seeds(&seen),
+            "a different program seed must draw different values"
+        );
+        assert!(
+            seen.iter()
+                .all(|step| step.explicit_params.iter().all(|name| name != "seed")),
+            "an inherited seed is not an explicit parameter: {:?}",
+            seen.iter()
+                .map(|step| step.explicit_params.clone())
+                .collect::<Vec<_>>()
+        );
+        // The compiler must record which params it filled from the program
+        // seed, and it must name only real params there: no private argument
+        // may be tracked as inherited.
+        assert!(
+            seen.iter()
+                .all(|step| step.inherited_seeds.iter().any(|name| name == "seed")),
+            "every seed-carrying step must record its inherited seed: {:?}",
+            seen.iter()
+                .map(|step| step.inherited_seeds.clone())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            seen.iter().all(|step| step
+                .inherited_seeds
+                .iter()
+                .all(|name| !name.starts_with('_'))),
+            "no private argument may be inherited as a uniform"
+        );
+    }
+
+    // `_seed: K` pins only the element that carries it. Its sibling keeps the
+    // value it drew before the pin was added, on either side of the pinned
+    // call, and the pinned element draws from K rather than from the program
+    // seed.
+    #[test]
+    fn seed_inheritance_isolation_sibling_seed_override() {
+        let control = seed_steps(
+            "search synth\nseed 7\nnoise().write(o0)\nnoise(scaleX: 2).write(o1)\nrender(o1)\n",
+            "pin_control",
+        );
+        let first_pinned = seed_steps(
+            "search synth\nseed 7\nnoise(_seed: 99).write(o0)\n\
+             noise(scaleX: 2).write(o1)\nrender(o1)\n",
+            "pin_first",
+        );
+        let second_pinned = seed_steps(
+            "search synth\nseed 7\nnoise().write(o0)\n\
+             noise(scaleX: 2, _seed: 99).write(o1)\nrender(o1)\n",
+            "pin_second",
+        );
+        assert_eq!(seeds(&control), [Some(8), Some(22)]);
+        assert_eq!(
+            first_pinned[1].seed, control[1].seed,
+            "pinning the first sibling moved the second"
+        );
+        assert_eq!(
+            second_pinned[0].seed, control[0].seed,
+            "pinning the second moved the first"
+        );
+        assert_eq!(
+            first_pinned[0].seed, second_pinned[1].seed,
+            "the pin must draw the same value wherever it sits"
+        );
+        assert_ne!(
+            first_pinned[0].seed, control[0].seed,
+            "the pinned element must take the pin"
+        );
+        assert_ne!(
+            second_pinned[1].seed, control[1].seed,
+            "the pinned element must take the pin"
+        );
+        // `_seed: 99` under `seed 7` draws 32 for both positions, i.e. the
+        // value of the pinned draw rather than the inherited one.
+        assert_eq!(first_pinned[0].seed, Some(32));
+        assert_eq!(second_pinned[1].seed, Some(32));
+    }
+
+    // Isolation of an added sibling draw, limited to what actually holds.
+    //
+    // Isolated: appending a sibling, and inserting a sibling of a *different*
+    // catalog op ahead of an existing one, leave every existing effect's
+    // inherited draw alone, because the draw key carries the catalog op plus
+    // that op's own occurrence ordinal.
+    //
+    // NOT isolated, and asserted as such in
+    // `seed_inheritance_isolation_unlabeled_insert_is_positional` below: an
+    // unlabeled sibling of the *same* op inserted ahead of an existing one
+    // renumbers that existing sibling, because an unlabeled element is named by
+    // its per-op occurrence ordinal (`noise_1`, `noise_2`, ...). That ordinal
+    // naming is what the frozen oracle in
+    // `tests/fixtures/cpu-sync/seeded-agreement.json` pins (the `draws[].key`
+    // strings are `synth.noise@noise_1`..`noise_3` with fixed `u` values), so it
+    // is intended positional identity here, not a defect this patch can change
+    // without rewriting the oracle. `_id:` is the stable handle: a labeled
+    // element keeps its own draw across such an insert.
+    // Deliberately scoped to append and different-op insert. A same-op
+    // unlabeled insert is NOT covered here: it is positional and it moves the
+    // later sibling, pinned in
+    // `seed_inheritance_isolation_unlabeled_insert_is_positional` below.
+    #[test]
+    fn seed_inheritance_isolation_appended_sibling_keeps_seeds() {
+        let control = seed_steps(
+            "search synth\nseed 5\nnoise().write(o0)\nnoise(scaleX: 2).write(o1)\nrender(o1)\n",
+            "add_control",
+        );
+        assert_eq!(seeds(&control), [Some(84), Some(42)]);
+
+        let appended = seed_steps(
+            "search synth\nseed 5\nnoise().write(o0)\nnoise(scaleX: 2).write(o1)\n\
+             noise(scaleY: 3).write(o2)\nrender(o2)\n",
+            "add_append",
+        );
+        assert_eq!(
+            appended[0].seed, control[0].seed,
+            "append moved the first sibling"
+        );
+        assert_eq!(
+            appended[1].seed, control[1].seed,
+            "append moved the second sibling"
+        );
+        assert_eq!(appended.len(), 3);
+        assert!(
+            appended[2].seed.is_some(),
+            "the new sibling must inherit the program seed: {:?}",
+            seeds(&appended)
+        );
+
+        let inserted = seed_steps(
+            "search synth\nseed 5\nnoise(_id: \"a\").write(o0)\nnoise(scaleY: 3).write(o1)\n\
+             noise(_id: \"b\", scaleX: 2).write(o2)\nrender(o2)\n",
+            "add_insert",
+        );
+        let identified = seed_steps(
+            "search synth\nseed 5\nnoise(_id: \"a\").write(o0)\n\
+             noise(_id: \"b\", scaleX: 2).write(o1)\nrender(o1)\n",
+            "add_identified",
+        );
+        assert_eq!(inserted.len(), 3);
+        assert_eq!(identified.len(), 2);
+        assert!(
+            inserted[1].seed.is_some(),
+            "the inserted sibling must inherit the program seed: {:?}",
+            seeds(&inserted)
+        );
+        // Key on the element's own `_id:`, never the catalog id: `synth/noise`
+        // names all three steps, so matching on it could only ever find the
+        // first one and the comparison would pass on `None == None`.
+        let keyed = |steps: &[SeedStep], id: &str| {
+            let found: Vec<Option<i64>> = steps
+                .iter()
+                .filter(|step| step.element_id.as_deref() == Some(id))
+                .map(|step| step.seed)
+                .collect();
+            assert_eq!(found.len(), 1, "expected exactly one element `{id}`");
+            found[0]
+        };
+        assert_eq!(keyed(&inserted, "a"), Some(57));
+        assert_eq!(keyed(&inserted, "b"), Some(31));
+        assert_eq!(
+            keyed(&inserted, "a"),
+            keyed(&identified, "a"),
+            "inserting between siblings moved element `a`"
+        );
+        assert_eq!(
+            keyed(&inserted, "b"),
+            keyed(&identified, "b"),
+            "inserting between siblings moved element `b`"
+        );
+        // Non-vacuity: the two identified elements really do carry different
+        // draws, so a `Some == Some` comparison cannot pass by coincidence.
+        assert_ne!(keyed(&identified, "a"), keyed(&identified, "b"));
+        assert!(
+            identified
+                .iter()
+                .filter(|step| step.element_id.as_deref() == Some("a"))
+                .count()
+                == 1
+                && inserted
+                    .iter()
+                    .filter(|step| step.element_id.is_none())
+                    .count()
+                    == 1,
+            "the `_id:` handles must be carried on the steps themselves"
+        );
+        assert_eq!(
+            seed_steps(
+                "search synth\nseed 5\nnoise().write(o0)\nnoise(scaleX: 2).write(o1)\nrender(o1)\n",
+                "add_control",
+            )
+            .iter()
+            .map(|step| step.seed)
+            .collect::<Vec<_>>(),
+            seeds(&control),
+            "the same source must compile to the same seeds"
+        );
+    }
+
+    // The boundary the comment above names, asserted rather than assumed: a
+    // same-op unlabeled sibling inserted ahead of an existing one renumbers the
+    // later sibling (it moves from the second ordinal draw to the third), while
+    // the earlier sibling and the pre-existing values of an append-only edit are
+    // untouched. `_id:` is what keeps an element's draw fixed across such an
+    // insert.
+    #[test]
+    fn seed_inheritance_isolation_unlabeled_insert_is_positional() {
+        let control = seed_steps(
+            r"search synth
+seed 5
+noise().write(o0)
+noise(scaleX: 2).write(o1)
+render(o1)
+",
+            "same_op_control",
+        );
+        let appended = seed_steps(
+            r"search synth
+seed 5
+noise().write(o0)
+noise(scaleX: 2).write(o1)
+noise(scaleY: 3).write(o2)
+render(o2)
+",
+            "same_op_append",
+        );
+        let inserted = seed_steps(
+            r"search synth
+seed 5
+noise().write(o0)
+noise(scaleY: 3).write(o2)
+noise(scaleX: 2).write(o1)
+render(o1)
+",
+            "same_op_insert",
+        );
+        assert_eq!(seeds(&control), [Some(84), Some(42)]);
+        assert_eq!(appended.len(), 3);
+        assert_eq!(inserted.len(), 3);
+        // Append-only: no existing draw moves.
+        assert_eq!(seeds(&appended)[..2], seeds(&control)[..]);
+        // Inserting a different effect between them also leaves both alone.
+        let neighbour = seed_steps(
+            r"search synth
+seed 5
+noise().write(o0)
+cell().write(o3)
+noise(scaleX: 2).write(o1)
+render(o1)
+",
+            "same_op_neighbour",
+        );
+        assert_eq!(seeds(&neighbour), [Some(84), Some(91), Some(42)]);
+        // Same-op insert: the leading sibling is unmoved, the inserted element
+        // takes the ordinal value the existing sibling used to draw, and that
+        // existing sibling is pushed onto the third value an append would have
+        // drawn.
+        assert_eq!(inserted[0].seed, control[0].seed);
+        assert_eq!(inserted[1].seed, control[1].seed);
+        assert_eq!(inserted[2].seed, appended[2].seed);
+        assert_ne!(
+            inserted[2].seed, control[1].seed,
+            "documented boundary: a same-op insert renumbers the later sibling"
+        );
+        // That boundary is deterministic, not flaky: recompiling the inserted
+        // program reproduces the same three values and the same param maps.
+        let inserted_again = seed_steps(
+            r"search synth
+seed 5
+noise().write(o0)
+noise(scaleY: 3).write(o2)
+noise(scaleX: 2).write(o1)
+render(o1)
+",
+            "same_op_insert",
+        );
+        assert_eq!(seeds(&inserted_again), seeds(&inserted));
+        assert_eq!(
+            inserted_again
+                .iter()
+                .map(|step| step.params.clone())
+                .collect::<Vec<_>>(),
+            inserted
+                .iter()
+                .map(|step| step.params.clone())
+                .collect::<Vec<_>>(),
+            "a recompile must reproduce every parameter, not just the seed"
+        );
+        // Identity, not position, is what stays fixed: labeling both siblings
+        // keeps their draws identical across the same insert.
+        let identified = seed_steps(
+            r#"search synth
+seed 5
+noise(_id: "a").write(o0)
+noise(_id: "b", scaleX: 2).write(o1)
+render(o1)
+"#,
+            "same_op_ids_control",
+        );
+        let identified_insert = seed_steps(
+            r#"search synth
+seed 5
+noise(_id: "a").write(o0)
+noise(scaleY: 3).write(o2)
+noise(_id: "b", scaleX: 2).write(o1)
+render(o1)
+"#,
+            "same_op_ids_insert",
+        );
+        assert_eq!(identified_insert.len(), 3);
+        assert_eq!(
+            identified_insert[2].seed, identified[1].seed,
+            "an `_id:` sibling must keep its draw across a same-op insert"
+        );
+        assert_eq!(identified_insert[0].seed, identified[0].seed);
+    }
+
+    // `_seed` is a compiler-only argument: it never survives into the effect
+    // params or the explicit-parameter list, and the value it pins is the value
+    // the effect draws with.
+    #[test]
+    fn seed_inheritance_isolation_leaves_no_seed_uniform() {
+        let seen = seed_steps(
+            "search synth\nseed 7\nnoise(_seed: 5).write(o0)\n\
+             noise(scaleX: 2).write(o1)\nrender(o1)\n",
+            "no_leak",
+        );
+        // `_seed: 5` under `seed 7` draws 61, the pinned seed itself.
+        assert_eq!(seen[0].seed, Some(61), "the pin must be the drawn seed");
+        assert_eq!(seen[1].seed, Some(22), "the sibling keeps its own draw");
+        for step in &seen {
+            assert!(
+                !step.params.contains_key("_seed"),
+                "{}: the `_seed` argument must not reach the effect params",
+                step.effect_id
+            );
+            assert!(
+                !step.explicit_params.iter().any(|name| name == "_seed"),
+                "{}: the `_seed` argument must not be an explicit param",
+                step.effect_id
+            );
+            assert!(
+                !step.params.contains_key("_id"),
+                "{}: the `_id` argument must not reach the effect params",
+                step.effect_id
+            );
+        }
+        // The pinned seed is not a uniform across effects: the pinned value and
+        // the sibling's inherited value differ, and the pin does not spread.
+        assert_ne!(seen[0].seed, seen[1].seed);
+        // A different pin draws a different value, so the pin really drives the
+        // draw rather than both landing on one seed.
+        let other_pin = seed_steps(
+            "search synth\nseed 7\nnoise(_seed: 6).write(o0)\n\
+             noise(scaleX: 2).write(o1)\nrender(o1)\n",
+            "no_leak_other_pin",
+        );
+        assert_ne!(other_pin[0].seed, seen[0].seed, "pins must differ");
+        assert_eq!(
+            other_pin[1].seed, seen[1].seed,
+            "changing the pin must not move the sibling"
+        );
+    }
+
     #[test]
     fn seed_s012_integer_literals_compile_and_draw_deterministically() {
         // Accepted integer literals reach the draw and replace the inherited
