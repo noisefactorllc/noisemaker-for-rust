@@ -1,4 +1,7 @@
 #[cfg(test)]
+#[path = "array_literals_bracket_2x_tests.rs"]
+mod array_literals_bracket_2x_tests;
+#[cfg(test)]
 #[path = "arrow_body_tests.rs"]
 mod arrow_body_tests;
 

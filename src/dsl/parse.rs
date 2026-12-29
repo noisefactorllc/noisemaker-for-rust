@@ -1148,12 +1148,16 @@ impl Parser {
         if self.take_if(&["["]) {
             let loc = token.location();
             let mut values = Vec::new();
-            if !self.check("]") {
-                loop {
-                    values.push(self.parse_value_expression(0)?);
-                    if !self.take_if(&[","]) {
-                        break;
-                    }
+            // Upstream's literal production is `'[' (Value (',' Value)* ','?)? ']'`:
+            // a trailing comma closes the list (`[1, 2,]` holds two values), and
+            // the loop breaks on `]` only — never on end of input. So a slot with
+            // no value (`[,]`, `[1,,2]`) and an unterminated tail (`[`, `[1, 2,`)
+            // are reported by the value parser as a missing value, while `[1, 2`
+            // runs into whatever follows and names the `]` it wanted.
+            while !self.check("]") {
+                values.push(self.parse_value_expression(0)?);
+                if !self.take_if(&[","]) {
+                    break;
                 }
             }
             self.consume("]", "Expected \"]\"")?;
@@ -2359,22 +2363,30 @@ mod array_literals_2x_tests {
     }
 
     #[test]
-    fn array_literals_2x_trailing_comma_is_rejected_at_the_closing_bracket() {
-        // A trailing comma leaves an empty slot, so it fails as a missing value.
-        // Inside a literal the slot is reported at the ']' it runs into, never
-        // quietly accepted or dropped.
-        for body in [
-            "noise(scale: [1,])",
-            "noise(scale: [1, 2,])",
-            "noise(scale: [1, 2, ])",
-            "noise(scale: [[1, 2],])",
-            "noise(scale: [1, [2, 3],])",
+    fn array_literals_2x_trailing_comma_closes_the_literal() {
+        // Upstream's literal grammar allows the closing comma, so it adds no
+        // element, swallows nothing after it, and is dropped on reprint.
+        for (body, expected) in [
+            ("noise(scale: [1,])", numbers(&[1.0])),
+            ("noise(scale: [1, 2,])", numbers(&[1.0, 2.0])),
+            ("noise(scale: [1, 2, ])", numbers(&[1.0, 2.0])),
+            ("noise(scale: [1,\n2,])", numbers(&[1.0, 2.0])),
         ] {
-            let error = err(body);
-            assert_eq!(error.message, "Expected DSL value", "{body}");
-            let bracket = body.rfind(']').expect("body has a ']'") + 1;
-            assert_eq!((error.line, error.column), (2, bracket), "{body}");
+            assert_eq!(inner(&first_argument(body)), expected, "{body}");
+            let text = unparse_dsl(&program(body));
+            assert!(text.contains("scale: ["), "{body} reprints as:\n{text}");
         }
+        // A nested literal's own comma and the outer one both close their list.
+        let nested = inner(&first_argument("noise(scale: [[1, 2],])"));
+        assert_eq!(nested.len(), 1, "one inner literal");
+        assert_eq!(inner(&nested[0]), numbers(&[1.0, 2.0]));
+        let both = inner(&first_argument("noise(scale: [[1,], [2,],])"));
+        assert_eq!(both.len(), 2, "two inner literals");
+        assert_eq!(inner(&both[0]), numbers(&[1.0]));
+        assert_eq!(inner(&both[1]), numbers(&[2.0]));
+        // The comma is not data, so the reprint is the plain array.
+        let text = unparse_dsl(&program("noise(scale: [1, 2,])"));
+        assert!(text.contains("scale: [1.0, 2.0]"), "{text}");
     }
 
     #[test]
