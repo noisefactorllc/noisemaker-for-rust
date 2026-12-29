@@ -19,6 +19,9 @@ mod parse;
 mod search_render_directives_2x_tests;
 pub(crate) mod state;
 mod tokenize;
+#[cfg(test)]
+#[path = "unary_nested_2x_tests.rs"]
+mod unary_nested_2x_tests;
 mod unparse;
 #[cfg(test)]
 #[path = "unparse_tests.rs"]
