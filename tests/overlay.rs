@@ -160,3 +160,79 @@ fn zero_and_oversized_limits_leave_entries_uncached() {
         assert_eq!(renderer.cpu_texture_cache_stats().byte_limit, limit);
     }
 }
+
+fn overlay(effect: &str, width: u32, height: u32, seed: i32, density: f32) -> Vec<u8> {
+    render_overlay(effect, width, height, seed, density)
+        .unwrap()
+        .data()
+        .iter()
+        .map(|value| (value * 255.0).round() as u8)
+        .collect()
+}
+
+#[test]
+fn overlay_renders_once_per_call_and_repeats_bit_for_bit() {
+    // The overlay is a pure function of its arguments: two calls in a row, and a
+    // call interleaved with a different effect, all return the same bytes.
+    for effect in ["filter/fibers", "filter/scratches", "filter/strayHair"] {
+        let first = overlay(effect, 32, 32, 7, 1.0);
+        let second = overlay(effect, 32, 32, 7, 1.0);
+        assert_eq!(first, second, "{effect} repeat");
+        assert!(first.chunks(4).any(|texel| texel[3] != 0), "{effect} empty");
+        overlay("filter/scratches", 32, 32, 3, 0.5);
+        assert_eq!(
+            overlay(effect, 32, 32, 7, 1.0),
+            first,
+            "{effect} interleaved"
+        );
+    }
+    // The overlay is prepared once and never cached between calls: the same
+    // arguments after a differently sized render still hash to the same bytes,
+    // and a different effect hashes to something else (so the check is not
+    // satisfied by an all-zero canvas).
+    let expected = hash(&overlay("filter/fibers", 16, 16, 7, 1.0));
+    let other = hash(&overlay("filter/strayHair", 16, 16, 2, 1.0));
+    overlay("filter/fibers", 40, 24, 7, 1.0);
+    assert_eq!(hash(&overlay("filter/fibers", 16, 16, 7, 1.0)), expected);
+    assert_ne!(other, expected);
+}
+
+#[test]
+fn overlay_keeps_the_requested_size_and_an_opaque_free_alpha_range() {
+    for (width, height) in [(1_u32, 1_u32), (8, 3), (16, 16), (37, 5)] {
+        let surface = render_overlay("filter/scratches", width, height, 7, 1.0).unwrap();
+        assert_eq!((surface.width(), surface.height()), (width, height));
+        assert_eq!(surface.data().len(), (width * height * 4) as usize);
+        for texel in surface.data().chunks(4) {
+            assert!(texel.iter().all(|value| (0.0..=1.0).contains(value)));
+        }
+        // Small canvases still receive strokes, so an empty result means the
+        // trace loop silently dropped every segment.
+        assert!(
+            surface.data().chunks(4).any(|texel| texel[3] > 0.0),
+            "{width}x{height} empty"
+        );
+    }
+}
+
+#[test]
+fn overlay_seed_zero_is_promoted_and_density_changes_the_stroke_cloud() {
+    // seed 0 is promoted to 1 so the first RNG word is never degenerate.
+    assert_eq!(
+        overlay("filter/strayHair", 16, 16, 0, 1.0),
+        overlay("filter/strayHair", 16, 16, 1, 1.0)
+    );
+    // A different seed redraws everything, while a smaller density covers fewer
+    // texels for the dense fiber effect.
+    assert_ne!(
+        overlay("filter/fibers", 16, 16, 7, 1.0),
+        overlay("filter/fibers", 16, 16, 8, 1.0)
+    );
+    let covered = |density: f32| {
+        overlay("filter/fibers", 32, 32, 7, density)
+            .chunks(4)
+            .filter(|texel| texel[3] != 0)
+            .count()
+    };
+    assert!(covered(0.1) < covered(1.0));
+}

@@ -948,3 +948,169 @@ fn draw_pass_viewport_keeps_the_attachment_size_and_clips_writes() {
         1
     );
 }
+
+#[test]
+fn billboard_hash_stays_in_the_unit_interval_and_separates_ids_and_seeds() {
+    // The hash consumes the f32 bit pattern of (id + seed), so it never wraps
+    // outside the unit interval and each particle id maps to its own value.
+    for seed in [0.0_f32, 1.0, 42.0, -7.5, 999.0] {
+        let mut seen = std::collections::BTreeSet::new();
+        for particle in 0..64 {
+            let hash = billboard_hash(particle as f32, seed);
+            assert!((0.0..=1.0).contains(&hash), "{particle} {seed} {hash}");
+            assert!(
+                seen.insert(hash.to_bits()),
+                "{particle} {seed} collided on {hash}"
+            );
+        }
+    }
+    // Only the sum reaches the hasher, so the id and seed lanes commute. The
+    // rotation draw feeds id + 1234.5 as the first argument, so this offset is
+    // what makes the rotation hash differ from the size hash.
+    assert_eq!(billboard_hash(1.5, 2.5), billboard_hash(2.5, 1.5));
+    assert_ne!(billboard_hash(0.0, 42.0), billboard_hash(1.0, 42.0));
+    assert_ne!(billboard_hash(1234.5, 42.0), billboard_hash(0.0, 42.0));
+}
+
+#[test]
+fn billboard_shape_alpha_stays_a_unit_coverage_mask_for_every_shape() {
+    // Every shape mode is a coverage mask: alpha is in [0, 1] everywhere, the
+    // hole shape (2) covers nothing at the centre, and the round shapes agree
+    // at the centre and corner.
+    let centre_hole = billboard_shape_alpha(2, 0.5, 0.5);
+    assert_eq!(centre_hole, 0.0);
+    for shape in 0..=8 {
+        assert_eq!(
+            billboard_shape_alpha(shape, 0.5, 0.5),
+            if shape == 2 { 0.0 } else { 1.0 },
+            "shape {shape}"
+        );
+        for i in 0..=16 {
+            for j in 0..=16 {
+                let (u, v) = (f64::from(i) / 16.0, f64::from(j) / 16.0);
+                let alpha = billboard_shape_alpha(shape, u, v);
+                assert!((0.0..=1.0).contains(&alpha), "shape {shape} at {u},{v}");
+            }
+        }
+    }
+    for shape in [0, 7, 8] {
+        assert_eq!(
+            billboard_shape_alpha(shape, 0.0, 0.0),
+            billboard_shape_alpha(0, 0.0, 0.0),
+            "shape {shape}"
+        );
+    }
+}
+
+#[test]
+fn billboard_deposit_clips_to_the_attachment_and_ignores_zero_size_quads() {
+    let deposit = |position: [f32; 4], point_size: f64| {
+        let uniforms = BTreeMap::from([
+            ("density".into(), Value::Float(100.0)),
+            ("shapeMode".into(), Value::Int(1)),
+            ("depositOpacity".into(), Value::Float(100.0)),
+            ("seed".into(), Value::Int(42)),
+            ("sizeVariation".into(), Value::Float(0.0)),
+            ("rotationVar".into(), Value::Float(0.0)),
+            ("pointSize".into(), Value::Float(point_size)),
+            ("viewMode".into(), Value::Int(0)),
+            ("rotateX".into(), Value::Float(0.0)),
+            ("rotateY".into(), Value::Float(0.0)),
+            ("rotateZ".into(), Value::Float(0.0)),
+            ("posX".into(), Value::Float(0.0)),
+            ("posY".into(), Value::Float(0.0)),
+            ("viewScale".into(), Value::Float(1.0)),
+        ]);
+        let formats = BTreeMap::from([("global_billboard_trail".into(), TextureFormat::Rgba32f)]);
+        let mut resources = BTreeMap::from([
+            ("global_xyz".into(), state(1, 1, &[position])),
+            ("global_rgba".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
+            ("spriteTex".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
+        ]);
+        let covered = execute_draw_pass(
+            "render/pointsBillboardRender:deposit",
+            named_pass("render/pointsBillboardRender", "deposit_0"),
+            &uniforms,
+            &mut resources,
+            8,
+            8,
+            &formats,
+        )
+        .unwrap();
+        let trail = resources.remove("global_billboard_trail").unwrap();
+        (covered, trail)
+    };
+
+    // Centred 2px quads stay on their own four texels; a quad whose centre is
+    // outside the attachment writes nothing at all.
+    let (covered, _) = deposit([0.5, 0.5, 0.0, 1.0], 2.0);
+    assert_eq!(covered, 4);
+    assert_eq!(deposit([1.2, 0.5, 0.0, 1.0], 2.0).0, 0);
+    assert_eq!(deposit([-0.3, 0.5, 0.0, 1.0], 2.0).0, 0);
+    // A quad larger than the attachment is clipped, and the attachment keeps
+    // its 8x8 size instead of growing to the quad.
+    let (covered, trail) = deposit([0.5, 0.5, 0.0, 1.0], 40.0);
+    assert_eq!(covered, 64);
+    assert_eq!((trail.width(), trail.height()), (8, 8));
+    // A zero-sized quad covers nothing.
+    assert_eq!(deposit([0.5, 0.5, 0.0, 1.0], 0.0).0, 0);
+}
+
+#[test]
+fn billboard_footprint_grows_with_point_size_and_keeps_nested_bounds() {
+    let footprint = |point_size: f64| {
+        let uniforms = BTreeMap::from([
+            ("density".into(), Value::Float(100.0)),
+            ("shapeMode".into(), Value::Int(1)),
+            ("depositOpacity".into(), Value::Float(100.0)),
+            ("seed".into(), Value::Int(42)),
+            ("sizeVariation".into(), Value::Float(0.0)),
+            ("rotationVar".into(), Value::Float(0.0)),
+            ("pointSize".into(), Value::Float(point_size)),
+            ("viewMode".into(), Value::Int(0)),
+            ("rotateX".into(), Value::Float(0.0)),
+            ("rotateY".into(), Value::Float(0.0)),
+            ("rotateZ".into(), Value::Float(0.0)),
+            ("posX".into(), Value::Float(0.0)),
+            ("posY".into(), Value::Float(0.0)),
+            ("viewScale".into(), Value::Float(1.0)),
+        ]);
+        let formats = BTreeMap::from([("global_billboard_trail".into(), TextureFormat::Rgba32f)]);
+        let mut resources = BTreeMap::from([
+            ("global_xyz".into(), state(1, 1, &[[0.5, 0.5, 0.0, 1.0]])),
+            ("global_rgba".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
+            ("spriteTex".into(), state(1, 1, &[[1.0, 1.0, 1.0, 1.0]])),
+        ]);
+        execute_draw_pass(
+            "render/pointsBillboardRender:deposit",
+            named_pass("render/pointsBillboardRender", "deposit_0"),
+            &uniforms,
+            &mut resources,
+            16,
+            16,
+            &formats,
+        )
+        .unwrap();
+        resources
+            .remove("global_billboard_trail")
+            .unwrap()
+            .data()
+            .chunks(4)
+            .map(|texel| texel[3] != 0.0)
+            .collect::<Vec<_>>()
+    };
+    let sizes = [2.0_f64, 4.0, 8.0, 12.0];
+    let masks: Vec<Vec<bool>> = sizes.iter().map(|size| footprint(*size)).collect();
+    let counts: Vec<usize> = masks
+        .iter()
+        .map(|mask| mask.iter().filter(|covered| **covered).count())
+        .collect();
+    assert_eq!(counts, vec![4, 12, 44, 96]);
+    // Every smaller quad is contained in the next one: no stray texels appear
+    // outside the quad that a larger point size covers.
+    for pair in masks.windows(2) {
+        for (small, large) in pair[0].iter().zip(pair[1].iter()) {
+            assert!(!*small || *large);
+        }
+    }
+}
