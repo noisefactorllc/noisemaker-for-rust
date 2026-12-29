@@ -21,6 +21,9 @@ use crate::pass_runner::{
 };
 use crate::{FilterMode, ParamValue, Surface, SurfaceError, TextureFormat, Value, VmError};
 
+type ParticleGroupObserver<'a> =
+    dyn FnMut(&BTreeMap<String, Surface>, usize, Option<&RenderStep>) + 'a;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum OneShot {
     Initial,
@@ -343,12 +346,13 @@ impl CpuRenderer {
         })
     }
 
-    fn execute_plan_with_observer(
+    fn execute_plan_with_observer<'a>(
         &mut self,
         plan: RenderPlan,
         options: &RenderOptions,
         started: Instant,
-        mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>, usize, Option<&RenderStep>),
+        mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>, usize, Option<&RenderStep>)
+        + 'a,
     ) -> Result<RenderResult, RenderError> {
         validate_frame_dimensions(options.width, options.height)?;
         if let Some(control) = plan.control_flow.first() {
@@ -400,11 +404,7 @@ impl CpuRenderer {
         options: &RenderOptions,
         edition: Option<&str>,
         retained_shared: &mut Vec<BTreeMap<String, Surface>>,
-        observe_particle_group: &mut dyn FnMut(
-            &BTreeMap<String, Surface>,
-            usize,
-            Option<&RenderStep>,
-        ),
+        observe_particle_group: &mut ParticleGroupObserver<'_>,
     ) -> Result<ChainBundle, RenderError> {
         let (catalog, shaders, legacy_1x) = resolve_runtime_bundle(edition)?;
         // Current image/volume/geometry state is deliberately local to a
