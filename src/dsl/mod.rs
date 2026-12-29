@@ -34,6 +34,9 @@ mod parse;
 #[path = "search_render_directives_2x_tests.rs"]
 mod search_render_directives_2x_tests;
 pub(crate) mod state;
+#[cfg(test)]
+#[path = "subchain_args_body_2x_tests.rs"]
+mod subchain_args_body_2x_tests;
 mod tokenize;
 #[cfg(test)]
 #[path = "unary_nested_2x_tests.rs"]

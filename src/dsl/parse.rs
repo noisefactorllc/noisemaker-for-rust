@@ -784,10 +784,11 @@ impl Parser {
             while self.peek(0).kind == TokenKind::Identifier && self.peek(1).lexeme == ":" {
                 let key = self.identifier("Expected identifier")?.lexeme;
                 self.consume(":", "Expected \":\"")?;
-                // A value that is not a string ends the arguments, so the closing
-                // ')' check below reports it.
+                // A key takes a string value only. A missing or non-string value is
+                // reported where the ')' was expected, so `subchain(name: 2)` and
+                // `subchain(name: )` both fail instead of dropping the key.
                 if self.peek(0).kind != TokenKind::String {
-                    break;
+                    return Err(DslError::new("Expected \")\"", &self.peek(0).location()));
                 }
                 let value = self.tokens[self.current].string_value.clone();
                 self.current += 1;
