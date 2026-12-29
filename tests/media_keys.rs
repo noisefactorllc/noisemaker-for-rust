@@ -702,3 +702,89 @@ fn scoped_part_duplicate_id_text_and_iterated_group_keyed_media() {
         vec![0, 200, 50, 255]
     );
 }
+
+// Media texture ids must be a one-to-one function of the element label: two
+// labelled media never share a texture id (so their external surfaces cannot
+// collide), a reorder permutes the ids without renaming either, and an
+// unlabelled media keeps the positional `imageTex_step_<n>` id, which can never
+// equal a labelled `id_..._imageTex` id.
+#[test]
+fn media_texture_ids_are_unique_and_labelled_ids_survive_reorder() {
+    let left_first = "search synth\nmedia(_id: \"left\", imageSize: vec2(1, 1)).write(o1)\nmedia(_id: \"right\", imageSize: vec2(1, 1)).write(o0)\nrender(o0)\n";
+    let right_first = "search synth\nmedia(_id: \"right\", imageSize: vec2(1, 1)).write(o0)\nmedia(_id: \"left\", imageSize: vec2(1, 1)).write(o1)\nrender(o1)\n";
+
+    let plans = [left_first, right_first].map(|source| {
+        let plan = compile_dsl(source, "<test>").expect("compile reordered media");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        plan
+    });
+    for plan in &plans {
+        assert_eq!(plan.media_steps.len(), 2);
+        let left = &plan
+            .media_steps
+            .iter()
+            .find(|s| s.id.as_deref() == Some("left"))
+            .expect("left step");
+        let right = &plan
+            .media_steps
+            .iter()
+            .find(|s| s.id.as_deref() == Some("right"))
+            .expect("right step");
+        assert_eq!(left.texture_id, "id_left@synth.media_imageTex");
+        assert_eq!(right.texture_id, "id_right@synth.media_imageTex");
+        assert_eq!(left.state_key.as_deref(), Some("id_left@synth.media"));
+        assert_eq!(right.state_key.as_deref(), Some("id_right@synth.media"));
+        assert_ne!(
+            left.texture_id, right.texture_id,
+            "labelled media must not share a texture id"
+        );
+        assert_ne!(
+            left.state_key, right.state_key,
+            "labelled media must not share a state key"
+        );
+        // element_keys and media_steps agree on the labelled texture id.
+        assert_eq!(
+            plan.element_keys
+                .get("left")
+                .and_then(|k| k.media_texture_id.as_deref()),
+            Some(left.texture_id.as_str())
+        );
+    }
+    // The reorder really happened: only the physical step index moved.
+    assert_eq!(plans[0].media_steps[0].id.as_deref(), Some("left"));
+    assert_eq!(plans[1].media_steps[0].id.as_deref(), Some("right"));
+    // Both sources occupy the same physical slots; only which label sits at
+    // each slot changed, so the stable ids above are not a positional artefact.
+    let slots = |plan: &noisemaker_cpu::RenderPlan| -> Vec<usize> {
+        plan.media_steps.iter().map(|s| s.step_index).collect()
+    };
+    assert_eq!(slots(&plans[0]), slots(&plans[1]));
+
+    // A labelled media and an unlabelled one never collide, and the unlabelled
+    // id tracks the step index instead of the label.
+    let mixed = "search synth\nnoise().write(o1)\nmedia(imageSize: vec2(1, 1)).write(o2)\nmedia(_id: \"photo\", imageSize: vec2(1, 1)).write(o0)\nrender(o0)\n";
+    let shifted = "search synth\nnoise(seed: 2).write(o1)\nnoise().write(o1)\nmedia(imageSize: vec2(1, 1)).write(o2)\nmedia(_id: \"photo\", imageSize: vec2(1, 1)).write(o0)\nrender(o0)\n";
+    let mixed_plan = compile_dsl(mixed, "<test>").expect("compile mixed media");
+    let shifted_plan = compile_dsl(shifted, "<test>").expect("compile shifted media");
+    for plan in [&mixed_plan, &shifted_plan] {
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        let anonymous = &plan.media_steps[0];
+        let labelled = &plan.media_steps[1];
+        assert_eq!(anonymous.id, None, "unlabelled media carries no label");
+        assert_eq!(anonymous.state_key, None, "unlabelled media carries no key");
+        assert_eq!(
+            anonymous.texture_id,
+            format!("imageTex_step_{}", anonymous.step_index)
+        );
+        assert_eq!(labelled.texture_id, "id_photo@synth.media_imageTex");
+        assert_ne!(anonymous.texture_id, labelled.texture_id);
+    }
+    assert_ne!(
+        mixed_plan.media_steps[0].texture_id, shifted_plan.media_steps[0].texture_id,
+        "an inserted step must move the positional id"
+    );
+    assert_eq!(
+        mixed_plan.media_steps[1].texture_id, shifted_plan.media_steps[1].texture_id,
+        "inserted steps must not rename a labelled media"
+    );
+}

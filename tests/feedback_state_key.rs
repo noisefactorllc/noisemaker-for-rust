@@ -29,6 +29,90 @@ fn effects(plan: &RenderPlan) -> Vec<(&str, Option<&str>, Option<&str>)> {
         .collect()
 }
 
+// A labelled feedback is keyed by its label alone, so swapping the two
+// labelled statements must not move either key; an unlabelled feedback has no
+// key and is addressed only as `node_<step_index>`, which no labelled key may
+// ever equal.
+#[test]
+fn labelled_keys_survive_statement_swap_while_unlabelled_stays_positional() {
+    let hero_first = "search synth, filter\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o1)\nnoise().feedback(_id: \"tail\", iterationCount: 1).write(o0)\nrender(o0)\n";
+    let hero_last = "search synth, filter\nnoise().feedback(_id: \"tail\", iterationCount: 1).write(o0)\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o1)\nrender(o1)\n";
+
+    let plans = [
+        compile_dsl(hero_first, "<test>").expect("compile hero_first"),
+        compile_dsl(hero_last, "<test>").expect("compile hero_last"),
+    ];
+    let mut hero_indices = Vec::new();
+    for plan in &plans {
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        let steps = effects(plan);
+        let hero = steps
+            .iter()
+            .find(|(_, id, _)| *id == Some("hero"))
+            .expect("hero step present");
+        let tail = steps
+            .iter()
+            .find(|(_, id, _)| *id == Some("tail"))
+            .expect("tail step present");
+        assert_eq!(hero.0, "filter/feedback");
+        assert_eq!(hero.2, Some("id_hero@filter.feedback"));
+        assert_eq!(tail.2, Some("id_tail@filter.feedback"));
+        assert_ne!(hero.2, tail.2, "labels must not collapse onto one key");
+        assert_eq!(plan.element_keys.get("hero"), Some(&hero_key()));
+        // The swap moves the hero statement between chains as well as steps,
+        // so the index is read from the chain that actually holds it.
+        hero_indices.push(
+            plan.chains
+                .iter()
+                .flat_map(|chain| chain.steps.iter())
+                .find_map(|step| match step {
+                    RenderStep::Effect {
+                        element_id: Some(id),
+                        step_index,
+                        ..
+                    } if id == "hero" => Some(step_index.expect("hero has an index")),
+                    _ => None,
+                })
+                .expect("hero index"),
+        );
+    }
+    // The swap really did move the labelled step, so the key stability above
+    // is not an artefact of both sources compiling to the same order.
+    assert_ne!(hero_indices[0], hero_indices[1], "hero index must move");
+
+    let unlabelled = compile_dsl(
+        "search synth, filter\nnoise().feedback(iterationCount: 1).write(o0)\nrender(o0)\n",
+        "<test>",
+    )
+    .expect("compile unlabelled");
+    let positional = effects(&unlabelled);
+    assert_eq!(positional.len(), 2);
+    let (_, id, key) = positional[1];
+    assert_eq!(
+        (id, key),
+        (None, None),
+        "unlabelled feedback carries no key"
+    );
+    let node_key = format!("node_{}", hero_indices[0]);
+    for plan in &plans {
+        for (_, element_id, state_key) in effects(plan) {
+            match state_key {
+                Some(key) => {
+                    assert!(key.starts_with("id_"), "labelled key shape: {key}");
+                    assert_ne!(key, node_key, "labelled key must not borrow {node_key}");
+                    assert!(element_id.is_some(), "only a labelled step may carry {key}");
+                }
+                // The unlabelled synth step ahead of each feedback has no key
+                // either, so a key is never invented for an anonymous step.
+                None => assert!(
+                    element_id.is_none(),
+                    "unlabelled step {element_id:?} must not borrow a key"
+                ),
+            }
+        }
+    }
+}
+
 #[test]
 fn feedback_id_survives_inserted_step_ahead_of_it() {
     let source_a = "search synth, filter\nnoise().feedback(_id: \"hero\", iterationCount: 1).write(o0)\nrender(o0)\n";
