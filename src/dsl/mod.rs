@@ -12,6 +12,9 @@ mod color_expr_scene_tests;
 #[path = "comment_output_ref_2x_tests.rs"]
 mod comment_output_ref_2x_tests;
 mod compile;
+#[cfg(test)]
+#[path = "control_flow_2x_tests.rs"]
+mod control_flow_2x_tests;
 mod draws;
 mod error;
 #[cfg(test)]
