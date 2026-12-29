@@ -316,27 +316,9 @@ pub(super) fn copy(
             // prefix and the callee's label, so it draws under the original
             // declaration and takes no occurrence of its own; it only takes
             // this binding's index.
-            if let Some((prefix, label)) = &held.saved.declared {
-                let mut call = held.call.clone();
-                if let Some(Binding::Alias(alias)) = scope.call_binding(&call) {
-                    call.name = alias;
-                }
-                if let Some(def) = call_definition(&call, scope) {
-                    let origin = if scope.legacy_1x {
-                        None
-                    } else {
-                        draws::origin(&call, def)?
-                    };
-                    let operation = draws::operation(def, origin);
-                    scope.names.let_key(&binding.name, true);
-                    let mut copied = held.clone();
-                    copied.call = call;
-                    copied.key = Some(PartialKey {
-                        prefix: format!("{prefix}/{operation}"),
-                        own_name: label.clone(),
-                    });
-                    return Ok(Binding::Partial(copied));
-                }
+            if let Some(copied) = follow_declared(held, scope)? {
+                scope.names.let_key(&binding.name, true);
+                return Ok(Binding::Partial(copied));
             }
             // A copy that still resolves to no effect keeps the source's
             // declaration: it is the same declaration, drawn later.
@@ -399,8 +381,54 @@ pub(super) fn copy(
     Ok(source.clone())
 }
 
+// A keyless partial's callee named no effect when the declaration was made, but
+// a later rebind of that name can make it an effect (`let c = a()`, then
+// `let a = noise`). A copy or a bare use must then draw under the original
+// declaration: the stored let prefix and the declaration label, so it is the
+// same element rather than a new occurrence. The call is resolved here so the
+// operation's origin is known. Returns `None` while the callee still names no
+// effect, so the caller keeps the keyless declaration.
+pub(super) fn follow_declared(
+    held: &Partial,
+    scope: &mut CompileScope,
+) -> Result<Option<Partial>, DslError> {
+    let Some((prefix, label)) = held.saved.declared.clone() else {
+        return Ok(None);
+    };
+    let mut call = held.call.clone();
+    // A rebind spells the callee as an alias (`let a = noise`). Follow it until
+    // the name resolves to an effect definition; the stored declaration key is
+    // built from that definition's operation. A rebind that is itself an effect
+    // call (`let a = noise()`) makes the callee a partial, which stays a
+    // re-declaration: `copy()` numbers that copy as a new element.
+    for _ in 0..8 {
+        if call_definition(&call, scope).is_some() {
+            break;
+        }
+        match scope.call_binding(&call) {
+            Some(Binding::Alias(alias)) => call.name = alias.clone(),
+            _ => break,
+        }
+    }
+    let Some(def) = call_definition(&call, scope) else {
+        return Ok(None);
+    };
+    let origin = if scope.legacy_1x {
+        None
+    } else {
+        draws::origin(&call, def)?
+    };
+    let operation = draws::operation(def, origin);
+    let mut copied = held.clone();
+    copied.call = call;
+    copied.key = Some(PartialKey {
+        prefix: format!("{prefix}/{operation}"),
+        own_name: label,
+    });
+    Ok(Some(copied))
+}
+
 // A keyed partial's callee name can be shadowed after its declaration:
-// `let c = solid()`, `let solid = noise()`. The copy then draws noise, not
 // solid. Only a rebind that resolves to a different operation re-declares the
 // copy; an unchanged name keeps the source's element, as does a copy of a copy
 // whose name still means the same effect.

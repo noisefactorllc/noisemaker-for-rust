@@ -1114,6 +1114,15 @@ fn compile_chain(
                         &call.loc,
                     ));
                 }
+                // The stored callee named no effect, so the partial holds no
+                // key. A rebind of that name can make it one; follow the
+                // declaration then, so a bare use draws under the same element
+                // a copy (`let t = c`) draws under. Without the rebind the
+                // callee stays unknown and the error below is unchanged.
+                let partial = match held::follow_declared(&partial, scope)? {
+                    Some(followed) => followed,
+                    None => partial,
+                };
                 held_key = partial.key.map(|key| {
                     if scope.counted(&call) {
                         format!("{}@{}", key.prefix, key.own_name)

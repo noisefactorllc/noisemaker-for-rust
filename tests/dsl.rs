@@ -3314,29 +3314,43 @@ fn height_textures_still_validate_oscillator_and_part_arguments() {
 
 #[test]
 fn direct_texture_rebind() {
-    // Card 5846547e (GAP-064) at 2.x head 5846547e. Handing a saved call
-    // straight to a texture slot (`blendTex: c`) is REFUSED on this head: once
-    // `let a = noise` rebinds the callee, `a` no longer names an effect, so the
-    // texture argument has to carry a copy (`let t = c`). The copy keeps `c`'s
-    // declaration key, and that path is what the draws below pin: outer noise
-    // 61, saved texture 32.
+    // Handing a saved call straight to a texture slot
+    // (`blendTex: c`) follows the caller's captured declaration and source mark,
+    // so it resolves to the same noise element a copy (`let t = c`) resolves to,
+    // including a call-site `_id`. The draws below pin outer noise 61 and the
+    // saved texture producer 32, in the direct bare form, the bare form captured
+    // by a saved `blendMode` partial, and the copy forms.
     let head = "search synth, mixer\nseed 7\n";
     let rebind = "let a = noise().noise()\nlet c = a()\nlet a = noise\n";
-    let bare = format!("{head}{rebind}noise().blendMode(blendTex: c).write(o0)\nrender(o0)\n");
-    let error = compile_dsl(&bare, "bare").expect_err("bare `blendTex: c`");
+    // Red case, unchanged in shape: with no rebind of `a`, the bare texture
+    // argument still fails at the call site. Only the rebind above makes the
+    // saved callee resolve, so this refusal is what the fix must not swallow.
+    let unrebound = format!(
+        "{head}let a = noise().noise()\nlet c = a()\nnoise().blendMode(blendTex: c).write(o0)\nrender(o0)\n"
+    );
+    let error =
+        compile_dsl(&unrebound, "unrebound").expect_err("bare `blendTex: c` without rebind");
     assert_eq!(
         (error.line, error.column, error.message.as_str()),
         (
-            6,
+            5,
             29,
             "Unknown effect \"a\" in search namespaces synth, mixer"
         ),
-        "bare texture argument is refused at this head"
+        "bare texture argument without a rebind is still refused"
     );
-    // Two spellings of the copy path: the copy as the texture argument, and the
-    // copy captured by a saved `blendMode` partial. Both resolve the same
-    // declaration, so they must draw identically.
     let cases = [
+        (
+            "bare-direct",
+            format!("{head}{rebind}noise().blendMode(blendTex: c).write(o0)\nrender(o0)\n"),
+        ),
+        (
+            "bare-partial",
+            format!(
+                "{head}{rebind}let d = blendMode(blendTex: c)\n\
+                 noise().d().write(o0)\nrender(o0)\n"
+            ),
+        ),
         (
             "direct",
             format!(
@@ -3351,6 +3365,39 @@ fn direct_texture_rebind() {
                  let d = blendMode(blendTex: t)\nnoise().d().write(o0)\nrender(o0)\n"
             ),
         ),
+        // A call-site `_id` on the bare form keys the draw exactly as the same
+        // `_id` on a copy does: the id replaces the declaration's label, so
+        // both draw under `id_q@synth.noise` with 93.
+        (
+            "bare-id",
+            format!(
+                "{head}{rebind}noise().blendMode(blendTex: c(_id: \"q\")).write(o0)\nrender(o0)\n"
+            ),
+        ),
+        (
+            "copy-id",
+            format!(
+                "{head}{rebind}let t = c\n\
+                 noise().blendMode(blendTex: t(_id: \"q\")).write(o0)\nrender(o0)\n"
+            ),
+        ),
+        // A saved partial (`let d = blendMode(blendTex: c)`) holding the saved
+        // call must also resolve through the rebind instead of raising
+        // `Unknown effect "a"`, where the copied form compiles.
+        (
+            "bare-partial-id",
+            format!(
+                "{head}{rebind}let d = blendMode(blendTex: c(_id: \"q\"))\n\
+                 noise().d().write(o0)\nrender(o0)\n"
+            ),
+        ),
+        (
+            "copy-partial-id",
+            format!(
+                "{head}{rebind}let t = c\n\
+                 let d = blendMode(blendTex: t(_id: \"q\"))\nnoise().d().write(o0)\nrender(o0)\n"
+            ),
+        ),
         // Control: a fresh inline `noise()` in the same slot draws 93, so 32
         // tracks the saved declaration and not the argument position.
         (
@@ -3358,6 +3405,11 @@ fn direct_texture_rebind() {
             format!("{head}{rebind}noise().blendMode(blendTex: noise()).write(o0)\nrender(o0)\n"),
         ),
     ];
+    // Every bare form is also written as the copy (`let t = c`) it stands in
+    // for. The two must compile the identical draws from identical inputs, so
+    // each bare case is recorded and compared against its copy below rather
+    // than only against a hand-written seed.
+    let mut draws: BTreeMap<&str, (Vec<i32>, Option<String>)> = BTreeMap::new();
     for (label, source) in cases {
         let plan = match compile_dsl(&source, label) {
             Ok(plan) => plan,
@@ -3371,7 +3423,21 @@ fn direct_texture_rebind() {
         for chain in &plan.chains {
             collect_seeds(&chain.steps, &mut seeds);
         }
-        let texture_seed = if label == "fresh" { 93 } else { 32 };
+        // Unkeyed forms draw the saved declaration at 32. A call-site `_id` on
+        // the bare argument keys the producer as its own element (`q`), which
+        // draws 93 exactly as the same `_id` on a copy does. `fresh` reaches 93
+        // by the argument position instead, and a saved partial draws the
+        // declaration at 32 while still carrying the id of the `_id` call.
+        let texture_seed = if matches!(label, "bare-id" | "copy-id") || label == "fresh" {
+            93
+        } else {
+            32
+        };
+        let producer_id = matches!(
+            label,
+            "bare-id" | "copy-id" | "bare-partial-id" | "copy-partial-id"
+        )
+        .then(|| "q".to_owned());
         assert_eq!(
             seeds,
             vec![61, texture_seed],
@@ -3406,7 +3472,27 @@ fn direct_texture_rebind() {
             Some(&ParamValue::Int(texture_seed)),
             "{label}: producer seed"
         );
-        assert!(element_id.is_none(), "{label}: producer element id");
+        assert_eq!(
+            element_id.as_deref(),
+            producer_id.as_deref(),
+            "{label}: producer element id"
+        );
+        draws.insert(label, (seeds, producer_id));
+    }
+    // A bare argument and the copy it stands in for receive identical inputs,
+    // so they must produce identical draws: same seeds and same producer id.
+    // Comparing measured against measured keeps the unkeyed 61/32 and the fresh
+    // 61/93 controls honest without a hand-written expected id anywhere.
+    for (bare, copy) in [
+        ("bare-direct", "direct"),
+        ("bare-partial", "partial"),
+        ("bare-id", "copy-id"),
+        ("bare-partial-id", "copy-partial-id"),
+    ] {
+        assert_eq!(
+            draws[bare], draws[copy],
+            "{bare} and its copy {copy} must compile the same draws"
+        );
     }
 }
 
