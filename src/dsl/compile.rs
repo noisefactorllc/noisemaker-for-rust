@@ -670,7 +670,22 @@ fn record_element_id(
 // same name reassigns it for later statements, so a duplicate name is not an
 // error. A bare identifier value must name something resolvable now (an
 // earlier binding, an alias, or an effect), as upstream's declareVar requires.
+// Upstream's validator rejects a let whose value is the bare `null` or
+// `undefined` literal (S004). The tokenizer keeps both words as identifiers, so
+// the check runs wherever a let is declared: top level, inside a part, and in a
+// `maybe` or control body. A read of either word outside a let still reports
+// S003, as it did before.
+fn reject_null_undefined(binding: &DslBinding) -> Result<(), DslError> {
+    if let DslValue::Identifier { name, loc } = &binding.value {
+        if matches!(name.as_str(), "null" | "undefined") {
+            return Err(DslError::new("Cannot assign null or undefined", loc));
+        }
+    }
+    Ok(())
+}
+
 fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(), DslError> {
+    reject_null_undefined(binding)?;
     let mut marked = binding.clone();
     mark_let_ids_value(&mut marked.value, &mut scope.next_let_id_origin);
     let binding = &marked;

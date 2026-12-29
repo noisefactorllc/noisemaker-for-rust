@@ -36,6 +36,9 @@ mod header_directives_2x_tests;
 #[path = "hex_vec_literals_2x_tests.rs"]
 mod hex_vec_literals_2x_tests;
 #[cfg(test)]
+#[path = "let_null_undefined_s004_2x_tests.rs"]
+mod let_null_undefined_s004_2x_tests;
+#[cfg(test)]
 #[path = "migration_directive_2x_tests.rs"]
 mod migration_directive_2x_tests;
 #[cfg(test)]
