@@ -41,6 +41,9 @@ mod migration_directive_2x_tests;
 #[cfg(test)]
 #[path = "object_literal_2x_tests.rs"]
 mod object_literal_2x_tests;
+#[cfg(test)]
+#[path = "output_surface_range_2x_tests.rs"]
+mod output_surface_range_2x_tests;
 mod parse;
 #[cfg(test)]
 #[path = "saved_draw_partial_blend_2x_tests.rs"]
