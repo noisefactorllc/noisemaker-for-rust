@@ -74,10 +74,16 @@ struct RenderTrace {
 struct ParticleGroupTrace {
     resources: BTreeMap<String, Surface>,
     original_allocations: BTreeMap<String, usize>,
+    /// How many shared states the plan already retained when this group
+    /// reported, so 0 means nothing earlier in the plan was still live.
+    prior_retained: usize,
 }
 
 #[cfg(test)]
-fn trace_particle_group(shared: &BTreeMap<String, Surface>) -> ParticleGroupTrace {
+fn trace_particle_group(
+    shared: &BTreeMap<String, Surface>,
+    prior_retained: usize,
+) -> ParticleGroupTrace {
     let original_allocations = shared
         .iter()
         .map(|(name, surface)| (name.clone(), surface.data().as_ptr() as usize))
@@ -85,6 +91,7 @@ fn trace_particle_group(shared: &BTreeMap<String, Surface>) -> ParticleGroupTrac
     ParticleGroupTrace {
         resources: shared.clone(),
         original_allocations,
+        prior_retained,
     }
 }
 
@@ -290,7 +297,7 @@ impl CpuRenderer {
         options: &RenderOptions,
         started: Instant,
     ) -> Result<RenderResult, RenderError> {
-        self.execute_plan_with_observer(plan, options, started, |_| {})
+        self.execute_plan_with_observer(plan, options, started, |_, _| {})
     }
 
     #[cfg(test)]
@@ -300,9 +307,10 @@ impl CpuRenderer {
         options: &RenderOptions,
     ) -> Result<RenderTrace, RenderError> {
         let mut particle_groups = Vec::new();
-        let result = self.execute_plan_with_observer(plan, options, Instant::now(), |shared| {
-            particle_groups.push(trace_particle_group(shared))
-        })?;
+        let result =
+            self.execute_plan_with_observer(plan, options, Instant::now(), |shared, live| {
+                particle_groups.push(trace_particle_group(shared, live))
+            })?;
         Ok(RenderTrace {
             result,
             particle_groups,
@@ -314,7 +322,7 @@ impl CpuRenderer {
         plan: RenderPlan,
         options: &RenderOptions,
         started: Instant,
-        mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>),
+        mut observe_particle_group: impl FnMut(&BTreeMap<String, Surface>, usize),
     ) -> Result<RenderResult, RenderError> {
         validate_frame_dimensions(options.width, options.height)?;
         if let Some(control) = plan.control_flow.first() {
@@ -325,12 +333,17 @@ impl CpuRenderer {
             .as_deref()
             .or_else(|| plan.shaders.as_ref().map(|p| p.version.as_str()));
         let mut surfaces = BTreeMap::<String, Surface>::new();
+        // Retained shared states are plan-scoped: every particle owner's state
+        // in the plan stays live until the plan finishes, so an earlier owner's
+        // allocation is never freed and handed back to a later owner.
+        let mut retained_shared = Vec::new();
         for chain in &plan.chains {
             self.execute_steps(
                 &chain.steps,
                 &mut surfaces,
                 options,
                 edition,
+                &mut retained_shared,
                 &mut observe_particle_group,
             )?;
         }
@@ -360,7 +373,8 @@ impl CpuRenderer {
         surfaces: &mut BTreeMap<String, Surface>,
         options: &RenderOptions,
         edition: Option<&str>,
-        observe_particle_group: &mut dyn FnMut(&BTreeMap<String, Surface>),
+        retained_shared: &mut Vec<BTreeMap<String, Surface>>,
+        observe_particle_group: &mut dyn FnMut(&BTreeMap<String, Surface>, usize),
     ) -> Result<ChainBundle, RenderError> {
         let (catalog, shaders, legacy_1x) = resolve_runtime_bundle(edition)?;
         // Current image/volume/geometry state is deliberately local to a
@@ -371,9 +385,8 @@ impl CpuRenderer {
         // chain-scoped shared globals. Each inline chain argument is its own
         // chain scope (a fresh accumulator inside the recursive call).
         let mut chain_accum = Option::<Surface>::None;
-        // Retain shared states across the plan so earlier particle owner
-        // allocations remain live, preventing allocator address reuse across chains.
-        let mut retained_shared = Vec::new();
+        // `retained_shared` is owned by the plan scope (see `execute_plan_*`),
+        // so earlier particle owners stay live across chain boundaries.
         let mut grouping_steps = steps
             .iter()
             .map(|step| match step {
@@ -442,6 +455,7 @@ impl CpuRenderer {
                             surfaces,
                             options,
                             edition,
+                            retained_shared,
                             observe_particle_group,
                         )?;
                         let image = value.image.ok_or_else(|| RenderError::InvalidGraph {
@@ -471,7 +485,9 @@ impl CpuRenderer {
                     .keys()
                     .any(|name| is_particle_state_name(name))
                 {
-                    observe_particle_group(&execution.shared);
+                    // `retained_shared` already holds every earlier owner, so
+                    // its length is the true number of live retained owners.
+                    observe_particle_group(&execution.shared, retained_shared.len());
                 }
                 bundle = execution.bundle;
                 chain_accum = execution.chain_accum;
@@ -2747,8 +2763,9 @@ mod cache_tests {
         let original = Surface::new(2, 2).unwrap();
         let original_allocation = original.data().as_ptr() as usize;
         let shared = BTreeMap::from([("global_xyz".to_owned(), original)]);
-        let trace = trace_particle_group(&shared);
+        let trace = trace_particle_group(&shared, 1);
 
+        assert_eq!(trace.prior_retained, 1);
         assert_eq!(
             trace.original_allocations["global_xyz"], original_allocation,
             "trace identity must be captured from the source allocation"
@@ -3217,6 +3234,7 @@ render(o0)
         };
         let mut renderer = CpuRenderer::new().unwrap();
         let mut surfaces = BTreeMap::new();
+        let mut retained_shared = Vec::new();
         let mut chain_bundles = Vec::new();
         for chain in &plan.chains {
             chain_bundles.push(
@@ -3226,7 +3244,8 @@ render(o0)
                         &mut surfaces,
                         &options,
                         edition.as_deref(),
-                        &mut |_| {},
+                        &mut retained_shared,
+                        &mut |_, _| {},
                     )
                     .unwrap(),
             );
@@ -3359,7 +3378,38 @@ render(o0)
         let repeated = run(2);
         assert_eq!(first.particle_groups.len(), 2);
         assert_eq!(changed.particle_groups.len(), 2);
+        // The plan retains every owner's shared state until it finishes, so the
+        // reported live counts must be exactly 0 then 1, in that order: any
+        // other sequence means either an owner was freed early (0, 0) or an
+        // extra owner existed (0, 1, 2, ...). Addresses captured at different
+        // times prove nothing here: a freed block is routinely recycled.
+        let live_counts = first
+            .particle_groups
+            .iter()
+            .map(|group| group.prior_retained)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            live_counts,
+            [0, 1],
+            "each owner must report exactly one earlier owner still live"
+        );
+        // `prior_retained` is only meaningful if the earlier owner's state is
+        // still owned: both groups must expose the same set of state names.
+        for group in &first.particle_groups {
+            let mut names = group.resources.keys().cloned().collect::<Vec<_>>();
+            names.sort();
+            assert_eq!(
+                names,
+                ["global_rgba", "global_vel", "global_xyz"]
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>(),
+                "every retained owner must hold the full particle state set"
+            );
+        }
 
+        // Both owners' state exists at once inside `first`, so their captured
+        // source allocations are a genuine, simultaneous identity check.
         for name in ["global_xyz", "global_vel", "global_rgba"] {
             let a = &first.particle_groups[0].resources[name];
             let b = &first.particle_groups[1].resources[name];
@@ -3367,11 +3417,6 @@ render(o0)
                 first.particle_groups[0].original_allocations[name],
                 first.particle_groups[1].original_allocations[name],
                 "{name}: labelled owners must not share one state buffer"
-            );
-            assert_ne!(
-                first.particle_groups[0].original_allocations[name],
-                changed.particle_groups[0].original_allocations[name],
-                "{name}: each render gets its own emitter_a buffer"
             );
             // Owner a is untouched by owner b's seed, and both repeat exactly.
             assert_eq!(
