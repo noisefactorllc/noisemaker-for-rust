@@ -3641,3 +3641,265 @@ mod multiline_chains_2x_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod expression_precedence_2x_tests {
+    use super::super::{DslChainElement, DslValue, ScalarExpression, parse_dsl, tokenize_dsl};
+
+    // A `let` value goes through the value grammar (`parse_value_expression`).
+    fn program(expression: &str) -> String {
+        format!("search synth\nlet x = {expression}\nnoise(scaleX: x).write(o0)\nrender(o0)\n")
+    }
+
+    // Arrow form: `() => expr` is the only value that reaches the scalar
+    // expression grammar, so it is where the state expression rules show.
+    fn arrow(expression: &str) -> String {
+        format!("search synth\nnoise(scaleX: () => {expression}).write(o0)\nrender(o0)\n")
+    }
+
+    // The body of a bare call on line 2, for reading its arguments.
+    fn call(argument: &str) -> String {
+        format!("search synth\nnoise({argument}).write(o0)\nrender(o0)\n")
+    }
+
+    fn lexemes(source: &str) -> Vec<String> {
+        tokenize_dsl(source, "precedence.dsl")
+            .expect("source tokenizes")
+            .iter()
+            .filter(|token| token.kind != super::super::TokenKind::Eof)
+            .map(|token| token.lexeme.clone())
+            .collect()
+    }
+
+    fn arrow_shape(expression: &str) -> String {
+        let args = first_call_args(&arrow(expression));
+        match &args[0] {
+            DslValue::Function(inner) => scalar_shape(inner),
+            other => panic!("expected an arrow function value, got {other:?}"),
+        }
+    }
+
+    fn scalar_shape(expression: &ScalarExpression) -> String {
+        match expression {
+            ScalarExpression::Bool(flag) => format!("{flag}"),
+            ScalarExpression::Number(number) => format!("{number}"),
+            ScalarExpression::State(name) => name.clone(),
+            ScalarExpression::Unary(operator, argument) => {
+                format!("({}{})", operator, scalar_shape(argument))
+            }
+            ScalarExpression::Binary(operator, left, right) => {
+                format!(
+                    "({} {operator} {})",
+                    scalar_shape(left),
+                    scalar_shape(right)
+                )
+            }
+            ScalarExpression::Math(name, args) => format!("Math.{name}({})", args.len()),
+        }
+    }
+
+    // The parser keeps no grouping node, so the tree shape is the observation:
+    // a parenthesized operand appears as the nested node on that side, and a
+    // group that wraps nothing but an atom collapses to that atom.
+    fn shape(value: &DslValue) -> String {
+        match value {
+            DslValue::Number(number) => format!("{number}"),
+            DslValue::Bool(flag) => format!("{flag}"),
+            DslValue::Identifier { name, .. } => name.clone(),
+            DslValue::Unary {
+                operator, argument, ..
+            } => format!("({}{})", operator, shape(argument)),
+            DslValue::Binary {
+                operator,
+                left,
+                right,
+                ..
+            } => format!("({} {operator} {})", shape(left), shape(right)),
+            other => panic!("unexpected value shape: {other:?}"),
+        }
+    }
+
+    fn bound(expression: &str) -> String {
+        let parsed = parse_dsl(&program(expression), "precedence.dsl").expect("value parses");
+        shape(&parsed.bindings[0].value)
+    }
+
+    // Value of the expression handed to `noise` positionally.
+    fn argument(expression: &str) -> String {
+        shape(&first_call_args(&call(expression))[0])
+    }
+
+    fn first_call_args(body: &str) -> Vec<DslValue> {
+        let parsed = parse_dsl(body, "precedence.dsl").expect("calls parse");
+        match &parsed.chains[0].calls[0] {
+            DslChainElement::Call(call) => call.args.iter().map(|arg| arg.value.clone()).collect(),
+            other => panic!("unexpected chain element: {other:?}"),
+        }
+    }
+
+    // Every argument of a nested call, as its own shape, so an inner list that
+    // was wrongly flattened into the outer one changes the result.
+    fn nested_call_shapes(expression: &str) -> (String, Vec<String>) {
+        let args = first_call_args(&call(expression));
+        let DslValue::Call(inner) = &args[0] else {
+            panic!("expected a nested call value, got {:?}", args[0]);
+        };
+        (
+            inner.name.clone(),
+            inner
+                .args
+                .iter()
+                .map(|argument| shape(&argument.value))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn expression_precedence_2x_multiplication_binds_tighter_than_addition() {
+        assert_eq!(bound("1 + 2 * 3"), "(1 + (2 * 3))");
+        assert_eq!(bound("1 * 2 + 3"), "((1 * 2) + 3)");
+        assert_eq!(bound("1 + 2 / 3 - 4"), "((1 + (2 / 3)) - 4)");
+        // Equal precedence stays left associative.
+        assert_eq!(bound("1 - 2 - 3"), "((1 - 2) - 3)");
+        assert_eq!(bound("8 / 4 * 2"), "((8 / 4) * 2)");
+        assert_eq!(bound("2 * 3 * 4"), "((2 * 3) * 4)");
+        // An identifier operand ranks like a number, on both sides.
+        assert_eq!(bound("x + 1 * 2"), "(x + (1 * 2))");
+        assert_eq!(bound("x * 2 + 1"), "((x * 2) + 1)");
+        assert_eq!(bound("1 + 2 * 3 - 4 / 2"), "((1 + (2 * 3)) - (4 / 2))");
+        assert_eq!(bound("-1 + 2 * -3"), "((-1) + (2 * (-3)))");
+        // The same ladder holds for a call argument as for a `let` value.
+        assert_eq!(argument("1 + 2 * 3"), "(1 + (2 * 3))");
+        assert_eq!(argument("1 * 2 + 3"), "((1 * 2) + 3)");
+    }
+
+    #[test]
+    fn expression_precedence_2x_chained_unary_operators_nest_inward() {
+        assert_eq!(bound("--1"), "(-(-1))");
+        assert_eq!(bound("-+1"), "(-(+1))");
+        assert_eq!(bound("+-1"), "(+(-1))");
+        assert_eq!(bound("---1"), "(-(-(-1)))");
+        // A unary sign belongs to its operand, not to the surrounding product.
+        assert_eq!(bound("-1 * 2"), "((-1) * 2)");
+        assert_eq!(bound("2 * -1"), "(2 * (-1))");
+        assert_eq!(bound("--1 + 2"), "((-(-1)) + 2)");
+        // Chained unary on an identifier operand.
+        assert_eq!(bound("-x"), "(-x)");
+        assert_eq!(bound("--x"), "(-(-x))");
+        assert_eq!(bound("-+x"), "(-(+x))");
+        assert_eq!(bound("-(-x)"), "(-(-x))");
+        assert_eq!(bound("--x * 3"), "((-(-x)) * 3)");
+        assert_eq!(bound("-x * 3"), "((-x) * 3)");
+        // The sign applies to the grouped operand, not to the first atom of it.
+        assert_eq!(bound("-(1 + 2) * 3"), "((-(1 + 2)) * 3)");
+    }
+
+    #[test]
+    fn expression_precedence_2x_parentheses_regroup_values_and_call_arguments() {
+        assert_eq!(bound("(1 + 2) * 3"), "((1 + 2) * 3)");
+        assert_eq!(bound("1 * (2 + 3)"), "(1 * (2 + 3))");
+        // Redundant nesting collapses to the same tree.
+        assert_eq!(bound("((1 + 2)) * 3"), "((1 + 2) * 3)");
+        assert_eq!(bound("((1 + 2) * (3 - 4))"), "((1 + 2) * (3 - 4))");
+        // An empty group and a group around a name reduce to the atom itself.
+        assert_eq!(bound("((x))"), "x");
+        assert_eq!(bound("(1) + 2"), "(1 + 2)");
+        // The grouping holds the same way inside call arguments.
+        let args = first_call_args(&call("scaleX: (1 + 2) * 3, seed: 2 * (3 + 4)"));
+        assert_eq!(shape(&args[0]), "((1 + 2) * 3)");
+        assert_eq!(shape(&args[1]), "(2 * (3 + 4))");
+        // An argument keeps chained unaries inside its own parentheses.
+        let args = first_call_args(&call("scaleX: -(-1), seed: --2"));
+        assert_eq!(shape(&args[0]), "(-(-1))");
+        assert_eq!(shape(&args[1]), "(-(-2))");
+        // Nested groups in both operands of one product, and deeper nesting.
+        let args = first_call_args(&call("scaleX: (1 + 2) * (3 - 4), seed: ((1 + 2) * 3) / -4"));
+        assert_eq!(shape(&args[0]), "((1 + 2) * (3 - 4))");
+        assert_eq!(shape(&args[1]), "(((1 + 2) * 3) / (-4))");
+    }
+
+    // A call nested as an argument keeps its own list: the inner group and the
+    // inner unaries are not flattened, and the inner name is not the outer one.
+    #[test]
+    fn expression_precedence_2x_nested_call_arguments_keep_their_own_grouping() {
+        let (name, shapes) = nested_call_shapes("scaleX: pick(1, (2 + 3) * 4, --5)");
+        assert_eq!(name, "pick");
+        assert_eq!(shapes, ["1", "((2 + 3) * 4)", "(-(-5))"]);
+        // A group that only wraps one atom collapses without losing the atom.
+        let (name, shapes) = nested_call_shapes("scaleX: pick(1, (2), 3)");
+        assert_eq!(name, "pick");
+        assert_eq!(shapes, ["1", "2", "3"]);
+        let args = first_call_args(&call("scaleX: pick(1, (2), 3)"));
+        let DslValue::Call(inner) = &args[0] else {
+            panic!("expected a nested call, got {:?}", args[0]);
+        };
+        assert_eq!(inner.args.len(), 3);
+    }
+
+    #[test]
+    fn expression_precedence_2x_arrow_scalar_expressions_follow_the_same_ranks() {
+        // The `() => expr` value reaches the state-expression grammar, which
+        // carries the same precedence ladder over state names like `time`.
+        assert_eq!(arrow_shape("time + 1"), "(time + 1)");
+        assert_eq!(arrow_shape("time * 2 + 1"), "((time * 2) + 1)");
+        assert_eq!(arrow_shape("1 - 2 - 3"), "((1 - 2) - 3)");
+        assert_eq!(arrow_shape("8 / 4 / 2"), "((8 / 4) / 2)");
+        assert_eq!(arrow_shape("time < 2 * 3"), "(time < (2 * 3))");
+        assert_eq!(arrow_shape("2 * 3 < time"), "((2 * 3) < time)");
+        assert_eq!(arrow_shape("-time"), "(-time)");
+        assert_eq!(arrow_shape("--time"), "(-(-time))");
+        assert_eq!(arrow_shape("-+time"), "(-(+time))");
+        assert_eq!(arrow_shape("-time * 2"), "((-time) * 2)");
+        assert_eq!(arrow_shape("(time + 1) * 2"), "((time + 1) * 2)");
+        assert_eq!(arrow_shape("2 * (time + 1)"), "(2 * (time + 1))");
+        assert_eq!(arrow_shape("(time)"), "time");
+        // `%` is with the product and `<` is the lowest rank there.
+        assert_eq!(arrow_shape("time % 3 + 1"), "((time % 3) + 1)");
+        assert_eq!(arrow_shape("1 + time % 3"), "(1 + (time % 3))");
+        assert_eq!(arrow_shape("time + 1 < 4 * 2"), "((time + 1) < (4 * 2))");
+        assert_eq!(arrow_shape("8 > time % 3"), "(8 > (time % 3))");
+        // A group can carry a whole comparison under a unary sign.
+        assert_eq!(arrow_shape("-(time < 2)"), "(-(time < 2))");
+    }
+
+    // `true`/`false` are atoms, and the 2.x lexer has no `!` and no `&&`, so
+    // both are refused at the character rather than parsed as a logical node.
+    #[test]
+    fn expression_precedence_2x_boolean_values_are_atoms_and_bang_is_not_a_token() {
+        assert_eq!(bound("true"), "true");
+        assert_eq!(bound("false"), "false");
+        assert_eq!(lexemes("true"), ["true"]);
+        assert_eq!(lexemes("false"), ["false"]);
+        // `&&` is two `&` characters, and `&` is not in the operator set
+        // (`+-*/%<>`), so the first one is the located error.
+        for (source, column) in [("!true", 9), ("true && false", 14)] {
+            let error = parse_dsl(&program(source), "precedence.dsl")
+                .expect_err("no logical operator in the value grammar");
+            assert_eq!((error.line, error.column), (2, column), "{source}: {error}");
+            assert!(
+                error.message.contains("Unexpected character"),
+                "{source}: {error}"
+            );
+        }
+        // `!` is not a token at all, so tokenizing alone already refuses it.
+        let error = tokenize_dsl("!true", "precedence.dsl").expect_err("no bang token");
+        assert_eq!((error.line, error.column), (1, 1), "{error}");
+        assert!(
+            error.message.contains("Unexpected character") && error.message.contains('!'),
+            "{error}"
+        );
+    }
+
+    // `%` is one operator token like `+ - * / <`, so the lexer splits it out
+    // even where a surrounding grammar would not use it. Its rank is asserted
+    // only through the state grammar above, which is where it is admitted.
+    #[test]
+    fn expression_precedence_2x_percent_lexes_as_one_operator_token() {
+        assert_eq!(lexemes("7 % 3"), ["7", "%", "3"]);
+        assert_eq!(lexemes("time % 3 + 1"), ["time", "%", "3", "+", "1"]);
+        assert_eq!(
+            lexemes("1 + 2 * 3 - 4 / 5"),
+            ["1", "+", "2", "*", "3", "-", "4", "/", "5"]
+        );
+    }
+}
