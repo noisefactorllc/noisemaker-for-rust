@@ -2459,3 +2459,209 @@ mod keyword_bool_null_2x_tests {
         );
     }
 }
+
+/// Numeric literal boundaries against the canonical noisemaker 2.x lexer
+/// (`noisemaker-2.x shaders/src/lang/lexer.js`). The dot belongs to a literal
+/// only when a digit follows it, and there is no exponent, hex or underscore
+/// grammar: those spellings split into a number and the following token.
+#[cfg(test)]
+mod numeric_literal_boundaries_2x_tests {
+    use super::{TokenKind, tokenize_dsl};
+
+    // Kind, lexeme, numeric value (when any), line and column for every token,
+    // so the split of a literal is asserted exactly and nothing is ignored.
+    fn scanned(source: &str) -> Vec<(TokenKind, String, Option<f64>, usize, usize)> {
+        tokenize_dsl(source, "<test>")
+            .expect("source tokenizes")
+            .into_iter()
+            .map(|token| {
+                (
+                    token.kind,
+                    token.lexeme,
+                    token.number_value,
+                    token.line,
+                    token.column,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn numeric_literal_boundaries_2x_plain_and_leading_zero_spellings() {
+        // Integers, decimals and leading zeros are one NUMBER whose value is
+        // the parsed f64; the lexeme keeps the spelling and there is no octal
+        // or hex reading.
+        for (source, lexeme, value) in [
+            ("0", "0", 0.0),
+            ("42", "42", 42.0),
+            ("00", "00", 0.0),
+            ("007", "007", 7.0),
+            ("3.14", "3.14", 3.14),
+        ] {
+            assert_eq!(
+                scanned(source),
+                vec![
+                    (TokenKind::Number, lexeme.to_string(), Some(value), 1, 1),
+                    (TokenKind::Eof, String::new(), None, 1, lexeme.len() + 1),
+                ],
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_literal_boundaries_2x_leading_dot_is_one_number() {
+        // A leading dot with a digit after it opens the literal, so `.5` is a
+        // single NUMBER, not a dot and a number.
+        assert_eq!(
+            scanned(".5"),
+            vec![
+                (TokenKind::Number, ".5".to_string(), Some(0.5), 1, 1),
+                (TokenKind::Eof, String::new(), None, 1, 3),
+            ]
+        );
+        assert_eq!(
+            scanned(".75"),
+            vec![
+                (TokenKind::Number, ".75".to_string(), Some(0.75), 1, 1),
+                (TokenKind::Eof, String::new(), None, 1, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn numeric_literal_boundaries_2x_trailing_dot_never_joins_the_number() {
+        // The dot is only a fraction when a digit follows it, so `12.` is the
+        // NUMBER 12 and then the DOT, at end of input and before `)`.
+        assert_eq!(
+            scanned("12."),
+            vec![
+                (TokenKind::Number, "12".to_string(), Some(12.0), 1, 1),
+                (TokenKind::Punctuation, ".".to_string(), None, 1, 3),
+                (TokenKind::Eof, String::new(), None, 1, 4),
+            ]
+        );
+        assert_eq!(
+            scanned("12.)"),
+            vec![
+                (TokenKind::Number, "12".to_string(), Some(12.0), 1, 1),
+                (TokenKind::Punctuation, ".".to_string(), None, 1, 3),
+                (TokenKind::Punctuation, ")".to_string(), None, 1, 4),
+                (TokenKind::Eof, String::new(), None, 1, 5),
+            ]
+        );
+        // A zero integer part behaves the same way.
+        assert_eq!(
+            scanned("0."),
+            vec![
+                (TokenKind::Number, "0".to_string(), Some(0.0), 1, 1),
+                (TokenKind::Punctuation, ".".to_string(), None, 1, 2),
+                (TokenKind::Eof, String::new(), None, 1, 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn numeric_literal_boundaries_2x_multi_dot_splits_into_two_numbers() {
+        // `1.2.3` is NUMBER 1.2 then NUMBER .3: the second dot opens a fresh
+        // literal, so no truncated number and no NaN.
+        assert_eq!(
+            scanned("1.2.3"),
+            vec![
+                (TokenKind::Number, "1.2".to_string(), Some(1.2), 1, 1),
+                (TokenKind::Number, ".3".to_string(), Some(0.3), 1, 4),
+                (TokenKind::Eof, String::new(), None, 1, 6),
+            ]
+        );
+        // Only the last dot is stranded when no digit follows it.
+        assert_eq!(
+            scanned("1.2.3."),
+            vec![
+                (TokenKind::Number, "1.2".to_string(), Some(1.2), 1, 1),
+                (TokenKind::Number, ".3".to_string(), Some(0.3), 1, 4),
+                (TokenKind::Punctuation, ".".to_string(), None, 1, 6),
+                (TokenKind::Eof, String::new(), None, 1, 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn numeric_literal_boundaries_2x_no_exponent_hex_or_underscore_grammar() {
+        // An exponent letter is an identifier start, not part of the number.
+        assert_eq!(
+            scanned("1e5"),
+            vec![
+                (TokenKind::Number, "1".to_string(), Some(1.0), 1, 1),
+                (TokenKind::Identifier, "e5".to_string(), None, 1, 2),
+                (TokenKind::Eof, String::new(), None, 1, 4),
+            ]
+        );
+        // A signed exponent keeps the sign as its own operator token.
+        assert_eq!(
+            scanned("1E-3"),
+            vec![
+                (TokenKind::Number, "1".to_string(), Some(1.0), 1, 1),
+                (TokenKind::Identifier, "E".to_string(), None, 1, 2),
+                (TokenKind::Operator, "-".to_string(), None, 1, 3),
+                (TokenKind::Number, "3".to_string(), Some(3.0), 1, 4),
+                (TokenKind::Eof, String::new(), None, 1, 5),
+            ]
+        );
+        // Hex has no grammar either: `0x10` is NUMBER 0 then IDENT x10.
+        assert_eq!(
+            scanned("0x10"),
+            vec![
+                (TokenKind::Number, "0".to_string(), Some(0.0), 1, 1),
+                (TokenKind::Identifier, "x10".to_string(), None, 1, 2),
+                (TokenKind::Eof, String::new(), None, 1, 5),
+            ]
+        );
+        // A digit separator is an identifier start, so the number stops first.
+        assert_eq!(
+            scanned("1_000"),
+            vec![
+                (TokenKind::Number, "1".to_string(), Some(1.0), 1, 1),
+                (TokenKind::Identifier, "_000".to_string(), None, 1, 2),
+                (TokenKind::Eof, String::new(), None, 1, 6),
+            ]
+        );
+    }
+
+    #[test]
+    fn numeric_literal_boundaries_2x_call_argument_context() {
+        // In real call arguments `.5` stays one NUMBER and `12.` is NUMBER 12
+        // plus DOT, which is what the parser sees for a chain-able argument.
+        assert_eq!(
+            scanned("noise(scale: .5, octaves: 12.)"),
+            vec![
+                (TokenKind::Identifier, "noise".to_string(), None, 1, 1),
+                (TokenKind::Punctuation, "(".to_string(), None, 1, 6),
+                (TokenKind::Identifier, "scale".to_string(), None, 1, 7),
+                (TokenKind::Punctuation, ":".to_string(), None, 1, 12),
+                (TokenKind::Number, ".5".to_string(), Some(0.5), 1, 14),
+                (TokenKind::Punctuation, ",".to_string(), None, 1, 16),
+                (TokenKind::Identifier, "octaves".to_string(), None, 1, 18),
+                (TokenKind::Punctuation, ":".to_string(), None, 1, 25),
+                (TokenKind::Number, "12".to_string(), Some(12.0), 1, 27),
+                (TokenKind::Punctuation, ".".to_string(), None, 1, 29),
+                (TokenKind::Punctuation, ")".to_string(), None, 1, 30),
+                (TokenKind::Eof, String::new(), None, 1, 31),
+            ]
+        );
+        // A trailing dot inside a nested call argument splits the same way, and
+        // the columns after it are unchanged.
+        assert_eq!(
+            scanned("noise(seed: 1.2.3)"),
+            vec![
+                (TokenKind::Identifier, "noise".to_string(), None, 1, 1),
+                (TokenKind::Punctuation, "(".to_string(), None, 1, 6),
+                (TokenKind::Identifier, "seed".to_string(), None, 1, 7),
+                (TokenKind::Punctuation, ":".to_string(), None, 1, 11),
+                (TokenKind::Number, "1.2".to_string(), Some(1.2), 1, 13),
+                (TokenKind::Number, ".3".to_string(), Some(0.3), 1, 16),
+                (TokenKind::Punctuation, ")".to_string(), None, 1, 18),
+                (TokenKind::Eof, String::new(), None, 1, 19),
+            ]
+        );
+    }
+}
