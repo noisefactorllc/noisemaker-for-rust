@@ -8,6 +8,9 @@ mod error;
 #[path = "fog_camera_scene_tests.rs"]
 mod fog_camera_scene_tests;
 #[cfg(test)]
+#[path = "header_directives_2x_tests.rs"]
+mod header_directives_2x_tests;
+#[cfg(test)]
 #[path = "object_literal_2x_tests.rs"]
 mod object_literal_2x_tests;
 mod parse;
