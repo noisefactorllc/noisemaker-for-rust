@@ -27,6 +27,9 @@ mod fog_camera_scene_tests;
 #[path = "header_directives_2x_tests.rs"]
 mod header_directives_2x_tests;
 #[cfg(test)]
+#[path = "hex_vec_literals_2x_tests.rs"]
+mod hex_vec_literals_2x_tests;
+#[cfg(test)]
 #[path = "migration_directive_2x_tests.rs"]
 mod migration_directive_2x_tests;
 #[cfg(test)]

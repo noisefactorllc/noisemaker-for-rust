@@ -1284,6 +1284,12 @@ impl Parser {
                         if !self.take_if(&[","]) {
                             break;
                         }
+                        // 2.x allows a trailing comma here too: `vec3(1, 2, 3,)`
+                        // ends the list on the comma, so the ')' after it is not
+                        // a value slot and adds no component.
+                        if self.check(")") {
+                            break;
+                        }
                     }
                 }
                 self.consume(")", "Expected \")\"")?;
