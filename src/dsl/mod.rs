@@ -67,6 +67,9 @@ mod tokenize;
 mod unary_nested_2x_tests;
 mod unparse;
 #[cfg(test)]
+#[path = "unparse_roundtrip_2x_tests.rs"]
+mod unparse_roundtrip_2x_tests;
+#[cfg(test)]
 #[path = "unparse_tests.rs"]
 mod unparse_tests;
 #[cfg(test)]
