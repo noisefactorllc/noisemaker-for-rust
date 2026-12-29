@@ -62,7 +62,9 @@ fn bilinear_clamps_to_edge_texels() {
 fn samplers_map_non_finite_uvs_to_stable_clamped_edges() {
     let surface = corners();
 
-    assert_eq!(sample_nearest(&surface, f32::NAN, f32::NAN), BOTTOM_LEFT);
+    // The pinned capture records NaN u/v selecting the last texel of each axis
+    // (special41x3: 2143289344 -> column 40, row 2), so NaN is not clamped low.
+    assert_eq!(sample_nearest(&surface, f32::NAN, f32::NAN), TOP_RIGHT);
     assert_eq!(
         sample_nearest(&surface, f32::INFINITY, f32::INFINITY),
         TOP_RIGHT
@@ -80,6 +82,74 @@ fn samplers_map_non_finite_uvs_to_stable_clamped_edges() {
         sample_bilinear(&surface, f32::NEG_INFINITY, f32::NEG_INFINITY),
         BOTTOM_LEFT
     );
+}
+
+fn column_fixture(size: u32) -> Surface {
+    let pixels = (0..size)
+        .flat_map(|x| [x as f32, 0.0, 0.0, 1.0])
+        .collect::<Vec<f32>>();
+    Surface::from_f32(size, 1, pixels).unwrap()
+}
+
+/// The pinned M4 capture records the column WebGL2 NEAREST CLAMP_TO_EDGE
+/// selects for each u. `sample_nearest` is the CPU stand-in for that texture
+/// lookup, so it must agree at every recorded boundary, including the ones
+/// where the texel product rounds up to the next integer in binary32.
+#[test]
+fn nearest_matches_every_pinned_gpu_texel_boundary() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/cpu-sync/nearest-texel-m4.json")).unwrap();
+    let boundaries = fixture["boundaries"].as_array().unwrap();
+    assert_eq!(boundaries.len(), 62);
+
+    let mut surfaces = std::collections::BTreeMap::new();
+    for case in boundaries {
+        let size = case[0].as_u64().unwrap() as u32;
+        let u = f32::from_bits(case[1].as_u64().unwrap() as u32);
+        let expected = case[2].as_u64().unwrap() as f32;
+        let surface = surfaces.entry(size).or_insert_with(|| column_fixture(size));
+        assert_eq!(sample_nearest(surface, u, 0.5)[0], expected, "{case}");
+    }
+}
+
+/// Clamp-only is the whole contract: no u outside [0, 1] may wrap or mirror.
+#[test]
+fn nearest_and_bilinear_never_wrap_or_mirror_outside_the_unit_range() {
+    let surface = column_fixture(41);
+    let last = 40.0;
+
+    for &u in &[-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0] {
+        let nearest = sample_nearest(&surface, u, 0.5)[0];
+        let bilinear = sample_bilinear(&surface, u, 0.5)[0];
+        assert!((0.0..=last).contains(&nearest), "u={u} nearest={nearest}");
+        assert!(
+            (0.0..=last).contains(&bilinear),
+            "u={u} bilinear={bilinear}"
+        );
+    }
+    // A mirror would fold u=-0.25 onto column 10 and u=1.25 onto column 30.
+    assert_eq!(sample_nearest(&surface, -0.25, 0.5)[0], 0.0);
+    assert_eq!(sample_nearest(&surface, 1.25, 0.5)[0], last);
+    assert_eq!(sample_bilinear(&surface, -0.25, 0.5)[0], 0.0);
+    assert_eq!(sample_bilinear(&surface, 1.25, 0.5)[0], last);
+}
+
+/// Bilinear reduces to the nearest texel at texel centers within binary32
+/// rounding, including both end columns, where the half-texel offset clamps
+/// instead of wrapping.
+#[test]
+fn bilinear_reduces_to_nearest_at_texel_centers() {
+    let surface = column_fixture(41);
+    for column in 0..41 {
+        let u = (column as f32 + 0.5) / 41.0;
+        let sampled = sample_bilinear(&surface, u, 0.5)[0];
+        assert!(
+            (sampled - column as f32).abs() < 1e-4,
+            "u={u} sampled={sampled} column={column}"
+        );
+    }
+    assert_eq!(sample_bilinear(&surface, 0.0, 0.5)[0], 0.0);
+    assert_eq!(sample_bilinear(&surface, 1.0, 0.5)[0], 40.0);
 }
 
 #[test]

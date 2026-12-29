@@ -3,12 +3,10 @@ use crate::Surface;
 /// Sample a top-down surface with nearest filtering in GLSL bottom-left UV coordinates.
 #[must_use]
 pub fn sample_nearest(surface: &Surface, u: f32, v: f32) -> [f32; 4] {
-    let width = surface.width() as usize;
-    let height = surface.height() as usize;
-    let x = nearest_index(u, width);
-    let shader_y = nearest_index(v, height);
-    let storage_y = height - 1 - shader_y;
-    read_pixel(surface, x, storage_y)
+    // Share the binary32 texel product with `sample_nearest_texel`: forming the
+    // product in f64 and truncating there selects the previous texel whenever
+    // u * width rounds up to the next integer in binary32.
+    sample_nearest_texel(surface, f64::from(u), f64::from(v))
 }
 
 pub(crate) fn sample_nearest_texel(surface: &Surface, u: f64, v: f64) -> [f32; 4] {
@@ -60,17 +58,6 @@ pub fn sample_bilinear(surface: &Surface, u: f32, v: f32) -> [f32; 4] {
         output[channel] = (lower + (upper - lower) * ty) as f32;
     }
     output
-}
-
-fn nearest_index(coordinate: f32, size: usize) -> usize {
-    let scaled = (f64::from(coordinate) * size as f64).floor();
-    if scaled.is_nan() || scaled <= 0.0 {
-        0
-    } else if scaled >= (size - 1) as f64 {
-        size - 1
-    } else {
-        scaled as usize
-    }
 }
 
 fn clamp_coordinate(coordinate: f64, size: usize) -> f64 {

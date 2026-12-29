@@ -1,7 +1,24 @@
-use noisemaker_cpu::{CpuRenderer, RenderOptions};
+use noisemaker_cpu::{CpuRenderer, RenderOptions, Surface};
 use sha2::{Digest, Sha256};
 
 // RGBA8 goldens from the CPU authority at 5e93c23c6cd8c2b3f777bedc40142798be185ba8.
+
+fn render_surface(source: &str, width: u32, height: u32) -> Surface {
+    CpuRenderer::new()
+        .unwrap()
+        .render(
+            source,
+            &RenderOptions {
+                width,
+                height,
+                time: 0.25,
+                seed: 1,
+                ..RenderOptions::default()
+            },
+        )
+        .unwrap()
+        .surface
+}
 
 #[test]
 fn fractal_precision_case_1() {
@@ -280,4 +297,35 @@ fn fractal_precision_case_12() {
         "5af302190e284252afe453372db1480e09d319e56464d321059fff845aa98336",
         "{source}"
     );
+}
+
+/// Rendering the same fractal input twice must return bit-identical RGBA8, so
+/// the goldens above pin a deterministic path rather than a lucky run.
+#[test]
+fn fractal_golden_render_is_bit_stable_across_runs() {
+    let source = "search classicNoisedeck; fractal(mode: 1, bgAlpha: 37, cutoff: 10).write(o0)";
+    let first = render_surface(source, 64, 48).to_rgba8();
+    let second = render_surface(source, 64, 48).to_rgba8();
+    assert_eq!(first, second, "{source}");
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&first)),
+        "41814d5b3e4af2843d502c2ec4e55dee8af4db814134871e2dc58e1297220a71"
+    );
+}
+
+/// Deep zoom and a tiny zoom must stay finite once quantized for display: the
+/// fractal loop may leave binary32 range in intermediates, but the emitted
+/// surface must not carry NaN or infinities into the framebuffer conversion.
+#[test]
+fn fractal_extreme_zoom_stays_finite_after_quantization() {
+    for source in [
+        "search classicNoisedeck; fractal(mode: 1, zoomAmt: 100000000, centerX: 100000, centerY: -100000, iterations: 200).write(o0)",
+        "search classicNoisedeck; fractal(mode: 1, zoomAmt: 0.000001, iterations: 1).write(o0)",
+    ] {
+        let mut surface = render_surface(source, 64, 48);
+        let raw_nonfinite = surface.data().iter().filter(|v| !v.is_finite()).count();
+        assert_eq!(raw_nonfinite, 0, "{source}");
+        noisemaker_cpu::quantize_texture(&mut surface, noisemaker_cpu::TextureFormat::Rgba8);
+        assert_eq!(surface.to_rgba8().len(), 64 * 48 * 4, "{source}");
+    }
 }
