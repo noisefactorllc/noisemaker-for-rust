@@ -3418,3 +3418,220 @@ mod call_args_2x_tests {
         assert_eq!((continued.line, continued.column), (2, 33), "{continued}");
     }
 }
+
+// Canonical 2.x chain continuation: a call chain broken before its dot
+// (`noise()\n  .blur()`), after its dot (`noise().\n  blur()`), or inside an
+// argument list is one statement and compiles to exactly the steps of the
+// single-line spelling. `//` and `/* */` comments between links and CRLF line
+// endings are trivia, not statement boundaries.
+#[cfg(test)]
+mod multiline_chains_2x_tests {
+    use super::super::{RenderPlan, RenderStep, compile_dsl, parse_dsl, unparse_dsl};
+
+    // The reference spelling every continuation is compared against.
+    const ONE_LINE: &str = "noise(seed: 3, octaves: 2).blur().write(o0)";
+
+    fn program(body: &str) -> String {
+        format!("search synth, filter\nseed 3\n{body}\nrender(o0)\n")
+    }
+
+    fn crlf_program(body: &str) -> String {
+        format!("search synth, filter\r\nseed 3\r\n{body}\r\nrender(o0)\r\n")
+    }
+
+    // A chain's compiled steps as names only: source locations differ between
+    // spellings, the plan they compile to does not.
+    fn steps(plan: &RenderPlan) -> Vec<String> {
+        plan.chains
+            .iter()
+            .flat_map(|chain| chain.steps.iter())
+            .map(|step| match step {
+                RenderStep::Read { surface, .. } => format!("read {surface}"),
+                RenderStep::Effect {
+                    effect_id,
+                    explicit_params,
+                    element_id,
+                    ..
+                } => format!("effect {effect_id} {explicit_params:?} {element_id:?}"),
+                RenderStep::Write { surface, .. } => format!("write {surface}"),
+                RenderStep::Read3d {
+                    volume, geometry, ..
+                } => format!("read3d {volume} {geometry}"),
+                RenderStep::Write3d {
+                    volume, geometry, ..
+                } => format!("write3d {volume} {geometry}"),
+            })
+            .collect()
+    }
+
+    fn compile(source: &str) -> RenderPlan {
+        let plan =
+            compile_dsl(source, "chains.dsl").unwrap_or_else(|error| panic!("{source:?}: {error}"));
+        assert!(
+            plan.diagnostics.is_empty(),
+            "{source:?}: {:?}",
+            plan.diagnostics
+        );
+        plan
+    }
+
+    fn reprint(source: &str) -> String {
+        unparse_dsl(&parse_dsl(source, "chains.dsl").expect("the source parses"))
+    }
+
+    fn references() -> (RenderPlan, String) {
+        let source = program(ONE_LINE);
+        let plan = compile(&source);
+        let printed = reprint(&source);
+        (plan, printed)
+    }
+
+    fn assert_single_chain(source: &str) {
+        let (baseline, printed) = references();
+        let plan = compile(source);
+        assert_eq!(steps(&plan), steps(&baseline), "{source:?}");
+        assert_eq!(plan.chains.len(), 1, "{source:?}: one chain plan");
+        assert_eq!(plan.ast.chains.len(), 1, "{source:?}: one statement");
+        assert_eq!(plan.render_surface, baseline.render_surface, "{source:?}");
+        assert_eq!(reprint(source), printed, "{source:?}");
+        let lines: Vec<usize> = plan.ast.chains.iter().map(|chain| chain.loc.line).collect();
+        assert_eq!(
+            lines,
+            vec![3],
+            "{source:?}: the chain starts at its statement"
+        );
+    }
+
+    #[test]
+    fn multiline_chains_2x_leading_dot_chain_parses_like_one_line() {
+        for body in [
+            "noise(seed: 3, octaves: 2)\n  .blur()\n  .write(o0)",
+            // Indentation, tabs and blank lines between links are trivia.
+            "noise(seed: 3, octaves: 2)\n\t.blur()\n\t\t.write(o0)",
+            "noise(seed: 3, octaves: 2)\n\n  .blur()\n\n  .write(o0)",
+            // A dot and the name it prefixes may sit on different lines.
+            "noise(seed: 3, octaves: 2)\n  .\n  blur()\n  .\n  write(o0)",
+            "noise(seed: 3, octaves: 2)\n  .blur().write(o0)",
+        ] {
+            assert_single_chain(&program(body));
+        }
+    }
+
+    #[test]
+    fn multiline_chains_2x_trailing_dot_chain_parses_like_one_line() {
+        for body in [
+            "noise(seed: 3, octaves: 2).\n  blur().\n  write(o0)",
+            "noise(seed: 3, octaves: 2).\n\n  blur().\n  write(o0)",
+            "noise(seed: 3, octaves: 2).\n\tblur().\n\twrite(o0)",
+            "noise(seed: 3, octaves: 2).blur().\nwrite(o0)",
+            "noise(seed: 3, octaves: 2).\nblur().\nwrite(o0)",
+        ] {
+            assert_single_chain(&program(body));
+        }
+    }
+
+    #[test]
+    fn multiline_chains_2x_mixed_dot_placement_parses_like_one_line() {
+        for body in [
+            "noise(seed: 3, octaves: 2).\n  blur()\n  .write(o0)",
+            "noise(seed: 3, octaves: 2)\n  .blur().\n  write(o0)",
+        ] {
+            assert_single_chain(&program(body));
+        }
+    }
+
+    #[test]
+    fn multiline_chains_2x_comments_between_links_parse_like_one_line() {
+        for body in [
+            "noise(seed: 3, octaves: 2) // after the generator\n  .blur() // after blur\n  .write(o0)",
+            "noise(seed: 3, octaves: 2).// after the dot\n  blur().// after the dot\n  write(o0)",
+            "noise(seed: 3, octaves: 2)/* between */./* links */blur()/* more */.write(o0)",
+            "noise(seed: 3, octaves: 2) /* a\nb */\n  .blur() /* a\nb */\n  .write(o0)",
+            "noise(seed: 3, octaves: 2)\n// a comment line\n\n  .blur()\n/* c */\n  .write(o0)",
+        ] {
+            assert_single_chain(&program(body));
+        }
+    }
+
+    #[test]
+    fn multiline_chains_2x_multiline_argument_lists_parse_like_one_line() {
+        for body in [
+            "noise(\n  seed: 3,\n  octaves: 2\n)\n  .blur()\n  .write(o0)",
+            "noise(seed: 3\n, octaves: 2)\n  .blur()\n  .write(o0)",
+            "noise(seed: 3,\noctaves: 2).\n  blur().\n  write(\n    o0\n  )",
+            "noise(seed: /* three */ 3, octaves: 2)\n  .blur(\n  )\n  .write(o0)",
+            "noise(\n  seed: 3, // the seed\n  octaves: 2\n).\n  blur().\n  write(o0)",
+        ] {
+            assert_single_chain(&program(body));
+        }
+    }
+
+    #[test]
+    fn multiline_chains_2x_crlf_line_endings_parse_like_one_line() {
+        let (baseline, printed) = references();
+        for body in [
+            "noise(seed: 3, octaves: 2)\r\n  .blur()\r\n  .write(o0)",
+            "noise(seed: 3, octaves: 2).\r\n  blur().\r\n  write(o0)",
+            "noise(seed: 3, octaves: 2)\r\n  .blur() // after blur\r\n  .write(o0)",
+            "noise(seed: 3,\r\n octaves: 2)\r\n  .blur()\r\n  .write(o0)",
+            "noise(seed: 3, octaves: 2)/* a\r\nb */\r\n  .blur()\r\n  .write(o0)",
+        ] {
+            let source = crlf_program(body);
+            let plan = compile(&source);
+            assert_eq!(steps(&plan), steps(&baseline), "{body:?}");
+            assert_eq!(plan.chains.len(), 1, "{body:?}");
+            assert_eq!(plan.ast.chains.len(), 1, "{body:?}");
+            // CRLF is a line break, so the chain still starts on line 3 and
+            // reprints onto the canonical one-line spelling.
+            let lines: Vec<usize> = plan.ast.chains.iter().map(|chain| chain.loc.line).collect();
+            assert_eq!(lines, vec![3], "{body:?}");
+            assert_eq!(reprint(&source), printed, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn multiline_chains_2x_continuation_does_not_join_statements() {
+        // Two multiline chains stay two statements, each anchored at its own
+        // first line: a leading dot continues the chain above it, it never
+        // starts the next one.
+        let source = program(
+            "noise(seed: 3, octaves: 2)\n  .blur()\n  .write(o0)\nnoise(\n  seed: 3\n)\n  .write(o1)",
+        );
+        let plan = compile(&source);
+        assert_eq!(
+            steps(&plan),
+            vec![
+                "effect synth/noise [\"seed\", \"octaves\"] None",
+                "effect filter/blur [] None",
+                "write o0",
+                "effect synth/noise [\"seed\"] None",
+                "write o1",
+            ]
+        );
+        assert_eq!(plan.chains.len(), 2);
+        let lines: Vec<usize> = plan.ast.chains.iter().map(|chain| chain.loc.line).collect();
+        assert_eq!(lines, vec![3, 6]);
+
+        // A leading dot with no chain above it starts nothing.
+        let error = parse_dsl(&program(".blur()"), "chains.dsl").expect_err(".blur()");
+        assert_eq!(
+            (error.message.as_str(), error.line, error.column),
+            ("Expected effect or IO function name", 3, 1)
+        );
+        // A leading dot does not attach to a statement that is not a chain, so
+        // it is still a statement start: the dot on line 4 is its first token.
+        let error = parse_dsl(&program("let p = 1\n.blur()"), "chains.dsl").expect_err("let");
+        assert_eq!(
+            (error.message.as_str(), error.line, error.column),
+            ("Expected effect or IO function name", 4, 1)
+        );
+        // A continued chain still has to close with a write; the checker
+        // reports the chain at its first line, not at its last link.
+        let error =
+            compile_dsl(&program("noise(seed: 3)\n.blur()"), "chains.dsl").expect_err("no write");
+        assert_eq!(
+            (error.message.as_str(), error.line, error.column),
+            ("S006: Generator chain must end with write(oN)", 3, 1)
+        );
+    }
+}
