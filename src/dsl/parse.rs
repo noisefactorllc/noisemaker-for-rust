@@ -944,11 +944,16 @@ impl Parser {
                 if !self.take_if(&[","]) {
                     break;
                 }
-                // A comma must be followed by a value: `f(a,)` has none. Report it
-                // as a missing value instead of the argument-mode conflict below.
+                // 2.x allows a trailing comma: `f(2, 3,)` and `f(scale: 2,)` end
+                // the list on the comma, so the ')' after it is not a value slot.
                 if self.check(")") {
-                    let loc = self.tokens[self.current - 1].location();
-                    return Err(DslError::new("Expected DSL value", &loc));
+                    break;
+                }
+                // An unclosed list wants ')' after its last argument, so at end
+                // of input the missing ')' is reported at EOF instead of the
+                // comma's column becoming a spurious positional argument.
+                if self.peek(0).kind == TokenKind::Eof {
+                    return Err(DslError::new("Expected \")\"", &self.peek(0).location()));
                 }
             }
         }
@@ -1906,6 +1911,7 @@ mod string_escapes_2x_tests {
 #[cfg(test)]
 mod malformed_args_2x_tests {
     use super::super::{DslError, compile_dsl, parse_dsl};
+    use super::DslChainElement;
 
     // A fixed three-line header means a reported line is always 2 and a column
     // always lands inside the malformed call on that line.
@@ -1951,9 +1957,9 @@ mod malformed_args_2x_tests {
     }
 
     #[test]
-    fn malformed_args_2x_trailing_comma_is_rejected_at_the_comma() {
-        // A trailing comma leaves an empty slot, so it fails as a missing value
-        // located on that comma, never quietly accepted or dropped.
+    fn malformed_args_2x_trailing_comma_closes_the_list() {
+        // 2.x allows a trailing comma, so it ends the list instead of opening an
+        // empty slot: the arguments are exactly the ones before it.
         for body in [
             "noise(1,)",
             "noise(seed: 2,)",
@@ -1961,10 +1967,16 @@ mod malformed_args_2x_tests {
             "noise(scale: 1,)",
             "pick(1, 2,)",
         ] {
-            let error = err(body);
-            assert_eq!(error.message, "Expected DSL value", "{body}");
-            let comma = body.rfind(',').expect("body has a trailing comma") + 1;
-            assert_eq!((error.line, error.column), (2, comma), "{body}");
+            let program = parse_dsl(&source(body), "args.dsl").expect(body);
+            let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+                panic!("the first chain element is a call: {body}");
+            };
+            let expected = if body.starts_with("pick") { 2 } else { 1 };
+            assert_eq!(call.args.len(), expected, "{body}");
+        }
+        // The comma is still not a value: an empty or doubled slot is an error.
+        for body in ["noise(scale: ,)", "noise(seed: 2,, octaves: 3)"] {
+            assert_eq!(err(body).message, "Expected DSL value", "{body}");
         }
     }
 
@@ -2391,20 +2403,22 @@ mod array_literals_2x_tests {
     }
 
     #[test]
-    fn array_literals_2x_trailing_comma_in_arguments_is_rejected_at_the_comma() {
+    fn array_literals_2x_trailing_comma_in_arguments_closes_the_list() {
         // The argument-list rule holds when its last argument is an array,
-        // empty or populated, named or positional.
+        // empty or populated, named or positional: the trailing comma ends the
+        // list and the array stays one argument.
         for body in [
             "noise(scale: [1, 2],)",
             "noise(scale: [],)",
             "noise([1, 2],)",
             "noise([],)",
         ] {
-            let error = err(body);
-            assert_eq!(error.message, "Expected DSL value", "{body}");
-            let comma = body.rfind(',').expect("body has a trailing comma") + 1;
-            assert_eq!((error.line, error.column), (2, comma), "{body}");
+            assert_eq!(first_call(body).args.len(), 1, "{body}");
         }
+        assert_eq!(
+            inner(&first_argument("noise(scale: [1, 2],)")),
+            numbers(&[1.0, 2.0])
+        );
     }
 
     #[test]
@@ -2706,19 +2720,21 @@ mod multiline_chain_2x_tests {
         let one_line = compile(one_line_source);
         let one_line_reprint =
             unparse_dsl(&parse_dsl(&program(one_line_source), "multiline.dsl").unwrap());
-        // A trailing comma leaves an empty argument slot on one line, so it
-        // stays an error inside a multiline list; only well-formed spellings
-        // are compared for parity.
-        for rejected in [
+        // A trailing comma ends the argument list on one line or many, so those
+        // spellings compile to the same steps as the comma-free one.
+        for trailing in [
             "noise(\n  seed: 3,\n  octaves: 2,\n)\n  .blur()\n  .write(o0)",
             "noise(\n  seed: 3,\n)\n  .blur()\n  .write(o0)",
             "noise(seed: 3, octaves: 2,).blur()\n  .write(o0)",
         ] {
-            assert!(
-                compile_dsl(&program(rejected), "multiline.dsl").is_err(),
-                "{rejected}: a trailing comma is still rejected"
-            );
+            let plan = compile_dsl(&program(trailing), "multiline.dsl").expect(trailing);
+            assert_eq!(plan.chains.len(), 1, "{trailing}");
         }
+        assert_eq!(
+            steps(&compile("noise(seed: 3, octaves: 2,).blur().write(o0)")),
+            steps(&one_line),
+            "a trailing comma keeps the arguments"
+        );
         for body in [
             "noise(\n  seed: 3,\n  octaves: 2\n).blur().write(o0)",
             // Newlines around the separating comma and around the parens of
@@ -3174,5 +3190,231 @@ mod argument_list_diagnostics_2x_tests {
             },
             1
         );
+    }
+}
+
+// Effect-call argument lists: trailing commas, duplicate keywords, inline block
+// comments and unclosed '(' diagnostics.
+#[cfg(test)]
+mod call_args_2x_tests {
+    use super::super::{DslValue, Location, compile_dsl, error as dsl_error, parse_dsl};
+    use super::{DslArgument, DslChainElement};
+
+    // The header fixes a reported line at 2 and a column inside the call.
+    fn source(body: &str) -> String {
+        format!("search synth\n{body}.write(o0)\nrender(o0)\n")
+    }
+
+    fn first_call(body: &str) -> super::DslCall {
+        let program = parse_dsl(&source(body), "call-args.dsl").expect(body);
+        let DslChainElement::Call(call) = &program.chains[0].calls[0] else {
+            panic!("the first chain element is a call: {body}");
+        };
+        call.clone()
+    }
+
+    // (name, value, location) for each argument, in source order.
+    fn args(body: &str) -> Vec<(Option<String>, DslValue, Location)> {
+        first_call(body)
+            .args
+            .iter()
+            .map(|argument: &DslArgument| {
+                (
+                    argument.name.clone(),
+                    argument.value.clone(),
+                    argument.loc.clone(),
+                )
+            })
+            .collect()
+    }
+
+    fn numbers(body: &str) -> Vec<String> {
+        args(body)
+            .into_iter()
+            .map(|(_, value, _)| match value {
+                DslValue::Number(number) => format!("{number}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn names(body: &str) -> Vec<Option<String>> {
+        args(body).into_iter().map(|(name, _, _)| name).collect()
+    }
+
+    fn err(body: &str) -> dsl_error::DslError {
+        parse_dsl(&source(body), "call-args.dsl").expect_err(body)
+    }
+
+    #[test]
+    fn call_args_2x_trailing_comma_in_keyword_arguments_is_allowed() {
+        // `noise(scaleX: 2, octaves: 3,)` keeps both keywords and nothing more.
+        let both = args("noise(scaleX: 2, octaves: 3,)");
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert_eq!(
+            names("noise(scaleX: 2, octaves: 3,)"),
+            [Some("scaleX".into()), Some("octaves".into())]
+        );
+        assert_eq!(numbers("noise(scaleX: 2, octaves: 3,)"), ["2", "3"]);
+        assert_eq!(
+            first_call("noise(scaleX: 2, octaves: 3,)")
+                .arg_mode
+                .as_deref(),
+            Some("named")
+        );
+        // A single trailing comma after one keyword behaves the same, with or
+        // without a space before the ')'.
+        for body in ["noise(scaleX: 2,)", "noise(scaleX: 2, )"] {
+            assert_eq!(numbers(body), ["2"], "{body}");
+            assert_eq!(names(body), [Some("scaleX".into())], "{body}");
+        }
+        // The comma is not data: the reprint is the comma-free list.
+        let reparsed = super::super::unparse_dsl(
+            &parse_dsl(&source("noise(scaleX: 2, octaves: 3,)"), "call-args.dsl")
+                .expect("the trailing comma parses"),
+        );
+        assert!(!reparsed.contains(", )"), "{reparsed}");
+        assert!(!reparsed.contains(",)"), "{reparsed}");
+    }
+
+    #[test]
+    fn call_args_2x_trailing_comma_in_positional_arguments_is_allowed() {
+        assert_eq!(numbers("noise(2, 3,)"), ["2", "3"]);
+        assert_eq!(names("noise(2, 3,)"), [None, None]);
+        assert_eq!(
+            first_call("noise(2, 3,)").arg_mode.as_deref(),
+            Some("positional")
+        );
+        // Each argument keeps the location of its own value token, so the
+        // trailing comma never shifts or invents a position.
+        assert_eq!(
+            args("noise(2, 3,)")
+                .into_iter()
+                .map(|(_, _, loc)| (loc.line, loc.column))
+                .collect::<Vec<_>>(),
+            [(2, 7), (2, 10)]
+        );
+        // The draw and array forms follow the same rule.
+        for body in ["noise(scaleX: pick(1, 2),)", "noise(scaleX: [1, 2],)"] {
+            assert_eq!(args(body).len(), 1, "{body}");
+            assert_eq!(names(body), [Some("scaleX".into())], "{body}");
+        }
+        // A trailing comma still cannot stand in for a missing value.
+        for body in ["noise(,)", "noise(2,,3)", "noise(2, ,3)"] {
+            assert_eq!(err(body).message, "Expected DSL value", "{body}");
+        }
+    }
+
+    #[test]
+    fn call_args_2x_duplicate_keyword_arguments_keep_the_last_value() {
+        // Last wins: the second `scaleX` overrides the first, and the call is
+        // bound once to the surviving value.
+        let plan = compile_dsl(&source("noise(scaleX: 2, scaleX: 5)"), "call-args.dsl")
+            .expect("duplicate keyword compiles");
+        let crate::dsl::RenderStep::Effect {
+            params,
+            explicit_params,
+            ..
+        } = &plan.chains[0].steps[0]
+        else {
+            panic!("expected the noise generator");
+        };
+        assert_eq!(params["scaleX"], crate::param::ParamValue::Float(5.0));
+        assert_eq!(explicit_params, &["scaleX"], "{explicit_params:?}");
+        // Both occurrences still reach the AST, in source order.
+        assert_eq!(
+            names("noise(scaleX: 2, scaleX: 5)"),
+            [Some("scaleX".into()), Some("scaleX".into())]
+        );
+        assert_eq!(numbers("noise(scaleX: 2, scaleX: 5)"), ["2", "5"]);
+        // Three occurrences resolve to the last, and a trailing comma does not
+        // change that.
+        let thrice = compile_dsl(
+            &source("noise(seed: 1, seed: 2, seed: 9,)"),
+            "call-args.dsl",
+        )
+        .expect("three keys with a trailing comma compile");
+        let crate::dsl::RenderStep::Effect { params, .. } = &thrice.chains[0].steps[0] else {
+            panic!("expected the noise generator");
+        };
+        assert_eq!(params["seed"], crate::param::ParamValue::Int(9));
+    }
+
+    #[test]
+    fn call_args_2x_inline_block_comments_are_skipped_around_separators() {
+        // `/* */` around ':', ',' and ')' leaves the same arguments as the
+        // comment-free spelling, at the same value locations.
+        for body in [
+            "noise(scaleX /*a*/: 2, octaves: 3)",
+            "noise(scaleX: /*b*/ 2, octaves: 3)",
+            "noise(scaleX: 2 /*c*/, octaves: 3)",
+            "noise(scaleX: 2, /*d*/ octaves: 3)",
+            "noise(scaleX: 2, octaves: 3 /*e*/)",
+            "noise(/*f*/ scaleX: 2, octaves: 3)",
+            "noise(scaleX: 2, octaves: 3, /*g*/)",
+        ] {
+            assert_eq!(args(body).len(), 2, "{body}: {:?}", args(body));
+            assert_eq!(numbers(body), ["2", "3"], "{body}");
+            assert_eq!(
+                names(body),
+                [Some("scaleX".into()), Some("octaves".into())],
+                "{body}"
+            );
+            // A comment occupies columns, so each value keeps the location of
+            // its own token instead of the comment-free column.
+            assert_eq!(
+                args(body)
+                    .into_iter()
+                    .map(|(_, _, loc)| (loc.line, loc.column))
+                    .collect::<Vec<_>>(),
+                [
+                    (2, body.find('2').expect("the first value") + 1),
+                    (2, body.find('3').expect("the second value") + 1),
+                ],
+                "{body}"
+            );
+        }
+        // Positional lists and a comment directly before the ')' too.
+        for body in [
+            "noise(2 /*a*/, 3)",
+            "noise(2, /*b*/ 3)",
+            "noise(2, 3 /*c*/)",
+            "noise(2, 3, /*d*/)",
+        ] {
+            assert_eq!(numbers(body), ["2", "3"], "{body}");
+        }
+    }
+
+    // A program that stops inside a call, so end of input is the next token.
+    fn truncated(body: &str) -> dsl_error::DslError {
+        parse_dsl(&format!("search synth\n{body}\n"), "call-args.dsl").expect_err(body)
+    }
+
+    #[test]
+    fn call_args_2x_unclosed_paren_reports_missing_paren_at_the_next_token() {
+        // A call still open at end of input names the ')' it wanted, blamed at
+        // the start of the line after the last one. A trailing comma never
+        // becomes a positional argument or moves the blame onto that comma.
+        for body in [
+            "noise(scaleX: 2",
+            "noise(2",
+            "noise(2, 3",
+            "noise(scaleX: 2,",
+            "noise(2,",
+            "noise(scaleX: 2 /*c*/",
+        ] {
+            let error = truncated(body);
+            assert_eq!(error.message, "Expected \")\"", "{body}: {error}");
+            assert_eq!((error.line, error.column), (3, 1), "{body}: {error}");
+        }
+        // A token that is not ')' is blamed where it sits on the same line.
+        let wrong = err("noise(scaleX: 2]");
+        assert_eq!(wrong.message, "Expected \")\"", "{wrong}");
+        assert_eq!((wrong.line, wrong.column), (2, 16), "{wrong}");
+        // With more source on the line the blame lands on the token that broke
+        // the list, here the '.' of the following call, not on the comment.
+        let continued = err("noise(scaleX: 2,/*c*/ octaves: 3");
+        assert_eq!(continued.message, "Expected \")\"", "{continued}");
+        assert_eq!((continued.line, continued.column), (2, 33), "{continued}");
     }
 }
