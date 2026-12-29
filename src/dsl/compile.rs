@@ -3213,6 +3213,7 @@ fn compile_automation_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::{CpuRenderer, RenderError, RenderOptions};
 
     fn definition_with_alias() -> EffectDefinition {
         EffectDefinition {
@@ -4386,6 +4387,144 @@ mod tests {
                 plan.diagnostics
             );
             assert!(!plan.chains.is_empty(), "{body:?}");
+        }
+    }
+
+    // Two-pixel renders keep the expected colours readable.
+    fn render_options() -> RenderOptions {
+        RenderOptions {
+            width: 2,
+            height: 1,
+            seed: 3,
+            ..RenderOptions::default()
+        }
+    }
+
+    // A `let`-bound chain names a hidden surface, so `write(tex)` never lands on
+    // o0..o7. With the current binding rule every reference to the binding
+    // expands its own hidden surface, so the write target and a later
+    // `read(tex)` do not alias each other either.
+    #[test]
+    fn named_surface_isolation_write_and_read_stay_off_the_output_surfaces() {
+        let source = "search synth\nlet tex = solid(color: #ff0000)\n\
+                      solid(color: #00ff00).write(tex)\nread(tex).write(o0)\nrender(o0)\n";
+        let plan = compile_dsl(source, "<test>").expect("named surface program compiles");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(
+            write_surfaces(&plan),
+            ["inline:0".to_string(), "o0".to_string()],
+            "only the explicit o0 write may reach an output surface"
+        );
+        let shapes: Vec<String> = step_shape(&plan).into_iter().flatten().collect();
+        assert!(
+            shapes
+                .iter()
+                .all(|step| !step.starts_with("write:o") || step == "write:o0"),
+            "a named write reached an output surface: {shapes:?}"
+        );
+        assert!(
+            shapes.iter().any(|step| step == "read:inline:1"),
+            "read(tex) must name a hidden surface, got {shapes:?}"
+        );
+        let mut renderer = CpuRenderer::new().expect("renderer");
+        let err = renderer
+            .render(source, &render_options())
+            .expect_err("the write and read expand to different hidden surfaces");
+        assert!(
+            matches!(err, RenderError::UnwrittenSurface { ref surface } if surface == "inline:1"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // Two differently named surfaces keep separate storage: a hidden chain
+    // surface and an alias of o3 receive their own writes, and neither one
+    // disturbs the other's channel.
+    #[test]
+    fn named_surface_isolation_distinct_names_do_not_alias() {
+        let source = "search synth\nlet a = solid(color: #ff0000)\nlet b = o3\n\
+                      solid(color: #00ff00).write(a)\nsolid(color: #ffff00).write(b)\n\
+                      solid(color: #0000ff).write(o0)\nread(o0).write(o1)\nrender(o1)\n";
+        let plan = compile_dsl(source, "<test>").expect("named surfaces compile");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert_eq!(
+            write_surfaces(&plan),
+            [
+                "inline:0".to_string(),
+                "o3".to_string(),
+                "o0".to_string(),
+                "o1".to_string()
+            ],
+            "each named write must keep its own target"
+        );
+        assert_eq!(
+            channel_pixels(source)[0..4],
+            [0, 0, 255, 255],
+            "render(o1) must follow o0"
+        );
+
+        // The alias reaches exactly o3, so rendering o3 sees the yellow write.
+        let aliased = "search synth\nlet b = o3\nsolid(color: #ffff00).write(b)\nrender(o3)\n";
+        assert_eq!(channel_pixels(aliased)[0..4], [255, 255, 0, 255]);
+
+        // A hidden write of the same shape cannot fill o2 instead.
+        let mut renderer = CpuRenderer::new().expect("renderer");
+        let err = renderer
+            .render(
+                "search synth\nlet a = solid(color: #ff0000)\nsolid(color: #00ff00).write(a)\nrender(o2)\n",
+                &render_options(),
+            )
+            .expect_err("the hidden write cannot fill o2");
+        assert!(
+            matches!(err, RenderError::UnwrittenSurface { ref surface } if surface == "o2"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // Interleaving writes to hidden named surfaces between writes to all eight
+    // output channels leaves each channel holding exactly its own colour, so no
+    // named surface shared storage with o0..o7.
+    #[test]
+    fn named_surface_isolation_writes_leave_all_output_channels_intact() {
+        const EXPECTED: [[u8; 4]; 8] = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 255, 255],
+            [0, 0, 0, 255],
+            [255, 255, 0, 255],
+            [0, 255, 255, 255],
+            [255, 0, 255, 255],
+        ];
+        let base = multi_output_base();
+        let source = format!(
+            "{base}let tex = solid(color: #808080)\n\
+             solid(color: #000000).write(tex)\n\
+             let buf = solid(color: #808080)\n\
+             solid(color: #808080).write(buf)\n"
+        );
+        let plan = compile_dsl(&source, "<test>").expect("interleaved named writes compile");
+        assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+        assert!(
+            plan.chains
+                .iter()
+                .flat_map(|chain| chain.steps.iter())
+                .filter_map(|step| match step {
+                    RenderStep::Write { surface, .. } => Some(surface.clone()),
+                    _ => None,
+                })
+                .eq((0..8)
+                    .map(|index| format!("o{index}"))
+                    .chain(["inline:0".to_string(), "inline:1".to_string()])),
+            "named writes must target hidden surfaces only"
+        );
+        for (index, expected) in EXPECTED.iter().enumerate() {
+            let read_back = format!("{source}read(o{index}).write(o0)\nrender(o0)\n");
+            for (slot, pixel) in channel_pixels(&read_back).chunks_exact(4).enumerate() {
+                assert_eq!(
+                    pixel, expected,
+                    "o{index} pixel {slot} was clobbered by a named write"
+                );
+            }
         }
     }
 
