@@ -1342,3 +1342,56 @@ fn read_chains_in_effect_arguments_report_the_start_of_the_chain() {
         compile_dsl(&src, "<test>").unwrap();
     }
 }
+
+#[test]
+fn s003_unassigned_read_diagnostic_carries_its_code_at_every_site() {
+    // Every path that reports an unassigned read emits the same coded message:
+    // a chain reading a later let, a bare `let` value naming a later let, a
+    // `let` value naming nothing resolvable, and a `pick()` of an unknown name.
+    for (label, src, line, column) in [
+        (
+            "chain reads a later let",
+            "search synth\nnoise(scaleX: x).write(o0)\nlet x = 20\n",
+            2,
+            15,
+        ),
+        (
+            "bare let names a later let",
+            "search synth\nlet a = b\nlet b = 5\nnoise(scaleX: a).write(o0)\n",
+            2,
+            9,
+        ),
+        (
+            "bare let names nothing",
+            "search synth\nlet y = x\nnoise().write(o0)\n",
+            2,
+            9,
+        ),
+        (
+            "pick of an unknown name",
+            "search synth, filter, mixer\nlet k = pick(perlin, simplex)\nnoise(scaleX: k).write(o0)\n",
+            2,
+            1,
+        ),
+    ] {
+        let err = compile_dsl(src, "<test>").unwrap_err();
+        assert!(
+            err.message.starts_with("S003: "),
+            "{label}: unassigned read must carry the S003 code: {}",
+            err.message
+        );
+        assert_eq!(
+            (err.line, err.column),
+            (line, column),
+            "{label}: {}",
+            err.message
+        );
+    }
+    // A later let still resolves, so only the pending read reports S003.
+    let plan = compile_dsl(
+        "search synth\nlet a = b + 1\nlet b = 5\nnoise(scaleX: a).write(o0)\n",
+        "<test>",
+    )
+    .expect("forward let reference resolves");
+    assert!(plan.diagnostics.is_empty());
+}

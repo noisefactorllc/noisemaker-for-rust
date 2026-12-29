@@ -152,7 +152,11 @@ fn non_output_families_are_identifiers_at_multi_digit_widths() {
         let unbound = format!("search synth\nlet x = {name}\nnoise().write(o0)\n");
         assert_eq!(
             compile_error(&unbound),
-            (format!("Variable used before assignment: '{name}'"), 2, 9),
+            (
+                format!("S003: Variable used before assignment: '{name}'"),
+                2,
+                9,
+            ),
             "{unbound:?}"
         );
     }

@@ -768,7 +768,7 @@ fn declare_binding(binding: &DslBinding, scope: &mut CompileScope) -> Result<(),
         {
             let loc = loc.clone();
             return Err(DslError::new(
-                format!("Variable used before assignment: '{name}'"),
+                format!("S003: Variable used before assignment: '{name}'"),
                 &loc,
             ));
         }
@@ -1950,7 +1950,7 @@ fn evaluate_value(
                     .is_some_and(|pending| pending.contains(name))
                 {
                     return Err(DslError::new(
-                        format!("Variable used before assignment: '{name}'"),
+                        format!("S003: Variable used before assignment: '{name}'"),
                         loc,
                     ));
                 }

@@ -45,7 +45,7 @@ fn s004_location_is_the_value_not_the_let_keyword() {
 #[test]
 fn s003_still_reports_a_pending_read_and_a_clean_let_still_compiles() {
     let (message, _, _) = message(&format!("{HEADER}noise(scaleX: x).write(o0)\nlet x = 20\n"));
-    assert_eq!(message, "Variable used before assignment: 'x'");
+    assert_eq!(message, "S003: Variable used before assignment: 'x'");
 
     let plan = compile_dsl(
         &format!("{HEADER}let x = 10\nnoise(scaleX: x).write(o0)\n"),
