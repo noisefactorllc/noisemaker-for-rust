@@ -163,6 +163,11 @@ struct Parser {
     // it parses. A statement starts at zero, so independent expressions in one
     // program keep their own budget.
     call_depth: usize,
+    // The token index a positional `scene(...)` member value starts at. Only a
+    // call whose name is that very token is the direct scene node, so a call
+    // nested inside the marked value (`scene([scatter(...)])`) starts later and
+    // does not inherit the node form. See `scene_node_scatter`.
+    scene_member_at: Option<usize>,
 }
 
 impl Parser {
@@ -171,6 +176,7 @@ impl Parser {
             tokens,
             current: 0,
             call_depth: 0,
+            scene_member_at: None,
         }
     }
     fn peek(&self, offset: usize) -> &Token {
@@ -879,20 +885,39 @@ impl Parser {
         Ok(DslValue::Chain(Box::new(DslChain { calls, loc })))
     }
     // A positional call that ends an otherwise named list: `echo(copies: 2,
-    // mesh("box"))`. Only `echo()` and `iterate()` keep a scene subject after
-    // their named parameters, so only those two names may end a named list with
-    // one, and no other effect inherits the relaxation: `noise(scaleX: 2,
+    // mesh("box"))`. Only `echo()`, `iterate()` and the scene node
+    // `scatter(layout: "cloud", count: 3, mesh("box"))` keep a subject after
+    // their named parameters, so only those three shapes may end a named list
+    // with one, and no other effect inherits the relaxation: `noise(scaleX: 2,
     // grain(amount: 1))` is still refused. Only a call can be a subject and only
     // after the list has settled on named form, so a leading subject, a scalar
     // and a second trailing call all still fail. The call's own arguments are
     // not peeked.
-    fn trailing_subject(&self, name: &str, mode: Option<&str>) -> bool {
-        matches!(name, "echo" | "iterate")
+    //
+    // `scatter` is the one name with two grammar positions: as a 2D filter chain
+    // member (`.scatter(radius: 2)`) its radius is an ordinary argument and its
+    // list does not relax, so the node form needs `scene_node`: the call starts
+    // its enclosing `scene(...)` member value (`scene_node_scatter`). A bare
+    // `scatter(layout: "cloud", count: 3, mesh("box"))` outside `scene(...)`
+    // therefore stays a mixed list and is refused.
+    fn trailing_subject(&self, name: &str, mode: Option<&str>, scene_node: bool) -> bool {
+        (matches!(name, "echo" | "iterate") || (name == "scatter" && scene_node))
             && mode == Some("named")
             && self.peek(0).kind == TokenKind::Identifier
             && self.peek(1).lexeme == "("
     }
+    // Whether the call named at `at` is the value its enclosing `scene(...)`
+    // member list starts with. The mark is one token index, so only the value
+    // itself is a node: a call nested deeper (`scene(foo(bar: 1, mesh("box")))`
+    // or `scene([scatter(...)])`) starts at another index and keeps the plain
+    // rule.
+    fn scene_node_scatter(&self, at: usize) -> bool {
+        self.scene_member_at == Some(at)
+    }
     fn parse_call(&mut self) -> Result<DslCall, DslError> {
+        // The index of this call's name token, remembered before the name is
+        // consumed: it is the position a `scene(...)` member mark is taken at.
+        let call_at = self.current;
         let name = self.identifier("Expected effect or IO function name")?;
         self.consume("(", "Expected \"(\"")?;
         let mut args = Vec::new();
@@ -932,7 +957,11 @@ impl Parser {
                 // naming it, so that call is allowed to end the named form. Any
                 // other value still has to match the list's form, and a leading
                 // subject (`echo(mesh("box"), copies: 2)`) stays refused.
-                let subject = self.trailing_subject(&name.lexeme, mode.as_deref());
+                let subject = self.trailing_subject(
+                    &name.lexeme,
+                    mode.as_deref(),
+                    self.scene_node_scatter(call_at),
+                );
                 if mode.as_deref().is_some_and(|mode| mode != next_mode)
                     && !allow_mixed
                     && !metadata
@@ -957,7 +986,16 @@ impl Parser {
                     None
                 };
                 let loc = self.peek(0).location();
+                // A positional value of `scene(...)` is the scene member. Mark
+                // the token index it starts at so the call that value starts
+                // with may take a trailing child; the saved mark is restored
+                // afterwards, so a nested `scene(...)` does not leak its own.
+                let saved_mark = self.scene_member_at;
+                if name.lexeme == "scene" && !is_named {
+                    self.scene_member_at = Some(self.current);
+                }
                 let value = self.parse_value_expression(0)?;
+                self.scene_member_at = saved_mark;
                 if let DslValue::Binary { left, right, .. } = &value {
                     for operand in [left.as_ref(), right.as_ref()] {
                         if let DslValue::Identifier { loc, .. } = operand {

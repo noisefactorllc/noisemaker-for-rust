@@ -112,3 +112,7 @@ pub use parse::{
 pub use state::{ScalarExpression, StateParameter};
 pub use tokenize::{Token, TokenKind, tokenize_dsl};
 pub use unparse::unparse_dsl;
+
+#[cfg(test)]
+#[path = "scatter_scene_coexistence_2x_tests.rs"]
+mod scatter_scene_coexistence_2x_tests;
