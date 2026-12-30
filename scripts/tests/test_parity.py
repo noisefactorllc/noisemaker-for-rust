@@ -424,6 +424,43 @@ class SweepValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid timings"):
                 parity._sequence_timings(output, 3, "Rust")
 
+    def test_sequence_timings_reject_boolean_values_and_empty_input(self):
+        # JSON true decodes to int-valued bool, which isfinite() accepts; a
+        # timing of true would silently report as 1 second.
+        for output in ("[true,0.2,0.3]", "[0.1,false,0.3]"):
+            with self.assertRaisesRegex(ValueError, "invalid timings"):
+                parity._sequence_timings(output, 3, "Rust")
+        with self.assertRaisesRegex(ValueError, "invalid timings"):
+            parity._sequence_timings("[true,0.2,0.3]", 3, "Rust")
+        # An empty sequence with zero frames is legitimately empty, not invalid.
+        self.assertEqual(parity._sequence_timings("[]", 0, "JS"), [])
+
+    def test_stateful_effect_count_must_match_the_planned_frames(self):
+        plan = self._plan()
+        report = parity._summarize_sweep(self._results(plan), plan, 1, 0.25, 1)
+        expected = report["sweep"]["stateful_effects"]
+        self.assertEqual(expected, 1)
+        for value in (-1, expected + 1, True, 99):
+            broken = {**report, "sweep": {**report["sweep"], "stateful_effects": value}}
+            with self.assertRaisesRegex(ValueError, "sweep bounds are inconsistent"):
+                parity._validate_sweep(broken, plan)
+
+    def test_non_finite_timeout_is_rejected_before_rendering(self):
+        with TemporaryDirectory() as temporary:
+            js = _stage_oracle(Path(temporary), CONTRACT_REVISION)
+            for timeout in ("nan", "inf"):
+                with patch.object(parity, "_run") as run, \
+                     contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    with self.assertRaises(SystemExit) as failure:
+                        parity.main([
+                            "--rust", "/tmp/other-target/debug/noisemaker-rs",
+                            "--js", str(js),
+                            "--only", "synth/gradient", "--timeout", timeout,
+                        ])
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn("timeout/size must be positive", stderr.getvalue())
+                run.assert_not_called()
+
 
 class OracleRevisionTest(unittest.TestCase):
     """The rendered-parity gate fails closed on missing or mismatched oracle snapshots."""

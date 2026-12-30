@@ -775,6 +775,7 @@ def _validate_sweep(report: dict, plan: dict[str, list[dict]]) -> None:
     ):
         raise ValueError("sweep summary metrics are inconsistent")
     sweep = report.get("sweep")
+    stateful = sum(1 for cases in plan.values() if any(case["kind"] == "frame" for case in cases))
     if (
         not isinstance(sweep, dict)
         or sweep.get("variants") != SWEEP_VARIANTS
@@ -782,7 +783,8 @@ def _validate_sweep(report: dict, plan: dict[str, list[dict]]) -> None:
         or sweep.get("times") != list(SWEEP_TIMES)
         or sweep.get("feedback") != "previous-output-surface"
         or not isinstance(sweep.get("stateful_effects"), int)
-        or sweep["stateful_effects"] < 0
+        or isinstance(sweep.get("stateful_effects"), bool)
+        or sweep["stateful_effects"] != stateful
     ):
         raise ValueError("sweep bounds are inconsistent")
     if report.get("failed"):
@@ -822,7 +824,13 @@ def _sequence_timings(stdout: str, count: int, side: str) -> list[float]:
     if (
         not isinstance(timings, list)
         or len(timings) != count
-        or any(not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 for value in timings)
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+            for value in timings
+        )
     ):
         raise ValueError(f"{side} sequence returned invalid timings")
     return timings
@@ -1094,7 +1102,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.rust is None or args.js is None:
         parser.error("--rust and --js are required")
-    if args.timeout <= 0 or args.size <= 0 or not math.isfinite(args.time):
+    if not math.isfinite(args.timeout) or args.timeout <= 0 or args.size <= 0 or not math.isfinite(args.time):
         parser.error("timeout/size must be positive and time must be finite")
     # Fail closed before any rendering: the gate must not compare this port
     # against an oracle whose snapshot does not pin the published parameter
