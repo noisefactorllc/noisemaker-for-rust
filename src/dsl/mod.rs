@@ -42,6 +42,9 @@ mod let_null_undefined_s004_2x_tests;
 #[path = "migration_directive_2x_tests.rs"]
 mod migration_directive_2x_tests;
 #[cfg(test)]
+#[path = "number_literal_decimal_2x_tests.rs"]
+mod number_literal_decimal_2x_tests;
+#[cfg(test)]
 #[path = "object_literal_2x_tests.rs"]
 mod object_literal_2x_tests;
 #[cfg(test)]
