@@ -16,6 +16,9 @@ mod compile;
 #[path = "control_flow_2x_tests.rs"]
 mod control_flow_2x_tests;
 #[cfg(test)]
+#[path = "deform_scene_2x_tests.rs"]
+mod deform_scene_2x_tests;
+#[cfg(test)]
 #[path = "delimiter_tests.rs"]
 mod delimiter_tests;
 mod draws;
