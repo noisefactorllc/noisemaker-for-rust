@@ -26,6 +26,9 @@ mod draws;
 #[path = "duplicate_directives_2x.rs"]
 mod duplicate_directives_2x;
 #[cfg(test)]
+#[path = "echo_iterate_binder_2x_tests.rs"]
+mod echo_iterate_binder_2x_tests;
+#[cfg(test)]
 #[path = "empty_and_separators_2x_tests.rs"]
 mod empty_and_separators_2x_tests;
 mod error;

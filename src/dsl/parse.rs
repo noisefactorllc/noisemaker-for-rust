@@ -878,6 +878,20 @@ impl Parser {
         }
         Ok(DslValue::Chain(Box::new(DslChain { calls, loc })))
     }
+    // A positional call that ends an otherwise named list: `echo(copies: 2,
+    // mesh("box"))`. Only `echo()` and `iterate()` keep a scene subject after
+    // their named parameters, so only those two names may end a named list with
+    // one, and no other effect inherits the relaxation: `noise(scaleX: 2,
+    // grain(amount: 1))` is still refused. Only a call can be a subject and only
+    // after the list has settled on named form, so a leading subject, a scalar
+    // and a second trailing call all still fail. The call's own arguments are
+    // not peeked.
+    fn trailing_subject(&self, name: &str, mode: Option<&str>) -> bool {
+        matches!(name, "echo" | "iterate")
+            && mode == Some("named")
+            && self.peek(0).kind == TokenKind::Identifier
+            && self.peek(1).lexeme == "("
+    }
     fn parse_call(&mut self) -> Result<DslCall, DslError> {
         let name = self.identifier("Expected effect or IO function name")?;
         self.consume("(", "Expected \"(\"")?;
@@ -913,9 +927,16 @@ impl Parser {
                             && matches!(self.peek(0).lexeme.as_str(), "_id" | "_skip")));
                 // A pick seed belongs to the draw, not to its ordered candidates.
                 pick_seed |= name.lexeme == "pick" && metadata;
+                // Upstream keeps a trailing subject: `echo(copies: 2, mesh("box"))`
+                // puts one positional call after the named parameters instead of
+                // naming it, so that call is allowed to end the named form. Any
+                // other value still has to match the list's form, and a leading
+                // subject (`echo(mesh("box"), copies: 2)`) stays refused.
+                let subject = self.trailing_subject(&name.lexeme, mode.as_deref());
                 if mode.as_deref().is_some_and(|mode| mode != next_mode)
                     && !allow_mixed
                     && !metadata
+                    && !subject
                     && (!pick_seed || is_named)
                 {
                     return Err(DslError::new(
