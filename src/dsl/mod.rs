@@ -55,6 +55,9 @@ mod parse;
 #[path = "saved_draw_partial_blend_2x_tests.rs"]
 mod saved_draw_partial_blend_2x_tests;
 #[cfg(test)]
+#[path = "scene_transparency_nonsolid_2x_tests.rs"]
+mod scene_transparency_nonsolid_2x_tests;
+#[cfg(test)]
 #[path = "search_render_directives_2x_tests.rs"]
 mod search_render_directives_2x_tests;
 pub(crate) mod state;
