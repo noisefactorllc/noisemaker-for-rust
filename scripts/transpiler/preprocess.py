@@ -146,9 +146,15 @@ float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {
     return source
 
 
-_INCLUDE_DIRECTIVE = re.compile(r"^#\s*include\b")
+# A UTF-8 BOM (`\ufeff`) is not matched by `\s`, yet it legally prefixes a shader
+# source or an include body. Both directive guards therefore tolerate any mix of
+# leading whitespace and BOMs before the `#`: otherwise `\ufeff#include "..."`
+# (or `  \ufeff#include "..."`) is not seen as a directive at all — it is emitted
+# verbatim, and a BOM-glued `#version` in a dependency slips past the ban.
+_LEADING_BLANK = r"[\s\ufeff]*"
+_INCLUDE_DIRECTIVE = re.compile(r"^" + _LEADING_BLANK + r"#\s*include\b")
 _VALID_INCLUDE = re.compile(r'[ \t]*#include[ \t]+"(shared/[A-Za-z0-9_.-]+\.glsl)"[ \t]*')
-_VERSION_DIRECTIVE = re.compile(r"^\s*#\s*version\b", re.MULTILINE)
+_VERSION_DIRECTIVE = re.compile(r"^" + _LEADING_BLANK + r"#\s*version\b", re.MULTILINE)
 
 
 def _load_shared_include(inc_name: str) -> str | None:
@@ -226,7 +232,10 @@ def _expand_includes_with_resolved(
     out: list[str] = []
     for index, (raw, masked) in enumerate(zip(raw_lines, masked_lines, strict=True)):
         eol = "\n" if index < len(raw_lines) - 1 else ""
-        if not _INCLUDE_DIRECTIVE.match(masked.strip()):
+        # The guard (like `_VERSION_DIRECTIVE`) tolerates whitespace and BOMs
+        # mixed before the `#`, so any such line is routed into the fail-closed
+        # raw-line validation below instead of being emitted verbatim.
+        if not _INCLUDE_DIRECTIVE.match(masked):
             out.append(raw + eol)
             continue
         # Validate against the raw line (so trailing // or /* comments on #include fail closed).
