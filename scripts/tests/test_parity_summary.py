@@ -307,5 +307,122 @@ class OracleResolutionTest(unittest.TestCase):
             self.assertNotEqual(resolved, head)
 
 
+class PathAndRevisionBoundaryTest(unittest.TestCase):
+    """Degenerate --js paths and malformed snapshot revisions fail closed."""
+
+    @staticmethod
+    def _load_entrypoint():
+        import importlib.machinery
+        import importlib.util
+
+        loader = importlib.machinery.SourceFileLoader("parity_summary_boundary", str(ENTRYPOINT))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        return module
+
+    def _snapshot(self, root: Path, text: str) -> Path:
+        generated = root / "src" / "effects" / "generated"
+        generated.mkdir(parents=True, exist_ok=True)
+        (generated / "upstream-snapshot.js").write_text(text, encoding="utf-8")
+        return root
+
+    def test_shallow_js_path_is_rejected_without_indexing_off_the_path(self) -> None:
+        import argparse
+        import os
+        import tempfile
+
+        module = self._load_entrypoint()
+        with tempfile.TemporaryDirectory() as temp:
+            # A --js path shallower than <root>/bin/<cli> names no checkout;
+            # resolving it must raise the documented miss, not IndexError. The
+            # module root is redirected so the sibling-checkout fallback stays
+            # inside the temporary tree and the result is machine-independent.
+            module.ROOT = Path(temp) / "repo"
+            saved = os.environ.pop("NOISEMAKER_JS_CPU_DIR", None)
+            try:
+                for js in (Path("/oracle-cli.js"), Path("/")):
+                    with self.assertRaises(SystemExit) as raised:
+                        module._oracle_checkout(argparse.Namespace(js=js))
+                    self.assertIn(
+                        "no noisemaker-for-cpu oracle checkout found",
+                        str(raised.exception),
+                    )
+            finally:
+                if saved is not None:
+                    os.environ["NOISEMAKER_JS_CPU_DIR"] = saved
+
+    def test_quoted_revision_is_read_verbatim(self) -> None:
+        import tempfile
+
+        module = self._load_entrypoint()
+        with tempfile.TemporaryDirectory() as temp:
+            root = self._snapshot(
+                Path(temp), f'export const UPSTREAM_REVISION = "{"e" * 40}"\n'
+            )
+            self.assertEqual(module._oracle_revision(root), "e" * 40)
+
+    def test_malformed_revision_declarations_fail_closed(self) -> None:
+        import tempfile
+
+        module = self._load_entrypoint()
+        bodies = (
+            "export const UPSTREAM_REVISION = 1234\n",
+            'export const UPSTREAM_REVISION = ""\n',
+            "export const UPSTREAM_REVISION =\n",
+            "export const OTHER = \"x\"\n",
+        )
+        for body in bodies:
+            with tempfile.TemporaryDirectory() as temp:
+                root = self._snapshot(Path(temp), body)
+                # A malformed declaration must be a SystemExit, never an
+                # IndexError and never an empty revision that would compare
+                # unequal downstream and be reported as a revision mismatch.
+                with self.assertRaises(SystemExit) as raised:
+                    module._oracle_revision(root)
+                self.assertIn("declares no UPSTREAM_REVISION", str(raised.exception))
+
+    def test_empty_authority_manifest_is_an_empty_list(self) -> None:
+        import tempfile
+
+        module = self._load_entrypoint()
+        with tempfile.TemporaryDirectory() as temp:
+            root = self._snapshot(
+                Path(temp),
+                f'export const UPSTREAM_REVISION = "{"f" * 40}"\n'
+                "export const sourceEffectIds = Object.freeze([])\n",
+            )
+            # An empty manifest is reported as empty (main() then aborts) rather
+            # than raising a parse fault.
+            self.assertEqual(module._authority_manifest(root), [])
+
+    def test_missing_authority_manifest_block_fails_closed(self) -> None:
+        import tempfile
+
+        module = self._load_entrypoint()
+        with tempfile.TemporaryDirectory() as temp:
+            root = self._snapshot(
+                Path(temp), f'export const UPSTREAM_REVISION = "{"f" * 40}"\n'
+            )
+            with self.assertRaises(SystemExit) as raised:
+                module._authority_manifest(root)
+            self.assertIn("declares no sourceEffectIds", str(raised.exception))
+
+    def test_manifest_parsing_handles_trailing_data_after_the_array(self) -> None:
+        import tempfile
+
+        module = self._load_entrypoint()
+        with tempfile.TemporaryDirectory() as temp:
+            root = self._snapshot(
+                Path(temp),
+                f'export const UPSTREAM_REVISION = "{"f" * 40}"\n'
+                'export const sourceEffectIds = Object.freeze(["a/b"]) \n'
+                'export const extra = "not-a-manifest-id"\n',
+            )
+            # The id list stops at the array close, so later declarations do
+            # not leak into the authority manifest.
+            self.assertEqual(module._authority_manifest(root), ["a/b"])
+
+
 if __name__ == "__main__":
     unittest.main()

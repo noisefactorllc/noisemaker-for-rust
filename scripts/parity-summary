@@ -126,7 +126,11 @@ def _oracle_checkout(args: argparse.Namespace, candidates: list[Path] | None = N
     if candidates is None:
         candidates = []
         if args.js is not None:
-            candidates.append(args.js.resolve().parents[1])
+            # A --js path shallower than <root>/bin/<cli> cannot name a
+            # checkout root; skip it rather than indexing off the path.
+            js_path = args.js.resolve()
+            if len(js_path.parents) >= 2:
+                candidates.append(js_path.parents[1])
         configured = os.environ.get("NOISEMAKER_JS_CPU_DIR")
         if configured:
             candidates.append(Path(configured).resolve())
@@ -163,7 +167,13 @@ def _oracle_revision(checkout: Path) -> str:
     )
     for line in text.splitlines():
         if line.startswith("export const UPSTREAM_REVISION"):
-            return line.split('"')[1]
+            # Only a quoted, non-empty declaration names a revision; anything
+            # else (a bare number, an empty string, an unterminated quote)
+            # must fail closed here instead of yielding a bogus revision.
+            parts = line.split('"')
+            if len(parts) >= 2 and parts[1]:
+                return parts[1]
+            break
     raise SystemExit(f"oracle snapshot declares no UPSTREAM_REVISION: {checkout}")
 
 
