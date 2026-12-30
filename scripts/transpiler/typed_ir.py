@@ -7,6 +7,7 @@ no Python source, closures, or callable objects are embedded in the bundle.
 from __future__ import annotations
 
 import copy
+import math
 import re
 import struct
 
@@ -375,8 +376,23 @@ class TypedIrEmitter:
         elif low.startswith("0x"):
             type_name, value = "int", int(raw, 16)
         elif "." in raw or "e" in low or low.endswith("f"):
-            type_name, value = "float", float(raw.rstrip("fF"))
-            value = struct.unpack("f", struct.pack("f", value))[0]
+            type_name = "float"
+            value = float(raw.rstrip("fF"))
+            # GLSL float literals are float32 constants. Values past the
+            # float32 range (or an overflowing exponent such as 1e400) must be
+            # rejected here: struct.pack raises a bare OverflowError, and an
+            # infinity would serialize into shaders.json as the invalid JSON
+            # token Infinity.
+            try:
+                value = struct.unpack("f", struct.pack("f", value))[0]
+            except OverflowError:
+                raise ValueError(
+                    f"typed IR: float literal {raw} is outside the float32 range"
+                ) from None
+            if not math.isfinite(value):
+                raise ValueError(
+                    f"typed IR: float literal {raw} is not finite"
+                )
         else:
             type_name, value = "int", int(raw)
         return {"kind": "literal", "type": type_name, "value": value, "source": raw}

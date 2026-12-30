@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import struct
 import tempfile
 import unittest
@@ -163,6 +164,52 @@ void main(){float x=101.7;fragColor=vec4(x);}
                     self.assertEqual(result["type"], "mat2")
         ir = emit_typed_ir("uniform mat2 matrix;uniform float width;out vec4 fragColor;void main(){mat2 z=matrix;z/=width;fragColor=vec4(1.0);}")
         self.assertTrue(any(node.get("operator") == "metal/=" for node in walk(ir) if isinstance(node, dict)))
+
+
+class FloatLiteralBoundsTests(unittest.TestCase):
+    def value(self, literal):
+        source = "out vec4 fragColor;void main(){float x=" + literal + ";fragColor=vec4(x);}"
+        return declarations(emit_typed_ir(source))["x"]
+
+    def test_literals_past_the_float32_range_are_rejected(self):
+        for literal in ("1e39", "1e39f", "-1e39", "3.5e38", "3.4028236e38", "1e308", "6.0e38f"):
+            with self.subTest(literal=literal):
+                with self.assertRaises(ValueError) as raised:
+                    self.value(literal)
+                self.assertIn("float32 range", str(raised.exception))
+
+    def test_overflowing_exponents_are_rejected_as_non_finite(self):
+        for literal in ("1e400", "-1e400"):
+            with self.subTest(literal=literal):
+                with self.assertRaises(ValueError) as raised:
+                    self.value(literal)
+                self.assertIn("not finite", str(raised.exception))
+
+    def test_literals_inside_the_float32_range_stay_finite(self):
+        single = lambda value: struct.unpack("f", struct.pack("f", value))[0]
+        cases = {
+            "3.4028235e38": single(3.4028234663852886e38),
+            "3.40282356e38": single(3.4028234663852886e38),
+            "1e-45": single(1e-45),
+            "1e-50": 0.0,
+            "0e0": 0.0,
+            ".5": 0.5,
+        }
+        for literal, expected in cases.items():
+            with self.subTest(literal=literal):
+                node = self.value(literal)
+                self.assertEqual(node["type"], "float")
+                self.assertEqual(node["value"], expected)
+                self.assertTrue(math.isfinite(node["value"]))
+
+    def test_accepted_literals_serialize_as_valid_json(self):
+        for literal in ("3.4028235e38", "1e-45", "1e-50", "101.7"):
+            with self.subTest(literal=literal):
+                node = self.value(literal)
+                serialized = json.dumps(node)
+                self.assertNotIn("Infinity", serialized)
+                self.assertNotIn("NaN", serialized)
+                self.assertEqual(json.loads(serialized), node)
 
 
 class CpuAdaptationTests(unittest.TestCase):
