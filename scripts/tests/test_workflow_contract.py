@@ -11,8 +11,11 @@ The checks read the YAML text directly, because the CI quality job runs this
 suite on a bare Python without PyYAML.
 """
 
+import contextlib
 from pathlib import Path
 import re
+import tempfile
+import textwrap
 import unittest
 
 WORKFLOWS = Path(__file__).resolve().parent.parent.parent / ".github" / "workflows"
@@ -33,12 +36,23 @@ MAIN_ONLY_CONDITIONS = (
     re.compile(r"github\.ref\s*==\s*'refs/heads/main'"),
     re.compile(r"github\.event\.workflow_run\.head_branch\s*==\s*'main'"),
 )
+# A negated or compared-away main comparison, such as
+# `!(github.ref == 'refs/heads/main')`: the job then runs off main.
+NOT_MAIN_ONLY_CONDITIONS = (
+    re.compile(
+        r"(?<![=!<>])!(?!=)\s*[^)]*?(?:github\.ref\s*==\s*'refs/heads/main'"
+        r"|github\.event\.workflow_run\.head_branch\s*==\s*'main')"
+    ),
+    re.compile(r"(?:github\.ref|github\.event\.workflow_run\.head_branch)\s*!=\s*'(?:refs/heads/)?main'"),
+)
 
 
 def _lines(name):
     lines = []
     for raw in (WORKFLOWS / name).read_text(encoding="utf-8").splitlines():
-        raw = re.sub(r"\s+#[^'\"]*$", "", raw)
+        # A trailing comment is dropped whole: an apostrophe inside it must not
+        # keep the comment in the text the gates read.
+        raw = re.sub(r"\s+#.*$", "", raw)
         if raw.strip() and not raw.lstrip().startswith("#"):
             lines.append((len(raw) - len(raw.lstrip(" ")), raw.strip()))
     return lines
@@ -85,6 +99,10 @@ def triggers(name):
     """Map each trigger to its branch filter (None when it has none)."""
     lines = _lines(name)
     start = _top(lines, "on")
+    # `on: [push, workflow_dispatch]` is a flow sequence.
+    inline = lines[start][1].partition(":")[2].strip()
+    if inline.startswith("["):
+        return {e.strip().strip("'\""): None for e in inline.strip("[]").split(",") if e.strip()}
     result = {}
     for event, value, index in _children(lines, start, 0):
         branches = None
@@ -121,7 +139,10 @@ def jobs(name):
 
 def runs_only_for_main(name, condition):
     # A condition with an alternative can hold outside main, so only the
-    # triggers can make such a job main-only.
+    # triggers can make such a job main-only. A negated main comparison holds
+    # off main whatever the triggers say.
+    if any(pattern.search(condition) for pattern in NOT_MAIN_ONLY_CONDITIONS):
+        return False
     if "||" not in condition and any(pattern.search(condition) for pattern in MAIN_ONLY_CONDITIONS):
         return True
     for event, branches in triggers(name).items():
@@ -130,7 +151,8 @@ def runs_only_for_main(name, condition):
         if event in ("push", "workflow_run") and branches == ["main"]:
             continue
         return False
-    return True
+    # With no triggers at all nothing proves the job main-only.
+    return bool(triggers(name))
 
 
 class WorkflowContractTest(unittest.TestCase):
@@ -190,6 +212,178 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn("dispatch-2x", jobs("export-kit.yml"))
         self.assertIn("push", triggers("ci.yml"))
         self.assertIn("push", triggers("export-kit.yml"))
+
+
+@contextlib.contextmanager
+def workflow_text(text):
+    """Read one synthetic workflow while ``WORKFLOWS`` points at it."""
+    original = globals()["WORKFLOWS"]
+    with tempfile.TemporaryDirectory() as directory:
+        (Path(directory) / "synthetic.yml").write_text(textwrap.dedent(text), encoding="utf-8")
+        globals()["WORKFLOWS"] = Path(directory)
+        try:
+            yield "synthetic.yml"
+        finally:
+            globals()["WORKFLOWS"] = original
+
+
+class WorkflowContractEdgeCaseTest(unittest.TestCase):
+    """Boundaries of the readers, and the gates that lean on them."""
+
+    def test_a_block_sequence_at_the_parent_indent_is_a_branch_filter(self):
+        # A YAML block sequence may sit at the indent of its `branches:` key.
+        # Read as an empty filter, it would pass a main-only push for every
+        # branch.
+        for indent in ("", "  "):
+            with self.subTest(indent=len(indent)):
+                with workflow_text(
+                    f"""\
+                    on:
+                      push:
+                        branches:
+                    {indent}- main
+                    {indent}- 2.x
+                    jobs:
+                      build:
+                        runs-on: ubuntu-latest
+                    """
+                ) as name:
+                    self.assertEqual(triggers(name), {"push": ["main", "2.x"]})
+
+    def test_a_block_sequence_stops_at_its_next_sibling(self):
+        with workflow_text(
+            """\
+            on:
+              push:
+                branches:
+                  - main
+                paths:
+                  - "src/**"
+              pull_request:
+                branches: [2.x]
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+            """
+        ) as name:
+            self.assertEqual(triggers(name), {"push": ["main"], "pull_request": ["2.x"]})
+
+    def test_a_negated_main_condition_is_not_main_only(self):
+        # The job runs off main, so neither the condition nor the 2.x push
+        # trigger may call it main-only.
+        for condition in (
+            "${{ !(github.ref == 'refs/heads/main') }}",
+            "!(github.ref == 'refs/heads/main')",
+            "${{\n  !(\n    github.ref == 'refs/heads/main')\n}}",
+            "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}",
+        ):
+            with self.subTest(condition=condition):
+                with workflow_text(
+                    "on:\n"
+                    "  push:\n"
+                    "    branches: [main, 2.x]\n"
+                    "jobs:\n"
+                    "  release:\n"
+                    "    if: >-\n"
+                    + textwrap.indent(condition, " " * 6)
+                    + "\n    runs-on: ubuntu-latest\n"
+                ) as name:
+                    self.assertFalse(runs_only_for_main(name, jobs(name)["release"]))
+
+    def test_a_condition_naming_main_runs_only_for_main(self):
+        for condition in (
+            "github.ref == 'refs/heads/main'",
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+            "github.ref=='refs/heads/main'",
+            "github.event.workflow_run.head_branch == 'main'",
+            "${{ github.event_name != 'push' && github.ref == 'refs/heads/main' }}",
+        ):
+            with self.subTest(condition=condition):
+                with workflow_text(
+                    "on:\n"
+                    "  workflow_dispatch:\n"
+                    "jobs:\n"
+                    "  release:\n"
+                    "    if: >-\n"
+                    + textwrap.indent(condition, " " * 6)
+                    + "\n    runs-on: ubuntu-latest\n"
+                ) as name:
+                    self.assertTrue(runs_only_for_main(name, jobs(name)["release"]))
+
+    def test_a_line_comment_after_a_main_condition_leaves_the_job_main_only(self):
+        # A commented-out 2.x comparison must not reach the condition.
+        with workflow_text(
+            """\
+            on:
+              push:
+                branches: [main]
+            jobs:
+              release:
+                if: github.ref == 'refs/heads/main'  # not 'refs/heads/2.x' yet
+                runs-on: ubuntu-latest
+            """
+        ) as name:
+            self.assertNotIn("2.x", jobs(name)["release"])
+            self.assertTrue(runs_only_for_main(name, jobs(name)["release"]))
+
+    def test_every_job_and_trigger_under_the_keys_is_read(self):
+        with workflow_text(
+            """\
+            on:
+              push:
+                branches: [main]
+              pull_request:
+            jobs:
+              first:
+                runs-on: ubuntu-latest
+              second:
+                if: github.ref == 'refs/heads/main'
+                runs-on: ubuntu-latest
+            """
+        ) as name:
+            self.assertEqual(triggers(name), {"push": ["main"], "pull_request": None})
+            self.assertEqual(jobs(name), {"first": "", "second": "github.ref == 'refs/heads/main'"})
+
+    def test_a_flow_sequence_of_triggers_is_read(self):
+        with workflow_text(
+            """\
+            on: [push, workflow_dispatch]
+            jobs:
+              release:
+                if: github.event_name != 'push'
+                runs-on: ubuntu-latest
+            """
+        ) as name:
+            self.assertEqual(triggers(name), {"push": None, "workflow_dispatch": None})
+            self.assertFalse(runs_only_for_main(name, jobs(name)["release"]))
+
+    def test_a_workflow_with_no_triggers_proves_no_gate(self):
+        # An empty `on:` block reads as no triggers; an empty trigger map must
+        # not certify a job main-only by default.
+        with workflow_text(
+            """\
+            on:
+            jobs:
+              release:
+                if: github.event_name != 'push'
+                runs-on: ubuntu-latest
+            """
+        ) as name:
+            self.assertEqual(triggers(name), {})
+            self.assertFalse(runs_only_for_main(name, jobs(name)["release"]))
+
+    def test_the_live_workflows_keep_their_gates(self):
+        # The reader bugs above would have let a main-only job run on 2.x.
+        self.assertEqual(triggers("export-kit.yml")["push"], ["main", "2.x"])
+        self.assertFalse(runs_only_for_main("export-kit.yml", jobs("export-kit.yml")["rendered-parity"]))
+        self.assertTrue(runs_only_for_main("export-kit.yml", jobs("export-kit.yml")["dispatch"]))
+        self.assertFalse(runs_only_for_main("export-kit.yml", jobs("export-kit.yml")["dispatch-2x"]))
+        self.assertEqual(sorted(jobs("export-kit.yml")), ["dispatch", "dispatch-2x", "rendered-parity"])
+        self.assertEqual(sorted(jobs("ci.yml")), ["catalog-smoke", "parity-windows", "quality", "sweep", "test-and-package"])
+        for name in ("ci.yml", "export-kit.yml"):
+            with self.subTest(workflow=name):
+                self.assertIn("push", triggers(name))
+                self.assertIn("2.x", triggers(name)["push"])
 
 
 if __name__ == "__main__":
