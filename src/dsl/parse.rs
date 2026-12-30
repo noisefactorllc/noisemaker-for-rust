@@ -1030,7 +1030,7 @@ impl Parser {
             }
             let precedence = match self.peek(0).lexeme.as_str() {
                 "+" | "-" => 1,
-                "*" | "/" => 2,
+                "*" | "/" | "%" => 2,
                 _ => 0,
             };
             if precedence == 0 || precedence < minimum {

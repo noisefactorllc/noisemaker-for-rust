@@ -928,6 +928,13 @@ fn local_seed(value: &DslValue) -> Option<f64> {
                 "-" => Some(a - b),
                 "*" => Some(a * b),
                 "/" => Some(a / b),
+                "%" => {
+                    if b == 0.0 {
+                        None
+                    } else {
+                        Some(a % b)
+                    }
+                }
                 _ => None,
             }
         }
@@ -2013,6 +2020,10 @@ fn evaluate_value(
                 "+" => left + right,
                 "-" => left - right,
                 "*" => left * right,
+                "/" => left / right,
+                // Truncating f64 remainder, matching the scalar path in
+                // `state.rs`; `x % 0` is NaN, not a panic.
+                "%" => left % right,
                 _ => left / right,
             }))
         }
