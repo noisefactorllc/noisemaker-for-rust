@@ -200,6 +200,12 @@ def _validate_inventory(metadata: dict, effects: dict, lock: dict) -> tuple[dict
     hashes = lock.get("hashes")
     if not isinstance(catalog_effects, dict) or not isinstance(hashes, dict):
         raise RuntimeError("metadata/lock schemas are missing effects or hashes")
+    for effect_id, definition in catalog_effects.items():
+        if not isinstance(definition, dict):
+            raise RuntimeError(f"metadata effect {effect_id} must be an object")
+    for effect_id, effect in effects.items():
+        if not isinstance(effect, dict):
+            raise RuntimeError(f"extracted effect {effect_id} must be an object")
     pass_keys = {
         render_pass["key"]
         for definition in catalog_effects.values()
@@ -382,7 +388,10 @@ def generate_bundle(source: os.PathLike[str] | str, output: os.PathLike[str] | s
         os.replace(staged, output_path)
         staged = None
         if backup is not None:
-            shutil.rmtree(backup)
+            if backup.is_dir():
+                shutil.rmtree(backup)
+            else:
+                backup.unlink()
     except BaseException:
         if backup is not None and not output_path.exists():
             os.replace(backup, output_path)

@@ -382,6 +382,64 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(marker.read_text(), "untouched")
             self.assertEqual({p.name for p in out.iterdir()}, {"marker"})
 
+    def test_regenerating_over_a_temporary_artifact_path_succeeds(self):
+        # The staging directory is a temp path that may already exist as a plain
+        # file; the swap must still land a complete bundle at the output path.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = fixture_source(root)
+            output = root / "generated"
+            output.write_text("stale artifact path", encoding="utf-8")
+            generate_bundle(source, output)
+            self.assertTrue(output.is_dir())
+            self.assertEqual(
+                {p.name for p in output.iterdir()},
+                {"catalog.json", "shaders.json", "bundle-lock.json"},
+            )
+            self.assertEqual(
+                [p.name for p in root.iterdir() if p.name.startswith(".")], [],
+            )
+
+    def test_metadata_and_extracted_definitions_must_be_objects(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = fixture_source(root)
+            metadata_path = source / "metadata.json"
+            original_metadata = metadata_path.read_text()
+            metadata = json.loads(original_metadata)
+            metadata["effects"]["synth/test"] = ["not", "an", "object"]
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "metadata effect synth/test must be an object"):
+                generate_bundle(source, root / "out")
+            self.assertFalse((root / "out").exists())
+            metadata_path.write_text(original_metadata, encoding="utf-8")
+
+            effects_path = source / "effects.json"
+            original_effects = effects_path.read_text()
+            extracted = json.loads(original_effects)
+            extracted["synth/test"] = ["not", "an", "object"]
+            effects_path.write_text(json.dumps(extracted), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "extracted effect synth/test must be an object"):
+                generate_bundle(source, root / "out")
+            self.assertFalse((root / "out").exists())
+            effects_path.write_text(original_effects, encoding="utf-8")
+
+    def test_pass_color_output_remaps_to_fragcolor_in_any_position(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = fixture_source(root)
+            metadata = json.loads((source / "metadata.json").read_text())
+            metadata["effects"]["synth/test"]["passes"][0]["outputs"] = {
+                "color": "outputTex", "extra": "first",
+            }
+            (source / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+            output = root / "out"
+            generate_bundle(source, output)
+            ir = json.loads((output / "shaders.json").read_text())["programs"]["synth/test:main"]["ir"]
+            self.assertIn("fragColor", ir["outputs"])
+            self.assertNotIn("color", ir["outputs"])
+            self.assertIn("extra", ir["outputs"])
+
     def test_cli_returns_nonzero_for_unresolved_identifier(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
