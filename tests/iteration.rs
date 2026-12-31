@@ -258,6 +258,66 @@ fn schedule_uses_exact_fixed_delta_frame_and_positive_wrap() {
 }
 
 #[test]
+fn schedule_is_periodic_across_loops_and_keeps_one_delta_per_step() {
+    // Each due step is reconstructed from the loop grid independently, so a
+    // schedule longer than one loop repeats its grid phase exactly.
+    let long = iteration_schedule(1_201, 0.5);
+    assert_eq!(long.len(), 1_201);
+    for (frame, entry) in long.iter().enumerate() {
+        assert_eq!(entry.frame as usize, frame);
+        assert_eq!(entry.delta_time, ITERATION_DELTA_TIME, "{frame}");
+        assert!(
+            entry.time >= 0.0 && entry.time < 1.0,
+            "{frame} {}",
+            entry.time
+        );
+    }
+    for frame in 0..=600_usize {
+        assert_eq!(long[frame].time, long[frame + 600].time, "{frame}");
+    }
+
+    // An exact grid tick wraps to zero and lands one tick behind it in front.
+    let wrapped = iteration_schedule(2, 1.0);
+    assert_eq!(wrapped[0].time, 599.0 / 600.0);
+    assert_eq!(wrapped[1].time, 0.0);
+    assert_eq!(iteration_schedule(2, 0.0), wrapped);
+
+    // wrap01 is a positive fractional residue: exact on the grid ticks, zero
+    // at one, and never negative or non-finite for finite inputs. Negative
+    // inputs lose a few f32 ulps to cancellation in `1.0 + value`.
+    for step in 0..=600_i32 {
+        let value = step as f32 / 600.0;
+        assert_eq!(
+            wrap01(value),
+            f64::from(step.rem_euclid(600)) as f32 / 600.0
+        );
+    }
+    for step in -1_200_i32..0 {
+        let value = step as f32 / 600.0;
+        let wrapped = wrap01(value);
+        let expected = f64::from(step.rem_euclid(600)) as f32 / 600.0;
+        assert!((0.0..1.0).contains(&wrapped), "{step} {wrapped}");
+        assert!((wrapped - expected).abs() <= 1e-6, "{step} {wrapped}");
+    }
+    assert_eq!(wrap01(1.0), 0.0);
+    assert_eq!(wrap01(600.5), 0.5);
+    assert!(wrap01(f32::INFINITY).is_nan());
+
+    // A residue a few ulps below a whole loop rounds up to exactly one, and
+    // `-0.0` keeps its sign, so the racy ends fold back into `[0, 1)` with a
+    // positive zero rather than leaving a time of 1.0 or -0.0.
+    for step in [-1e-9_f32, -1e-8, -1e-20, -f32::MIN_POSITIVE] {
+        let wrapped = wrap01(step);
+        assert_eq!(wrapped, 0.0, "{step:e}");
+        assert_eq!(wrapped.to_bits(), 0, "{step:e}");
+    }
+    assert_eq!(wrap01(-0.0_f32).to_bits(), 0);
+    assert_eq!(wrap01(-0.0_f32), wrap01(0.0));
+    // Only an infinitely negative time can round `0 - value` onto one.
+    assert_eq!(wrap01(-f32::MAX).to_bits(), 0);
+}
+
+#[test]
 fn cellular_automata_resets_and_matches_js_n1_n4_oracles() {
     let source = |count| {
         format!("search synth; cellularAutomata(zoom:1,seed:1,iterationCount:{count}).write(o0)")

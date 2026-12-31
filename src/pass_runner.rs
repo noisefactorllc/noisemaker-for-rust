@@ -258,7 +258,15 @@ pub fn pass_enabled(conditions: &JsonValue, uniforms: &BTreeMap<String, Value>) 
 #[must_use]
 pub fn repeat_count(repeat: &JsonValue, uniforms: &BTreeMap<String, Value>) -> usize {
     let count = match repeat {
-        JsonValue::Number(number) => number.as_i64().unwrap_or(1),
+        JsonValue::Number(number) => number.as_i64().unwrap_or_else(|| {
+            // A fractional literal is truncated like a numeric uniform, but a
+            // magnitude that cannot be an `i64` keeps the single-pass default
+            // instead of saturating to a count no render would finish.
+            number
+                .as_f64()
+                .filter(|value| value.is_finite() && value.abs() < i64::MAX as f64)
+                .map_or(1, |value| value as i64)
+        }),
         JsonValue::String(name) => uniforms.get(name).and_then(integer_value).unwrap_or(1),
         _ => 1,
     };

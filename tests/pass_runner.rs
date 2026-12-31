@@ -504,6 +504,56 @@ fn texture_dimensions_floor_scaled_clamps_and_fall_back_for_invalid_percentages(
 }
 
 #[test]
+fn pass_conditions_and_repeats_bound_unresolvable_and_out_of_range_inputs() {
+    let uniforms = BTreeMap::from([
+        ("mode".into(), Value::Int(1)),
+        ("count".into(), Value::Float(7.9)),
+    ]);
+    // A literal repeat truncates a fractional count the same way a numeric
+    // uniform does, clamps a negative one to zero, and falls back to a single
+    // pass only while the count is not numeric, unresolvable, or too large to
+    // represent.
+    assert_eq!(repeat_count(&json!(-2), &uniforms), 0);
+    assert_eq!(repeat_count(&json!(2), &uniforms), 2);
+    assert_eq!(repeat_count(&json!(2.5), &uniforms), 2);
+    assert_eq!(repeat_count(&json!(3.0), &uniforms), 3);
+    assert_eq!(repeat_count(&json!(0.5), &uniforms), 0);
+    assert_eq!(repeat_count(&json!(-2.5), &uniforms), 0);
+    assert_eq!(repeat_count(&json!(0.0), &uniforms), 0);
+    assert_eq!(repeat_count(&json!(1e30), &uniforms), 1);
+    assert_eq!(repeat_count(&json!(true), &uniforms), 1);
+    assert_eq!(repeat_count(&json!("count"), &uniforms), 7);
+    assert_eq!(repeat_count(&json!("missing"), &uniforms), 1);
+
+    // A condition the uniforms cannot resolve never holds: it neither runs a
+    // pass on runIf nor skips one on skipIf.
+    assert!(!pass_enabled(
+        &json!({"runIf": [{"uniform": "mode", "equals": 1}, {"uniform": "missing", "equals": 1}]}),
+        &uniforms
+    ));
+    assert!(!pass_enabled(
+        &json!({"runIf": [{"uniform": "mode", "equals": "nope"}]}),
+        &uniforms
+    ));
+    assert!(pass_enabled(
+        &json!({"skipIf": [{"uniform": "missing", "equals": 1}]}),
+        &uniforms
+    ));
+    // Absent conditions run, empty condition lists are vacuously satisfied,
+    // and string equals is parsed like a number.
+    assert!(pass_enabled(&json!({}), &uniforms));
+    assert!(pass_enabled(&json!({"runIf": [], "skipIf": []}), &uniforms));
+    assert!(pass_enabled(
+        &json!({"runIf": [{"uniform": "mode", "equals": "1"}]}),
+        &uniforms
+    ));
+    assert!(!pass_enabled(
+        &json!({"skipIf": [{"uniform": "mode", "equals": "1"}]}),
+        &uniforms
+    ));
+}
+
+#[test]
 fn pass_conditions_compare_numeric_float_and_integer_uniforms_like_cpu() {
     let uniforms = BTreeMap::from([
         ("aperture".into(), Value::Float(0.0)),
@@ -801,6 +851,88 @@ fn external_and_internal_filter_contract_is_representable() {
     let internal = Surface::new(1, 1).unwrap();
     assert_eq!(external.filter_mode(), FilterMode::Linear);
     assert_eq!(internal.filter_mode(), FilterMode::Nearest);
+}
+
+#[test]
+fn pass_arity_mismatch_is_rejected_before_any_attachment_is_written() {
+    let program = output_program(
+        &["first", "second"],
+        vec![],
+        vec![
+            (
+                id("vec4", "first", "global"),
+                vec_construct(&[1.0, 0.0, 0.0, 1.0]),
+            ),
+            (
+                id("vec4", "second", "global"),
+                vec_construct(&[0.0, 1.0, 0.0, 1.0]),
+            ),
+        ],
+    );
+    // Two shader outputs, one attachment: the pass cannot map them.
+    let single = output_program(
+        &["first"],
+        vec![],
+        vec![(
+            id("vec4", "first", "global"),
+            vec_construct(&[1.0, 0.0, 0.0, 1.0]),
+        )],
+    );
+    let mismatch = pass(
+        BTreeMap::new(),
+        BTreeMap::from([
+            ("first".into(), "global_xyz".into()),
+            ("second".into(), "global_rgba".into()),
+        ]),
+        None,
+    );
+    let mut resources = BTreeMap::new();
+    let error = execute_pass(
+        &single,
+        &mismatch,
+        &BTreeMap::new(),
+        &mut resources,
+        4,
+        4,
+        &BTreeMap::new(),
+        None,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, RenderError::InvalidGraph { message }
+            if message == "pass \"synthetic\" maps 2 attachments from 1 shader outputs"),
+        "{error}"
+    );
+
+    // Equal counts but a shader output with no attachment named after it.
+    let unbound = pass(
+        BTreeMap::new(),
+        BTreeMap::from([
+            ("first".into(), "global_xyz".into()),
+            ("other".into(), "global_rgba".into()),
+        ]),
+        None,
+    );
+    let error = execute_pass(
+        &program,
+        &unbound,
+        &BTreeMap::new(),
+        &mut resources,
+        4,
+        4,
+        &BTreeMap::new(),
+        None,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, RenderError::InvalidGraph { message }
+            if message.contains("has no attachment for shader output \"second\"")),
+        "{error}"
+    );
+    // Both errors fire before the run allocates or rewrites an attachment.
+    assert!(resources.is_empty());
 }
 
 #[test]

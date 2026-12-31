@@ -161,7 +161,15 @@ fn is_animated_image_generator(step: &IterationStep, catalog: &EffectCatalog) ->
 
 #[must_use]
 pub fn wrap01(value: f32) -> f32 {
-    value.rem_euclid(1.0)
+    // `rem_euclid` rounds a tiny negative residue up to exactly `1.0` and keeps
+    // the sign of `-0.0`; the loop time is a half-open `[0, 1)` value, so fold
+    // both ends back onto it.
+    let wrapped = value.rem_euclid(1.0);
+    if wrapped >= 1.0 {
+        wrapped - 1.0
+    } else {
+        wrapped + 0.0
+    }
 }
 
 #[must_use]
