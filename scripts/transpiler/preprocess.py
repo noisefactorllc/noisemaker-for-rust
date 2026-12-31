@@ -46,6 +46,297 @@ def _normalize_lone_cr(source: str) -> str:
     return re.sub(r"\r(?!\n)", "\n", source)
 
 
+# filter/chrome funnels the smoothness slider through `smoothness / 100.0` in
+# both blur orientations (chBlurH / chBlurV). Relaxed-math backends lower that
+# division to an approximate reciprocal multiply, so the canonical source is
+# rewritten to an explicit f32 reciprocal.
+#
+# The quotient is located by scanning tokens, not by one regex: a single
+# pattern cannot balance the parentheses a shader is free to add (`(smoothness)
+# / (100.0)` is the same quotient) nor tell code from a comment. The scanner
+# runs over a comment mask that is exactly as long as the source, so a quotient
+# inside a comment is never read as code — an earlier version rewrote one and
+# raised on `smoothness/1e2` in another. Passthrough is the normal outcome for
+# a source with no such quotient; the only hard failure is a comment *inside*
+# the quotient itself, where dropping it would silently edit the shader.
+_CHROME_RECIPROCAL_CAST = "float(smoothness) * float(1.0 / 100.0)"
+# `chMap` shares the effect but declares no smoothness uniform, so the rewrite
+# is gated on the declaration and leaves chMap byte-for-byte alone. The gate
+# reads a whole `uniform ...;` statement, so a precision qualifier
+# (`highp float`) or a multi-declarator list (`float smoothness, k;`) still
+# counts — an exact-spelling regex over the declaration missed both, which is
+# the same silent-divergence class the token scan exists to close.
+_CHROME_UNIFORM = re.compile(r"\buniform\b([^;]*);")
+_CHROME_SMOOTHNESS = re.compile(r"(?<![\w.])smoothness\b")
+_CHROME_NUMBER = re.compile(r"(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?[fF]?")
+_BLANK = " \t\r\n"
+_FLOAT_EXPONENT = re.compile(r"[eE]")
+
+
+def _chrome_mask_comments(source: str) -> str:
+    """Blank every comment with spaces, one space per source character.
+
+    Unlike `_strip_comments_preserving_lines` this keeps the text exactly as
+    long as the input, so an offset found in the mask addresses the same
+    character of the original. That is what lets the rewrite read code while
+    leaving the source — comments included — byte-identical everywhere else.
+    """
+    out: list[str] = []
+    index = 0
+    total = len(source)
+    while index < total:
+        char = source[index]
+        following = source[index + 1] if index + 1 < total else ""
+        if char == "/" and following == "/":
+            while index < total and source[index] not in "\r\n":
+                out.append(" ")
+                index += 1
+            continue
+        if char == "/" and following == "*":
+            out.append("  ")
+            index += 2
+            while index < total:
+                if source[index] == "*" and index + 1 < total and source[index + 1] == "/":
+                    out.append("  ")
+                    index += 2
+                    break
+                out.append("\n" if source[index] == "\n" else " ")
+                index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _chrome_is_hundred(literal: str) -> bool:
+    """True when a GLSL float literal is exactly one hundred.
+
+    Every spelling of the same quotient counts: `100`, `100.`, `100.0`,
+    `100.0f`, `1e2`. A longer literal is a different operand — `100.5` and
+    `1000.0` divide by something else, so they are not this correction.
+    """
+    text = literal.rstrip("fF")
+    if _FLOAT_EXPONENT.search(text):
+        return float(text) == 100.0
+    whole, _, fraction = text.partition(".")
+    return not fraction.strip("0") and int(whole or "0") == 100
+
+
+def _chrome_declares_smoothness(code: str) -> bool:
+    """True when a `uniform` statement declares the `smoothness` float.
+
+    The declarator list is scanned rather than spelled out, so
+    `uniform highp float smoothness;` and `uniform float k, smoothness;` both
+    count. A `smoothness` that only appears in an expression, or one declared
+    as another type, does not: the quotient `float(smoothness)` rewrite only
+    makes sense for the float uniform the chrome blur pass uses.
+    """
+    for statement in _CHROME_UNIFORM.finditer(code):
+        words = {match.group(0) for match in _IDENT.finditer(statement.group(1))}
+        if "smoothness" in words and "float" in words:
+            return True
+    return False
+
+
+def _chrome_matching_paren(code: str, open_pos: int) -> int | None:
+    """Offset of the `)` that closes the `(` at `open_pos`, or None."""
+    depth = 0
+    for index in range(open_pos, len(code)):
+        char = code[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _chrome_group_wrapper(code: str, word_start: int, end: int) -> tuple[int, int] | None:
+    """(`start`, `end`) of a parenthesised group holding exactly this quotient.
+
+    `2.0 * (smoothness / 100.0)` divides by a hundred just as
+    `2.0 * smoothness / 100.0` does, so the enclosing group is part of the
+    quotient, not a call or index around it. Only a `(` whose matching `)`
+    lands directly after the divisor counts; anything with more inside is a
+    compound expression and is left alone. The parens themselves are kept, so
+    operator precedence around the rewritten product is unchanged.
+    """
+    found: tuple[int, int] | None = None
+    cursor = word_start - 1
+    while True:
+        while cursor >= 0 and code[cursor] in _BLANK:
+            cursor -= 1
+        if cursor < 0 or code[cursor] != "(":
+            return found
+        close = _chrome_matching_paren(code, cursor)
+        if close is None or any(code[at] not in _BLANK for at in range(end, close)):
+            return found
+        # `sqrt(smoothness / 100.0)` is a call argument, not a quotient group.
+        # A wrapper only ever sits after an operator, a `,` or `(`, so an
+        # identifier in front of the paren means a call and stops the fold.
+        before = cursor - 1
+        while before >= 0 and code[before] in _BLANK:
+            before -= 1
+        if before >= 0 and (code[before].isalnum() or code[before] == "_"):
+            return found
+        found = (cursor, close + 1)
+        end = close + 1
+        cursor -= 1
+
+
+def _chrome_operand_left(code: str, word_start: int, slash: int) -> int | None:
+    """Start offset of the dividend `smoothness`, with any wrapping parens.
+
+    The closing parens of `(smoothness)` sit between the word and the slash,
+    and the opening ones before the word, so both sides are folded. Returns
+    None when the dividend is not the bare uniform — `float(smoothness)`
+    already carries the f32 cast this rewrite would add, and `u.smoothness` is
+    a different value.
+    """
+    index = word_start + len("smoothness")
+    while index < slash and code[index] in _BLANK:
+        index += 1
+    closes = 0
+    while index < slash and code[index] == ")":
+        closes += 1
+        index += 1
+        while index < slash and code[index] in _BLANK:
+            index += 1
+    if index != slash:
+        return None  # something other than blanks and parens follows the word
+    begin = word_start
+    for _ in range(closes):
+        cursor = begin - 1
+        while cursor >= 0 and code[cursor] in _BLANK:
+            cursor -= 1
+        if cursor < 0 or code[cursor] != "(":
+            return None  # unbalanced: not a wrapper around this word
+        begin = cursor
+    if begin >= 1 and (code[begin - 1].isalnum() or code[begin - 1] in "_"):
+        return None  # an enclosing call or index, e.g. `float(smoothness)`
+    return begin
+
+
+def _chrome_is_cast_dividend(code: str, word_start: int) -> bool:
+    """True when the word is the argument of a `float(...)` cast.
+
+    That quotient already divides an f32, so it needs no rewrite; it is skipped
+    rather than reported as something the scanner failed to understand.
+    """
+    cursor = word_start - 1
+    while cursor >= 0 and code[cursor] in _BLANK:
+        cursor -= 1
+    if cursor < 1 or code[cursor] != "(":
+        return False
+    cursor -= 1
+    while cursor >= 0 and code[cursor] in _BLANK:
+        cursor -= 1
+    end = cursor + 1
+    while cursor >= 0 and (code[cursor].isalnum() or code[cursor] == "_"):
+        cursor -= 1
+    return code[cursor + 1 : end] == "float"
+
+
+def _chrome_operand_right(code: str, start: int) -> tuple[int, str] | None:
+    """(`end`, literal text) of the divisor operand at `start`.
+
+    Parentheses around a plain literal fold away, so `( 100.0 )` reads as the
+    same operand. A compound divisor (`(a * 100.0)`) returns None: it is not a
+    division by a literal and is left alone.
+    """
+    index = start
+    opens = 0
+    while index < len(code) and code[index] in _BLANK:
+        index += 1
+    while index < len(code) and code[index] == "(":
+        opens += 1
+        index += 1
+        while index < len(code) and code[index] in _BLANK:
+            index += 1
+    number = _CHROME_NUMBER.match(code, index)
+    if number is None:
+        return None
+    end = number.end()
+    for _ in range(opens):
+        cursor = end
+        while cursor < len(code) and code[cursor] in _BLANK:
+            cursor += 1
+        if cursor >= len(code) or code[cursor] != ")":
+            return None
+        end = cursor + 1
+    return end, number.group(0)
+
+
+def _adapt_chrome_reciprocal(source: str, effect_id: str | None) -> str:
+    """Rewrite the smoothness-by-a-hundred quotients of the chrome blur pass."""
+    if not _CHROME_SMOOTHNESS.search(source):
+        return source
+    code = _chrome_mask_comments(source)
+    assert len(code) == len(source), "comment mask must keep every offset"
+    if not _chrome_declares_smoothness(code):
+        return source
+    pieces: list[str] = []
+    cursor = 0
+    for match in _CHROME_SMOOTHNESS.finditer(code):
+        # Closing parens of a `(smoothness)` wrapper sit between the word and
+        # the slash; `_chrome_operand_left` then checks they really wrap it.
+        slash = match.end()
+        while slash < len(code) and (code[slash] in _BLANK or code[slash] == ")"):
+            slash += 1
+        if slash >= len(code) or code[slash] != "/":
+            continue  # a use of the uniform, not a division by anything
+        divisor = _chrome_operand_right(code, slash + 1)
+        if divisor is None or not _chrome_is_hundred(divisor[1]):
+            continue  # divides by something other than a hundred
+        if _chrome_is_cast_dividend(code, match.start()):
+            continue  # already an f32 division: nothing to add
+        begin = _chrome_operand_left(code, match.start(), slash)
+        if begin is None:
+            continue  # wrapped in a call or index: not this quotient
+        core_begin, core_end = begin, divisor[0]
+        lead = trail = ""
+        wrapper = _chrome_group_wrapper(code, core_begin, core_end)
+        if wrapper is not None:
+            # A group around the whole quotient is kept verbatim: replacing
+            # `x / (smoothness / 100.0)` with `x / float(smoothness) * ...`
+            # would rebind the division. `lead`/`trail` copy the group's own
+            # parens (and any blank/paren run before the dividend) straight
+            # from the source, so the group survives the rewrite. Slicing them
+            # as `source[begin:wrapper[0]]` would be empty whenever a `(`
+            # opens exactly at the dividend, which dropped the opening paren
+            # and left `2.0 * (smoothness / 100.0)` with an unbalanced `)`.
+            lead, trail = source[wrapper[0]:core_begin], source[core_end:wrapper[1]]
+            begin, end = wrapper[0], wrapper[1]
+        else:
+            begin, end = core_begin, core_end
+        raw = source[core_begin:core_end]
+        whole = lead + raw + trail
+        if "//" in whole or "/*" in whole:
+            # The mask read code across a comment, so this quotient is not one
+            # contiguous expression. Refuse rather than silently dropping the
+            # comment while rewriting the surrounding text.
+            raise ValueError(
+                f"{effect_id}: comment inside the smoothness-by-a-hundred "
+                f"quotient at offset {begin}; cannot rewrite it safely"
+            )
+        pieces.append(source[cursor:begin])
+        # Keep the line count and the line-ending style: a quotient split over
+        # two lines stays two lines, and CRLF stays CRLF, so the adapted source
+        # diffs as one statement rather than a line join. The `lead`/`trail`
+        # slices already carry any line break outside the quotient core, so
+        # only the breaks *inside* it need re-emitting.
+        newlines = "".join(ch for ch in raw if ch in "\r\n")
+        pieces.append(lead + _CHROME_RECIPROCAL_CAST + newlines + trail)
+        cursor = end
+    # No quotient to adapt is the normal outcome for a source that does not
+    # use this pattern (chMap shares the effect), so passthrough, never a
+    # build failure. An earlier version raised here and broke every other
+    # snippet in the same effect.
+    pieces.append(source[cursor:])
+    return "".join(pieces)
+
+
 def _adapt_canonical_source(source: str, effect_id: str | None) -> str:
     def replace_once(before, after):
         nonlocal source
@@ -131,11 +422,11 @@ float simplexValueWithUvX(vec2 st, vec2 freq, float uvX, float blend) {
     source = re.sub(r"\bmod\(\s*([A-Za-z_]\w*(?:\.[xyzw]{1,4})?)\s*\+\s*1\.0\s*,\s*2\.0\s*\)\s*-\s*1\.0\b", r"(\1 - 2.0 * floor((\1 + 1.0) * 0.5))", source)
     source = source.replace("return fract((p3.x + p3.y) * p3.z);", "return fract(float(float(p3.x + p3.y) * p3.z));")
     source = source.replace("return fract((p3.xx + p3.yz) * p3.zy);", "return fract(vec2(float(float(p3.x + p3.y) * p3.z), float(float(p3.x + p3.z) * p3.y)));")
-    if effect_id == "filter/chrome" and "smoothness / 100.0" in source:
-        # Both chrome blur orientations (chBlurH / chBlurV) share this statement.
-        # Relaxed-math backends lower the division to an approximate reciprocal
-        # multiply, so emit the f32 reciprocal explicitly.
-        replace_once("smoothness / 100.0", "float(smoothness) * float(1.0 / 100.0)")
+    if effect_id == "filter/chrome":
+        # Both chrome blur orientations (chBlurH / chBlurV) share this
+        # statement; the rewrite itself gates on the smoothness uniform, so
+        # chMap (no such uniform) is returned untouched.
+        source = _adapt_chrome_reciprocal(source, effect_id)
     if effect_id == "filter/extrude":
         replace_once("float s = 1.0 + h * (depth / 100.0) * 0.4;", "float s = float(1.0 + h * (depth / 100.0) * 0.4);")
         replace_once("bool topHit = all(lessThanEqual(abs(P - faceCenter), faceHalf));", "bool topHit = all(lessThanEqual(abs((P - imgCenter) - (cellC - imgCenter) * s), faceHalf));")
