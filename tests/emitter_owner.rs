@@ -281,3 +281,178 @@ fn duplicate_label_is_reported_and_the_emitter_keeps_the_id() {
     assert_eq!(plan.element_keys["emit"].key, "id_emit@render.pointsEmit");
     assert_eq!(plan.element_keys["emit"].op, "render.pointsEmit");
 }
+
+fn seeds_of_effects(plan: &RenderPlan) -> Vec<Option<i32>> {
+    plan.chains
+        .iter()
+        .flat_map(|chain| chain.steps.iter())
+        .filter_map(|step| match step {
+            RenderStep::Effect { params, .. } => Some(match params.get("seed") {
+                Some(ParamValue::Int(seed)) => Some(*seed),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+// A second emitter in the same chain cannot own the label, and it also loses
+// the identity the label would have given it: it compiles with no element_id
+// and no state_key even though the plan still lists the key for the element
+// that kept the id. The warning alone would read as "this one still shares the
+// state", so the boundary is asserted on the step itself.
+#[test]
+fn duplicate_label_in_one_chain_leaves_the_later_emitter_without_state() {
+    let text = "search synth, points, render\nseed 7\n\
+                noise().pointsEmit(_id: \"dup\").life()\
+                .pointsEmit(_id: \"dup\").pointsRender().write(o0)\nrender(o0)";
+    let plan = compile_dsl(text, "emitter_owner").expect("DSL compiles");
+    let codes: Vec<_> = plan
+        .diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.code.as_str(), diagnostic.severity.as_str()))
+        .collect();
+    assert_eq!(codes, [("S010", "warning")]);
+
+    let (_, emit) = effect_step(&plan, "render/pointsEmit");
+    let RenderStep::Effect {
+        element_id,
+        state_key,
+        ..
+    } = emit
+    else {
+        panic!("not an effect step");
+    };
+    assert_eq!(element_id.as_deref(), Some("dup"), "the first emitter keeps it");
+    assert_eq!(state_key.as_deref(), Some("id_dup@render.pointsEmit"));
+
+    // The second emitter has neither field, and only one key exists.
+    let unowned: Vec<_> = plan.chains[0]
+        .steps
+        .iter()
+        .filter(|step| {
+            matches!(
+                step,
+                RenderStep::Effect { effect_id, element_id, .. }
+                    if effect_id == "render/pointsEmit" && element_id.is_none()
+            )
+        })
+        .collect();
+    assert_eq!(unowned.len(), 1, "the later emitter is unlabelled");
+    assert_eq!(
+        plan.element_keys.keys().collect::<Vec<_>>(),
+        ["dup"],
+        "the kept id is the only owner"
+    );
+}
+
+// Ownership is per compiled element, not per label text: two chains that spell
+// the same label compile two elements and the second loses the id silently.
+#[test]
+fn duplicate_label_across_chains_keeps_only_the_first_owner() {
+    let text = "search synth, points, render\nseed 7\n\
+                noise().pointsEmit(_id: \"dup\").pointsRender().write(o0)\n\
+                noise().pointsEmit(_id: \"dup\").pointsRender().write(o0)\nrender(o0)";
+    let plan = compile_dsl(text, "emitter_owner").expect("DSL compiles");
+    assert_eq!(plan.diagnostics.len(), 1, "{:?}", plan.diagnostics);
+    assert_eq!(plan.diagnostics[0].code, "S010");
+
+    let first = identity(&plan, "render/pointsEmit");
+    assert_eq!(first.1.as_deref(), Some("dup"));
+    assert_eq!(first.2.as_deref(), Some("id_dup@render.pointsEmit"));
+
+    let second = plan.chains[1]
+        .steps
+        .iter()
+        .find_map(|step| match step {
+            RenderStep::Effect {
+                effect_id,
+                element_id,
+                state_key,
+                ..
+            } if effect_id == "render/pointsEmit" => {
+                Some((element_id.clone(), state_key.clone()))
+            }
+            _ => None,
+        })
+        .expect("second chain emits");
+    assert_eq!(second, (None, None), "the second emitter owns nothing");
+    assert_eq!(
+        seeds_of_effects(&plan),
+        [Some(8), Some(83), None, Some(22), Some(23), None],
+        "each emitter still draws its own seeds"
+    );
+}
+
+// An unlabelled emitter owns nothing, so two of them never collide and neither
+// takes a key or a state key.
+#[test]
+fn unlabelled_emitters_have_no_owner_and_no_collision() {
+    let text = "search synth, points, render\nseed 7\n\
+                noise().pointsEmit().pointsRender().write(o0)\n\
+                noise().pointsEmit().pointsRender().write(o0)\nrender(o0)";
+    let plan = compile_dsl(text, "emitter_owner").expect("DSL compiles");
+    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    assert!(plan.element_keys.is_empty(), "no owner without a label");
+    for chain in &plan.chains {
+        for step in &chain.steps {
+            if let RenderStep::Effect {
+                element_id,
+                state_key,
+                ..
+            } = step
+            {
+                assert_eq!((element_id, state_key), (&None, &None));
+            }
+        }
+    }
+    assert_eq!(
+        seeds_of_effects(&plan),
+        [Some(8), Some(93), None, Some(22), Some(23), None],
+        "the two emitters draw different seeds"
+    );
+}
+
+// A label written on an aliased callee belongs to that emitter, not to the
+// alias: the alias owns no key of its own and the labelled element keeps its
+// own identity and state key in the chain.
+#[test]
+fn label_on_an_aliased_callee_owns_only_the_emitter() {
+    let text = "search synth, points, render\nseed 7\n\
+                let n = noise\nn().pointsEmit(_id: \"bare\").pointsRender().write(o0)\nrender(o0)";
+    let plan = compile_dsl(text, "emitter_owner").expect("DSL compiles");
+    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    assert_eq!(
+        plan.element_keys.keys().collect::<Vec<_>>(),
+        ["bare"],
+        "the alias contributes no key"
+    );
+    assert_eq!(plan.element_keys["bare"].op, "render.pointsEmit");
+    assert_eq!(plan.element_keys["bare"].key, "id_bare@render.pointsEmit");
+
+    let (_, emit) = effect_step(&plan, "render/pointsEmit");
+    let RenderStep::Effect {
+        element_id,
+        state_key,
+        step_index,
+        ..
+    } = emit
+    else {
+        panic!("not an effect step");
+    };
+    assert_eq!(element_id.as_deref(), Some("bare"));
+    assert_eq!(state_key.as_deref(), Some("id_bare@render.pointsEmit"));
+    assert_eq!(*step_index, Some(1), "the emitter is the second step");
+
+    // The effect that carries the alias is unlabelled and keeps no key.
+    let (_, noise) = effect_step(&plan, "synth/noise");
+    let RenderStep::Effect {
+        element_id: noise_id,
+        state_key: noise_key,
+        ..
+    } = noise
+    else {
+        panic!("not an effect step");
+    };
+    assert_eq!((noise_id, noise_key), (&None, &None));
+}
