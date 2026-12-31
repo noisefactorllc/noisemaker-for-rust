@@ -124,7 +124,8 @@ fn saved_bare_alias_scopes_its_occurrence_to_the_uses_after_it() {
 #[test]
 fn bare_alias_is_unknown_before_its_statement_is_declared() {
     let source = "search synth\nseed 7\nb().write(o0)\nlet a = noise\nlet b = a\nrender(o0)\n";
-    let error = compile_dsl(source, "alias before declaration").expect_err("use before declaration");
+    let error =
+        compile_dsl(source, "alias before declaration").expect_err("use before declaration");
     assert!(
         error.message.contains("Unknown effect \"b\""),
         "expected an unknown-effect error, got {}",
@@ -141,7 +142,8 @@ fn bare_alias_scope_does_not_cross_a_part_body() {
     let top = format!("{body}render(o0)\n");
     let top_only = drawn_seeds("top only", &format!("{HEAD}{top}"));
     let once = format!("{HEAD}part p {{\n{body}}}\nuse(p, _id: \"u1\")\n{top}");
-    let twice = format!("{HEAD}part p {{\n{body}}}\nuse(p, _id: \"u1\")\nuse(p, _id: \"u2\")\n{top}");
+    let twice =
+        format!("{HEAD}part p {{\n{body}}}\nuse(p, _id: \"u1\")\nuse(p, _id: \"u2\")\n{top}");
 
     assert_eq!(top_only, [8, 22], "top-level baseline");
     assert_eq!(
@@ -169,7 +171,12 @@ fn bare_alias_chain_does_not_consume_the_callee_occurrence() {
     let seeds: Vec<_> = steps
         .iter()
         .filter_map(|step| match step {
-            RenderStep::Effect { effect_id, params, element_id, .. } => Some((
+            RenderStep::Effect {
+                effect_id,
+                params,
+                element_id,
+                ..
+            } => Some((
                 effect_id.clone(),
                 match params.get("seed") {
                     Some(ParamValue::Int(seed)) => Some(*seed),
@@ -184,7 +191,11 @@ fn bare_alias_chain_does_not_consume_the_callee_occurrence() {
         seeds,
         [
             ("synth/noise".to_owned(), Some(8), None),
-            ("render/pointsEmit".to_owned(), Some(41), Some("bare".to_owned())),
+            (
+                "render/pointsEmit".to_owned(),
+                Some(41),
+                Some("bare".to_owned())
+            ),
             ("render/pointsRender".to_owned(), None, None),
         ],
         "callee alias keeps the bare occurrence; the labelled emitter draws first"
@@ -200,7 +211,9 @@ fn bare_alias_chain_does_not_consume_the_callee_occurrence() {
 // occurrence: `d` still draws the element the last `let a = noise` declared.
 #[test]
 fn bare_alias_keeps_one_occurrence_after_rebinding_its_callee() {
-    let source = format!("{HEAD}let d = a\nlet a = noise\nlet a = noise\nd().write(o0)\na().write(o1)\nrender(o0)\n");
+    let source = format!(
+        "{HEAD}let d = a\nlet a = noise\nlet a = noise\nd().write(o0)\na().write(o1)\nrender(o0)\n"
+    );
     assert_eq!(
         drawn_seeds("alias rebind", &source),
         [8, 22],
@@ -213,7 +226,9 @@ fn bare_alias_cycles_are_rejected() {
     let shadow = format!("{HEAD}let noise = a\nnoise().write(o0)\nrender(o0)\n");
     let error = compile_dsl(&shadow, "alias cycle").expect_err("cycle through an alias");
     assert!(
-        error.message.contains("Automation cycle detected: noise -> a -> noise"),
+        error
+            .message
+            .contains("Automation cycle detected: noise -> a -> noise"),
         "got {}",
         error.message
     );
@@ -221,7 +236,9 @@ fn bare_alias_cycles_are_rejected() {
     let hop = format!("{HEAD}let b = a\nlet noise = b\nnoise().write(o0)\nrender(o0)\n");
     let error = compile_dsl(&hop, "alias cycle hop").expect_err("cycle through two aliases");
     assert!(
-        error.message.contains("Automation cycle detected: noise -> b -> noise"),
+        error
+            .message
+            .contains("Automation cycle detected: noise -> b -> noise"),
         "got {}",
         error.message
     );

@@ -323,7 +323,11 @@ fn duplicate_label_in_one_chain_leaves_the_later_emitter_without_state() {
     else {
         panic!("not an effect step");
     };
-    assert_eq!(element_id.as_deref(), Some("dup"), "the first emitter keeps it");
+    assert_eq!(
+        element_id.as_deref(),
+        Some("dup"),
+        "the first emitter keeps it"
+    );
     assert_eq!(state_key.as_deref(), Some("id_dup@render.pointsEmit"));
 
     // The second emitter has neither field, and only one key exists.
@@ -370,9 +374,7 @@ fn duplicate_label_across_chains_keeps_only_the_first_owner() {
                 element_id,
                 state_key,
                 ..
-            } if effect_id == "render/pointsEmit" => {
-                Some((element_id.clone(), state_key.clone()))
-            }
+            } if effect_id == "render/pointsEmit" => Some((element_id.clone(), state_key.clone())),
             _ => None,
         })
         .expect("second chain emits");
