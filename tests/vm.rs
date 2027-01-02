@@ -834,3 +834,130 @@ fn cpu_integer_component_builtins_accept_number_division_operands() {
         }
     }
 }
+
+#[test]
+fn vm_array_index_beyond_the_declared_length_reports_the_exact_bounds() {
+    let body = vec![
+        json!({"kind":"declaration","declarations":[
+            {"name":"a","type":"float[]","arraySize":literal("int",1),
+             "initializer":{"kind":"construct","type":"float[]","arguments":[literal("float",5.0)]}}
+        ]}),
+        expr(assign(
+            "float",
+            "=",
+            json!({"kind":"index","type":"float","object":id("float[]","a","local"),"index":literal("int",1)}),
+            literal("float", 9.0),
+        )),
+    ];
+    let ir = program(vec![main_function(body)], &[], vec![], vec![], vec![]);
+    let mut vm = ShaderVm::new(&ir, Runtime::new()).unwrap();
+    let mut outputs = ShaderOutputs::new();
+    assert_eq!(
+        vm.run_pixel(&PixelContext::default(), &mut outputs)
+            .unwrap_err(),
+        VmError::Bounds {
+            index: 1,
+            length: 1
+        }
+    );
+    assert!(outputs.is_empty());
+}
+
+#[test]
+fn vm_component_write_one_past_the_last_lane_reports_the_vector_width() {
+    // Every preceding Bounds assertion in this file uses `..`, so the write
+    // path's exact (index, length) pair for vectors was never pinned down.
+    let body = vec![expr(assign(
+        "float",
+        "=",
+        json!({"kind":"index","type":"float","object":id("vec4","fragColor","global"),"index":literal("int",4)}),
+        literal("float", 1.0),
+    ))];
+    let ir = program(
+        vec![main_function(body)],
+        &["fragColor"],
+        vec![json!({"name":"fragColor","type":"vec4","initializer":null,"arraySize":null})],
+        vec![],
+        vec![],
+    );
+    let mut vm = ShaderVm::new(&ir, Runtime::new()).unwrap();
+    let mut outputs = ShaderOutputs::new();
+    assert_eq!(
+        vm.run_pixel(&PixelContext::default(), &mut outputs)
+            .unwrap_err(),
+        VmError::Bounds {
+            index: 4,
+            length: 4
+        }
+    );
+    assert!(outputs.is_empty());
+}
+
+#[test]
+fn vm_integer_vector_read_past_its_width_reports_the_exact_bounds() {
+    let body = vec![
+        json!({"kind":"declaration","declarations":[
+            {"name":"iv","type":"ivec3","initializer":{"kind":"construct","type":"ivec3",
+             "arguments":[literal("int",1),literal("int",2),literal("int",3)]},"arraySize":null}
+        ]}),
+        expr(assign(
+            "vec4",
+            "=",
+            id("vec4", "fragColor", "global"),
+            json!({"kind":"construct","type":"vec4","arguments":[
+                json!({"kind":"index","type":"int","object":id("ivec3","iv","local"),"index":literal("int",3)}),
+                literal("float", 1.0),
+                literal("float", 1.0),
+                literal("float", 1.0)
+            ]}),
+        )),
+    ];
+    let ir = program(
+        vec![main_function(body)],
+        &["fragColor"],
+        vec![json!({"name":"fragColor","type":"vec4","initializer":null,"arraySize":null})],
+        vec![],
+        vec![],
+    );
+    let mut vm = ShaderVm::new(&ir, Runtime::new()).unwrap();
+    let mut outputs = ShaderOutputs::new();
+    assert_eq!(
+        vm.run_pixel(&PixelContext::default(), &mut outputs)
+            .unwrap_err(),
+        VmError::Bounds {
+            index: 3,
+            length: 3
+        }
+    );
+    assert!(outputs.is_empty());
+}
+
+#[test]
+fn vm_matrix_read_past_the_last_column_reports_the_matrix_dimension() {
+    let body = vec![
+        json!({"kind":"declaration","declarations":[
+            {"name":"m","type":"mat2","initializer":{"kind":"construct","type":"mat2",
+             "arguments":[literal("float",1.0),literal("float",2.0),
+                          literal("float",3.0),literal("float",4.0)]},"arraySize":null},
+            {"name":"col","type":"vec2","initializer":null,"arraySize":null}
+        ]}),
+        expr(assign(
+            "vec2",
+            "=",
+            id("vec2", "col", "local"),
+            json!({"kind":"index","type":"vec2","object":id("mat2","m","local"),"index":literal("int",2)}),
+        )),
+    ];
+    let ir = program(vec![main_function(body)], &[], vec![], vec![], vec![]);
+    let mut vm = ShaderVm::new(&ir, Runtime::new()).unwrap();
+    let mut outputs = ShaderOutputs::new();
+    assert_eq!(
+        vm.run_pixel(&PixelContext::default(), &mut outputs)
+            .unwrap_err(),
+        VmError::Bounds {
+            index: 2,
+            length: 2
+        }
+    );
+    assert!(outputs.is_empty());
+}

@@ -178,6 +178,20 @@ fn decode_rejects_oversized_ancillary_chunks_without_reading_the_payload() {
     );
 }
 
+#[test]
+fn decode_rejects_truncated_chunk_payloads_before_decoding() {
+    let valid = fixture(ColorType::Rgba, &[1, 2, 3, 4], None, None);
+    let mut truncated = valid.clone();
+    truncated.pop();
+
+    assert_eq!(
+        decode_png(&truncated).unwrap_err().to_string(),
+        "invalid PNG: PNG contains a truncated chunk"
+    );
+    // The identical bytes plus the missing IEND CRC byte still decode.
+    assert_eq!(decode_png(&valid).unwrap().to_rgba8(), [1, 2, 3, 4]);
+}
+
 fn fixture(
     color: ColorType,
     data: &[u8],
@@ -241,4 +255,65 @@ fn crc32(bytes: &[u8]) -> u32 {
         }
     }
     crc ^ 0xffff_ffff
+}
+
+#[test]
+fn decode_rejects_a_chunk_header_shorter_than_the_signature_check() {
+    // Four length bytes follow the signature: too few for a type+CRC header.
+    let partial = [PNG_SIGNATURE.as_slice(), &[0u8, 0, 0, 13]].concat();
+
+    assert_eq!(
+        decode_png(&partial).unwrap_err().to_string(),
+        "invalid PNG: PNG contains a truncated chunk"
+    );
+}
+
+#[test]
+fn decode_rejects_a_declared_chunk_length_past_the_end_of_input() {
+    let valid = fixture(ColorType::Rgba, &[1, 2, 3, 4], None, None);
+    let chunks = png_chunks(&valid);
+    // Keep the IHDR length+type header but drop its payload, so the declared
+    // length no longer fits inside the input.
+    let mut lying = valid[..PNG_SIGNATURE.len() + 8].to_vec();
+    lying.extend_from_slice(&chunks[0][..4]);
+    assert_ne!(u32::from_be_bytes(chunks[0][..4].try_into().unwrap()), 0);
+
+    assert_eq!(
+        decode_png(&lying).unwrap_err().to_string(),
+        "invalid PNG: PNG contains a truncated chunk"
+    );
+}
+
+#[test]
+fn decode_rejects_a_signature_shorter_than_eight_bytes_without_panicking() {
+    // Below the signature check the chunk walk is skipped, so the truncated
+    // stream must be rejected by the decoder instead of being sliced at 8.
+    let error = decode_png(&PNG_SIGNATURE[..7]).unwrap_err();
+    assert!(matches!(error, PngError::Decode(_)), "{error:?}");
+}
+
+#[test]
+fn decode_treats_an_ancillary_chunk_declared_at_the_memory_boundary_as_truncated() {
+    // Only lengths strictly above the cap are AncillarySizeExceeded; claiming
+    // exactly the cap with no payload must fall through to the truncation check.
+    let valid = fixture(ColorType::Rgba, &[1, 2, 3, 4], None, None);
+    let chunks = png_chunks(&valid);
+    let boundary_length = PNG_MEMORY_LIMIT as u32;
+    let boundary = [
+        PNG_SIGNATURE.as_slice(),
+        chunks[0],
+        &boundary_length.to_be_bytes(),
+        b"eXIf",
+    ]
+    .concat();
+
+    let error = decode_png(&boundary).unwrap_err();
+    assert!(
+        matches!(error, PngError::Decode(_)),
+        "expected a truncation rejected as Decode, got {error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "invalid PNG: PNG contains a truncated chunk"
+    );
 }
